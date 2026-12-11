@@ -1,0 +1,37 @@
+using FrameShelf.App.ViewModels;
+
+namespace FrameShelf.App.Services;
+
+/// <summary>Values collected by the new-library dialog.</summary>
+public sealed record NewLibraryRequest(string FolderPath, string Name);
+
+/// <summary>
+/// Window and dialog interaction used by view models. Implementations create WPF dialogs so that
+/// view models never reference a window type directly.
+/// </summary>
+public interface IDialogService
+{
+    /// <summary>Shows a folder picker and returns the selected folder, or null when cancelled.</summary>
+    string? PickFolder(string title, string? initialDirectory = null);
+
+    /// <summary>Shows a multi-select media file picker and returns the selected files.</summary>
+    IReadOnlyList<string>? PickMediaFiles(string title = "选择媒体文件");
+
+    /// <summary>Shows a multi-select folder picker and returns the selected folders.</summary>
+    IReadOnlyList<string>? PickFolders(string title = "选择文件夹");
+
+    /// <summary>Asks the user to confirm an action.</summary>
+    bool Confirm(string message, string title = "FrameShelf");
+
+    /// <summary>Shows an error message.</summary>
+    void ShowError(string message, string title = "FrameShelf");
+
+    /// <summary>Asks for a single line of text; returns null when cancelled.</summary>
+    string? PromptText(string title, string label, string initialValue = "");
+
+    /// <summary>Shows the dialog used to create a library; returns null when cancelled.</summary>
+    NewLibraryRequest? CreateLibrary(string? initialFolder = null);
+
+    /// <summary>Shows the import dialog modally. Returns true when the user closed it after starting an import.</summary>
+    bool ShowImportDialog(ImportDialogViewModel viewModel);
+}

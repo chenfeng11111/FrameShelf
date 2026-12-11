@@ -1,0 +1,212 @@
+<Window x:Class="FrameShelf.App.Views.ImportDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:FrameShelf.App.ViewModels"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:ImportDialogViewModel}"
+        AutomationProperties.AutomationId="ImportDialog"
+        Title="导入媒体"
+        Width="720"
+        Height="620"
+        MinWidth="620"
+        MinHeight="540"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{StaticResource AppBackgroundBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        FontFamily="Segoe UI"
+        FontSize="12"
+        UseLayoutRounding="True"
+        Closing="Window_Closing">
+  <Grid Margin="20">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <DockPanel Grid.Row="0" Margin="0,0,0,14">
+      <TextBlock VerticalAlignment="Center"
+                 FontSize="17"
+                 FontWeight="SemiBold"
+                 Text="导入媒体" />
+      <TextBlock Margin="12,0,0,0"
+                 VerticalAlignment="Center"
+                 FontSize="11"
+                 Foreground="{StaticResource TextMutedBrush}"
+                 Text="支持常见图片与视频格式，可复制到资源库或仅登记引用。" />
+    </DockPanel>
+
+    <!-- Sources and candidates -->
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="12" />
+        <ColumnDefinition Width="300" />
+      </Grid.ColumnDefinitions>
+
+      <Border Grid.Column="0"
+              Padding="12"
+              Background="{StaticResource SurfaceBrush}"
+              BorderBrush="{StaticResource BorderBrush}"
+              BorderThickness="1"
+              CornerRadius="8">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+
+          <TextBlock Margin="0,0,0,8"
+                     Style="{StaticResource SectionLabelStyle}"
+                     Text="导入来源" />
+
+          <ListBox Grid.Row="1"
+                   Margin="0,0,0,8"
+                   ItemsSource="{Binding Sources}"
+                   SelectedItem="{Binding SelectedSource, Mode=TwoWay}">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock FontSize="11"
+                           Text="{Binding}"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding}" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <StackPanel Grid.Row="2" Orientation="Horizontal">
+            <Button Margin="0,0,6,0"
+                    Command="{Binding AddFilesCommand}"
+                    Content="添加文件…" />
+            <Button Margin="0,0,6,0"
+                    Command="{Binding AddFoldersCommand}"
+                    Content="添加文件夹…" />
+            <Button Margin="0,0,6,0"
+                    Command="{Binding RemoveSourceCommand}"
+                    Content="移除" />
+            <Button Command="{Binding ClearSourcesCommand}"
+                    Content="清空" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="2"
+              Padding="12"
+              Background="{StaticResource SurfaceBrush}"
+              BorderBrush="{StaticResource BorderBrush}"
+              BorderThickness="1"
+              CornerRadius="8">
+        <StackPanel>
+          <TextBlock Margin="0,0,0,8"
+                     Style="{StaticResource SectionLabelStyle}"
+                     Text="导入方式" />
+          <RadioButton Margin="0,2"
+                       GroupName="ImportMode"
+                       Content="复制到资源库"
+                       IsChecked="{Binding IsCopyMode, Mode=TwoWay}" />
+          <RadioButton Margin="0,2"
+                       GroupName="ImportMode"
+                       Content="仅登记外部引用（不移动文件）"
+                       IsChecked="{Binding IsReferenceMode, Mode=TwoWay}" />
+          <TextBlock Margin="0,10,0,0"
+                     FontSize="11"
+                     Foreground="{StaticResource TextMutedBrush}"
+                     Text="{Binding TargetSummary}"
+                     TextWrapping="Wrap" />
+
+          <Border Height="1" Margin="0,12" Background="{StaticResource BorderBrush}" />
+
+          <TextBlock Style="{StaticResource SectionLabelStyle}" Text="候选文件" />
+          <TextBlock FontSize="12"
+                     Foreground="{StaticResource TextSecondaryBrush}"
+                     Text="{Binding CandidateText}"
+                     TextWrapping="Wrap" />
+          <TextBlock Margin="0,3,0,0"
+                     FontSize="11"
+                     Foreground="{StaticResource TextMutedBrush}"
+                     Text="扫描来源中…"
+                     Visibility="{Binding IsEnumerating, Converter={StaticResource BoolToVisibility}}" />
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- Progress and result -->
+    <Border Grid.Row="2"
+            Margin="0,12,0,0"
+            Padding="12"
+            Background="{StaticResource SurfaceBrush}"
+            BorderBrush="{StaticResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="8">
+      <StackPanel>
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Left"
+                     FontSize="11"
+                     FontWeight="SemiBold"
+                     Foreground="{StaticResource TextSecondaryBrush}"
+                     Text="{Binding ProgressText}" />
+          <TextBlock HorizontalAlignment="Right"
+                     FontSize="11"
+                     Foreground="{StaticResource TextMutedBrush}"
+                     Text="{Binding CurrentFileText}"
+                     TextTrimming="CharacterEllipsis"
+                     ToolTip="{Binding CurrentFileText}" />
+        </DockPanel>
+        <ProgressBar Margin="0,7,0,0"
+                     Maximum="100"
+                     Value="{Binding ProgressValue, Mode=OneWay}" />
+
+        <TextBlock Margin="0,8,0,0"
+                   FontSize="12"
+                   Foreground="{StaticResource TextSecondaryBrush}"
+                   Text="{Binding SummaryText}"
+                   TextWrapping="Wrap" />
+
+        <ScrollViewer MaxHeight="86"
+                      Margin="0,6,0,0"
+                      VerticalScrollBarVisibility="Auto"
+                      Visibility="{Binding HasErrors, Converter={StaticResource BoolToVisibility}}">
+          <ItemsControl ItemsSource="{Binding Errors}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Margin="0,1"
+                           FontSize="11"
+                           Foreground="{StaticResource DangerBrush}"
+                           Text="{Binding}"
+                           TextWrapping="Wrap" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </StackPanel>
+    </Border>
+
+    <StackPanel Grid.Row="4"
+                Margin="0,14,0,0"
+                HorizontalAlignment="Right"
+                Orientation="Horizontal">
+      <Button MinWidth="90"
+              Margin="0,0,8,0"
+              Command="{Binding CancelImportCommand}"
+              Content="取消导入"
+              Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}" />
+      <Button MinWidth="90"
+              Margin="0,0,8,0"
+              Command="{Binding StartImportCommand}"
+              Content="开始导入"
+              IsEnabled="{Binding CanStart}"
+              Style="{StaticResource AccentButtonStyle}" />
+      <Button MinWidth="90"
+              AutomationProperties.AutomationId="ImportCloseButton"
+              Command="{Binding CloseCommand}"
+              Content="关闭"
+              IsEnabled="{Binding CanClose}" />
+    </StackPanel>
+  </Grid>
+</Window>

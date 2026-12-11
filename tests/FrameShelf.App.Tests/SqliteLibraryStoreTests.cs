@@ -1,0 +1,574 @@
+using System.IO;
+using FrameShelf.App.Models;
+using FrameShelf.App.Services;
+using Microsoft.Data.Sqlite;
+
+namespace FrameShelf.App.Tests;
+
+public sealed class SqliteLibraryStoreTests
+{
+    [Fact]
+    public async Task InitializeIsIdempotentAndCreatesSchema()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.InitializeAsync();
+        await store.InitializeAsync();
+
+        Assert.True(File.Exists(library.DatabasePath));
+        Assert.Equal(0, await store.CountMediaAsync(new MediaQuery()));
+    }
+
+    [Fact]
+    public async Task InitializeRejectsNewerSchemaVersion()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+
+        using (var store = await TestLibrary.OpenStoreAsync(library))
+        {
+            Assert.Equal(0, await store.CountMediaAsync(new MediaQuery()));
+        }
+
+        await using (var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = library.DatabasePath,
+                Pooling = false
+            }.ToString()))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE library_info SET value = '2' WHERE key = 'schema_version';";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        using var reopened = new SqliteLibraryStore(library);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => reopened.InitializeAsync());
+
+        Assert.Equal("该资源库由更新版本的 FrameShelf 创建，无法打开。", exception.Message);
+    }
+
+    [Fact]
+    public async Task AddMediaReturnsIdsAndSkipsDuplicates()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var first = TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg");
+        var second = TestRecords.Library(Path.Combine("旅行", "b.mp4"), "b.mp4", kind: MediaKind.Video);
+
+        var inserted = await store.AddMediaAsync([first, second]);
+
+        Assert.Equal(2, inserted.Count);
+        Assert.All(inserted, record => Assert.True(record.Id > 0));
+        Assert.NotEqual(inserted[0].Id, inserted[1].Id);
+        Assert.NotEqual(default, inserted[0].ImportedAt);
+
+        var duplicate = await store.AddMediaAsync([first, second]);
+        Assert.Empty(duplicate);
+        Assert.Equal(2, await store.CountMediaAsync(new MediaQuery()));
+    }
+
+    [Fact]
+    public async Task AddMediaDefaultsImportedAtToUtcNow()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var before = DateTimeOffset.UtcNow;
+        var record = new MediaRecord
+        {
+            LocationKind = MediaLocationKind.Library,
+            StoredPath = "a.jpg",
+            Folder = string.Empty,
+            FileName = "a.jpg",
+            Kind = MediaKind.Image,
+            SizeBytes = 1,
+            LastWriteTime = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            ImportedAt = default,
+            Rating = 0
+        };
+        var inserted = await store.AddMediaAsync([record]);
+        var after = DateTimeOffset.UtcNow;
+
+        Assert.InRange(inserted[0].ImportedAt, before, after);
+    }
+
+    [Fact]
+    public async Task FolderFilterDoesNotMatchSiblingWithSharedPrefix()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library("root.jpg", "root.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "2024", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("旅行2", "c.jpg"), "c.jpg")
+        ]);
+
+        var exact = await store.QueryMediaAsync(new MediaQuery
+        {
+            LocationKind = MediaLocationKind.Library,
+            Folder = "旅行",
+            IncludeSubfolders = false
+        });
+
+        Assert.Equal([Path.Combine("旅行", "a.jpg")], exact.Select(record => record.StoredPath));
+
+        var withSubfolders = await store.QueryMediaAsync(new MediaQuery
+        {
+            LocationKind = MediaLocationKind.Library,
+            Folder = "旅行",
+            IncludeSubfolders = true
+        });
+
+        Assert.Equal(
+            [Path.Combine("旅行", "a.jpg"), Path.Combine("旅行", "2024", "b.jpg")],
+            withSubfolders.Select(record => record.StoredPath));
+
+        var rootWithSubfolders = await store.QueryMediaAsync(new MediaQuery
+        {
+            LocationKind = MediaLocationKind.Library,
+            Folder = string.Empty,
+            IncludeSubfolders = true
+        });
+
+        Assert.Equal(4, rootWithSubfolders.Count);
+    }
+
+    [Fact]
+    public async Task LocationKindFilterSeparatesLibraryAndReferencedMedia()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var externalPath = Path.Combine(workspace.Path, "外部", "x.jpg");
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library("inside.jpg", "inside.jpg"),
+            TestRecords.Referenced(externalPath)
+        ]);
+
+        var libraryOnly = await store.QueryMediaAsync(new MediaQuery
+        {
+            LocationKind = MediaLocationKind.Library
+        });
+        var referencedOnly = await store.QueryMediaAsync(new MediaQuery
+        {
+            LocationKind = MediaLocationKind.Referenced
+        });
+
+        Assert.Single(libraryOnly);
+        Assert.Equal("inside.jpg", libraryOnly[0].StoredPath);
+        Assert.Single(referencedOnly);
+        Assert.Equal(externalPath, referencedOnly[0].StoredPath);
+    }
+
+    [Fact]
+    public async Task RatingFiltersWorkTogether()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library("a.jpg", "a.jpg"),
+            TestRecords.Library("b.jpg", "b.jpg"),
+            TestRecords.Library("c.jpg", "c.jpg")
+        ]);
+
+        await store.SetRatingAsync([inserted[0].Id], 0);
+        await store.SetRatingAsync([inserted[1].Id], 3);
+        await store.SetRatingAsync([inserted[2].Id], 5);
+
+        var unrated = await store.QueryMediaAsync(new MediaQuery { UnratedOnly = true });
+        var fourAndUp = await store.QueryMediaAsync(new MediaQuery { MinRating = 4 });
+        var ratedOnly = await store.QueryMediaAsync(new MediaQuery { MinRating = 3 });
+
+        Assert.Equal(["a.jpg"], unrated.Select(record => record.FileName));
+        Assert.Equal(["c.jpg"], fourAndUp.Select(record => record.FileName));
+        Assert.Equal(["b.jpg", "c.jpg"], ratedOnly.Select(record => record.FileName).Order());
+    }
+
+    [Fact]
+    public async Task TagFiltersSupportAllAndAny()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library("a.jpg", "a.jpg"),
+            TestRecords.Library("b.jpg", "b.jpg"),
+            TestRecords.Library("c.jpg", "c.jpg")
+        ]);
+
+        var tagA = await store.CreateTagAsync("A");
+        var tagB = await store.CreateTagAsync("B");
+        var tagC = await store.CreateTagAsync("C");
+
+        await store.AddTagToMediaAsync([inserted[0].Id], tagA.Id);
+        await store.AddTagToMediaAsync([inserted[0].Id], tagB.Id);
+        await store.AddTagToMediaAsync([inserted[1].Id], tagA.Id);
+        await store.AddTagToMediaAsync([inserted[2].Id], tagC.Id);
+
+        var all = await store.QueryMediaAsync(new MediaQuery
+        {
+            TagIds = [tagA.Id, tagB.Id],
+            TagMatch = TagMatchMode.All
+        });
+        var any = await store.QueryMediaAsync(new MediaQuery
+        {
+            TagIds = [tagB.Id, tagC.Id],
+            TagMatch = TagMatchMode.Any
+        });
+
+        Assert.Equal(["a.jpg"], all.Select(record => record.FileName));
+        Assert.Equal(["a.jpg", "c.jpg"], any.Select(record => record.FileName).Order());
+    }
+
+    [Fact]
+    public async Task SearchTreatsPercentAndUnderscoreAsLiterals()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library("100%.jpg", "100%.jpg"),
+            TestRecords.Library("1000.jpg", "1000.jpg"),
+            TestRecords.Library("a_b.jpg", "a_b.jpg"),
+            TestRecords.Library("axb.jpg", "axb.jpg")
+        ]);
+
+        var percent = await store.QueryMediaAsync(new MediaQuery { SearchText = "%" });
+        var underscore = await store.QueryMediaAsync(new MediaQuery { SearchText = "_" });
+        var number = await store.QueryMediaAsync(new MediaQuery { SearchText = "100" });
+
+        Assert.Equal(["100%.jpg"], percent.Select(record => record.FileName));
+        Assert.Equal(["a_b.jpg"], underscore.Select(record => record.FileName));
+        Assert.Equal(["100%.jpg", "1000.jpg"], number.Select(record => record.FileName).Order());
+    }
+
+    [Fact]
+    public async Task EverySortFieldAndDirectionIsSupported()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var a = TestRecords.Library(
+            "a.jpg", "a.jpg", 100,
+            new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2024, 1, 3, 0, 0, 0, TimeSpan.Zero),
+            5);
+        var b = TestRecords.Library(
+            "b.jpg", "b.jpg", 300,
+            new DateTimeOffset(2024, 3, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.Zero),
+            2);
+        var c = TestRecords.Library(
+            "c.jpg", "c.jpg", 200,
+            new DateTimeOffset(2024, 2, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            0);
+
+        await store.AddMediaAsync([b, a, c]);
+
+        Assert.Equal(["a.jpg", "b.jpg", "c.jpg"], await NamesAsync(MediaSortField.FileName, SortDirection.Ascending));
+        Assert.Equal(["c.jpg", "b.jpg", "a.jpg"], await NamesAsync(MediaSortField.FileName, SortDirection.Descending));
+        Assert.Equal(["a.jpg", "c.jpg", "b.jpg"], await NamesAsync(MediaSortField.Size, SortDirection.Ascending));
+        Assert.Equal(["b.jpg", "c.jpg", "a.jpg"], await NamesAsync(MediaSortField.Size, SortDirection.Descending));
+        Assert.Equal(["a.jpg", "c.jpg", "b.jpg"], await NamesAsync(MediaSortField.LastWriteTime, SortDirection.Ascending));
+        Assert.Equal(["b.jpg", "c.jpg", "a.jpg"], await NamesAsync(MediaSortField.LastWriteTime, SortDirection.Descending));
+        Assert.Equal(["c.jpg", "b.jpg", "a.jpg"], await NamesAsync(MediaSortField.Rating, SortDirection.Ascending));
+        Assert.Equal(["a.jpg", "b.jpg", "c.jpg"], await NamesAsync(MediaSortField.Rating, SortDirection.Descending));
+        Assert.Equal(["c.jpg", "b.jpg", "a.jpg"], await NamesAsync(MediaSortField.ImportedAt, SortDirection.Ascending));
+        Assert.Equal(["a.jpg", "b.jpg", "c.jpg"], await NamesAsync(MediaSortField.ImportedAt, SortDirection.Descending));
+
+        async Task<string[]> NamesAsync(MediaSortField field, SortDirection direction)
+        {
+            var records = await store.QueryMediaAsync(new MediaQuery
+            {
+                SortField = field,
+                SortDirection = direction
+            });
+
+            return records.Select(record => record.FileName).ToArray();
+        }
+    }
+
+    [Fact]
+    public async Task SettingRatingOutsideRangeThrows()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => store.SetRatingAsync([inserted[0].Id], 6));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => store.SetRatingAsync([inserted[0].Id], -1));
+    }
+
+    [Fact]
+    public async Task RemoveMediaCascadesTagsAndMetadata()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+        var tag = await store.CreateTagAsync("风景");
+
+        await store.AddTagToMediaAsync([inserted[0].Id], tag.Id);
+        await store.SaveMetadataAsync(inserted[0].Id, new MediaMetadata { Width = 100, Height = 50 });
+
+        await store.RemoveMediaAsync([inserted[0].Id]);
+
+        Assert.Empty(await store.QueryMediaAsync(new MediaQuery()));
+        Assert.Null(await store.GetMetadataAsync(inserted[0].Id));
+        Assert.Empty(await store.GetAllMediaTagsAsync());
+
+        var tags = await store.GetTagsAsync();
+        Assert.Single(tags);
+        Assert.Equal(0, tags[0].MediaCount);
+    }
+
+    [Fact]
+    public async Task TagsCanBeCreatedRenamedAndDeleted()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var first = await store.CreateTagAsync("  Travel  ");
+        var second = await store.CreateTagAsync("风景");
+
+        Assert.Equal("Travel", first.Name);
+
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => store.CreateTagAsync("travel"));
+        Assert.Equal("标签“travel”已存在。", duplicate.Message);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateTagAsync("   "));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateTagAsync(new string('x', 51)));
+
+        await store.RenameTagAsync(first.Id, "travel");
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => store.RenameTagAsync(second.Id, "TRAVEL"));
+
+        var tags = await store.GetTagsAsync();
+        Assert.Equal(
+            ["travel", "风景"],
+            tags.Select(tag => tag.Name).OrderBy(name => name, StringComparer.Ordinal));
+
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+        await store.AddTagToMediaAsync([inserted[0].Id], second.Id);
+        Assert.Single(await store.GetAllMediaTagsAsync());
+
+        await store.DeleteTagAsync(second.Id);
+
+        Assert.Empty(await store.GetAllMediaTagsAsync());
+        tags = await store.GetTagsAsync();
+        Assert.Single(tags);
+        Assert.Equal("travel", tags[0].Name);
+    }
+
+    [Fact]
+    public async Task TagCountsAndMediaTagLookupTrackAssignments()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library("a.jpg", "a.jpg"),
+            TestRecords.Library("b.jpg", "b.jpg")
+        ]);
+
+        var tag = await store.CreateTagAsync("精选");
+
+        await store.AddTagToMediaAsync([inserted[0].Id, inserted[1].Id], tag.Id);
+        await store.AddTagToMediaAsync([inserted[0].Id], tag.Id);
+
+        var tags = await store.GetTagsAsync();
+        Assert.Equal(2, tags.Single().MediaCount);
+
+        var byMedia = await store.GetAllMediaTagsAsync();
+        Assert.Equal(2, byMedia.Count);
+        Assert.Equal("精选", byMedia[inserted[0].Id].Single().Name);
+
+        await store.RemoveTagFromMediaAsync([inserted[0].Id], tag.Id);
+
+        tags = await store.GetTagsAsync();
+        Assert.Equal(1, tags.Single().MediaCount);
+        byMedia = await store.GetAllMediaTagsAsync();
+        Assert.Single(byMedia);
+        Assert.True(byMedia.ContainsKey(inserted[1].Id));
+    }
+
+    [Fact]
+    public async Task MetadataRoundTripAndUpsert()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync([TestRecords.Library("clip.mp4", "clip.mp4", kind: MediaKind.Video)]);
+        var extractedAt = new DateTimeOffset(2024, 5, 1, 12, 0, 0, TimeSpan.Zero);
+
+        await store.SaveMetadataAsync(inserted[0].Id, new MediaMetadata
+        {
+            Width = 1920,
+            Height = 1080,
+            Duration = TimeSpan.FromMilliseconds(12345),
+            VideoCodec = "h264",
+            AudioCodec = "aac",
+            Bitrate = 8_000_000,
+            FrameRate = 29.97,
+            ExtractedAt = extractedAt
+        });
+
+        var metadata = await store.GetMetadataAsync(inserted[0].Id);
+
+        Assert.NotNull(metadata);
+        Assert.Equal(1920, metadata.Width);
+        Assert.Equal(1080, metadata.Height);
+        Assert.Equal(TimeSpan.FromMilliseconds(12345), metadata.Duration);
+        Assert.Equal("h264", metadata.VideoCodec);
+        Assert.Equal("aac", metadata.AudioCodec);
+        Assert.Equal(8_000_000, metadata.Bitrate);
+        Assert.Equal(29.97, metadata.FrameRate!.Value, 3);
+        Assert.Equal(extractedAt, metadata.ExtractedAt);
+
+        await store.SaveMetadataAsync(inserted[0].Id, new MediaMetadata
+        {
+            Width = 640,
+            ExtractedAt = extractedAt.AddDays(1)
+        });
+
+        metadata = await store.GetMetadataAsync(inserted[0].Id);
+        Assert.NotNull(metadata);
+        Assert.Equal(640, metadata.Width);
+        Assert.Null(metadata.Height);
+        Assert.Null(metadata.Duration);
+    }
+
+    [Fact]
+    public async Task FolderListingCountsMediaPerFolder()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var externalFolder = Path.Combine(workspace.Path, "外部");
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library("root.jpg", "root.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "b.jpg"), "b.jpg"),
+            TestRecords.Referenced(Path.Combine(externalFolder, "c.jpg"))
+        ]);
+
+        var folders = await store.GetFoldersAsync();
+
+        Assert.Equal(3, folders.Count);
+
+        var libraryRoot = folders.Single(entry =>
+            entry.LocationKind == MediaLocationKind.Library && entry.Folder.Length == 0);
+        Assert.Equal(1, libraryRoot.Count);
+
+        Assert.Equal(
+            2,
+            folders.Single(entry =>
+                entry.LocationKind == MediaLocationKind.Library && entry.Folder == "旅行").Count);
+
+        Assert.Equal(
+            1,
+            folders.Single(entry =>
+                entry.LocationKind == MediaLocationKind.Referenced && entry.Folder == externalFolder).Count);
+    }
+
+    [Fact]
+    public async Task UpdateFileStateChangesSizeAndTimestamp()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg", 10)]);
+        var newTimestamp = new DateTimeOffset(2025, 2, 3, 4, 5, 6, TimeSpan.Zero);
+
+        await store.UpdateFileStateAsync(inserted[0].Id, 999, newTimestamp);
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal(999, record.SizeBytes);
+        Assert.Equal(newTimestamp, record.LastWriteTime);
+    }
+
+    [Fact]
+    public async Task TimestampsRoundTripThroughIsoStorage()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var localOffset = new DateTimeOffset(2024, 6, 7, 8, 9, 10, TimeSpan.FromHours(8));
+        await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg", lastWriteTime: localOffset)]);
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+
+        Assert.Equal(localOffset.ToUniversalTime(), record.LastWriteTime.ToUniversalTime());
+    }
+
+    [Fact]
+    public async Task LargeIdListsAreProcessedInChunks()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var records = Enumerable.Range(0, 950)
+            .Select(index => TestRecords.Library(
+                Path.Combine("批量", $"{index:D4}.jpg"),
+                $"{index:D4}.jpg"))
+            .ToList();
+
+        var inserted = await store.AddMediaAsync(records);
+        var ids = inserted.Select(record => record.Id).ToList();
+
+        Assert.Equal(950, ids.Count);
+
+        await store.SetRatingAsync(ids, 4);
+        Assert.Equal(950, await store.CountMediaAsync(new MediaQuery { MinRating = 4 }));
+
+        var tag = await store.CreateTagAsync("批量");
+        await store.AddTagToMediaAsync(ids, tag.Id);
+        Assert.Equal(950, (await store.GetTagsAsync()).Single().MediaCount);
+
+        await store.RemoveTagFromMediaAsync(ids, tag.Id);
+        Assert.Equal(0, (await store.GetTagsAsync()).Single().MediaCount);
+
+        await store.RemoveMediaAsync(ids);
+        Assert.Equal(0, await store.CountMediaAsync(new MediaQuery()));
+    }
+}

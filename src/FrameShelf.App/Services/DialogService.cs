@@ -1,0 +1,130 @@
+using System.IO;
+using System.Windows;
+using FrameShelf.App.Models;
+using FrameShelf.App.ViewModels;
+using FrameShelf.App.Views;
+using Microsoft.Win32;
+
+namespace FrameShelf.App.Services;
+
+/// <summary>
+/// Creates the WPF dialogs used by the view models. Message boxes and file pickers are hosted here
+/// so that no view model references a window type.
+/// </summary>
+public sealed class DialogService : IDialogService
+{
+    /// <inheritdoc />
+    public string? PickFolder(string title, string? initialDirectory = null)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = title,
+            Multiselect = false
+        };
+
+        if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+        {
+            dialog.InitialDirectory = initialDirectory;
+        }
+
+        return dialog.ShowDialog() == true ? dialog.FolderName : null;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<string>? PickMediaFiles(string title = "选择媒体文件")
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = title,
+            Multiselect = true,
+            CheckFileExists = true,
+            Filter = MediaFormats.BuildOpenFileFilter()
+        };
+
+        return dialog.ShowDialog() == true ? dialog.FileNames : null;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<string>? PickFolders(string title = "选择文件夹")
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = title,
+            Multiselect = true
+        };
+
+        return dialog.ShowDialog() == true ? dialog.FolderNames : null;
+    }
+
+    /// <inheritdoc />
+    public bool Confirm(string message, string title = "FrameShelf") =>
+        ShowMessage(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+    /// <inheritdoc />
+    public void ShowError(string message, string title = "FrameShelf") =>
+        _ = ShowMessage(message, title, MessageBoxButton.OK, MessageBoxImage.Error);
+
+    /// <inheritdoc />
+    public string? PromptText(string title, string label, string initialValue = "")
+    {
+        var dialog = new TextPromptDialog(title, label, initialValue)
+        {
+            Owner = MainWindow
+        };
+
+        return dialog.ShowDialog() == true ? dialog.Value : null;
+    }
+
+    /// <inheritdoc />
+    public NewLibraryRequest? CreateLibrary(string? initialFolder = null)
+    {
+        var viewModel = new NewLibraryDialogViewModel(this, initialFolder);
+        var dialog = new NewLibraryDialog
+        {
+            DataContext = viewModel,
+            Owner = MainWindow
+        };
+
+        return dialog.ShowDialog() == true ? viewModel.Result : null;
+    }
+
+    /// <inheritdoc />
+    public bool ShowImportDialog(ImportDialogViewModel viewModel)
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+
+        var dialog = new ImportDialog
+        {
+            DataContext = viewModel,
+            Owner = MainWindow
+        };
+
+        void OnCloseRequested() => dialog.DialogResult = true;
+
+        viewModel.CloseRequested += OnCloseRequested;
+
+        try
+        {
+            return dialog.ShowDialog() == true;
+        }
+        finally
+        {
+            viewModel.CloseRequested -= OnCloseRequested;
+        }
+    }
+
+    private static Window? MainWindow => Application.Current?.MainWindow;
+
+    private static MessageBoxResult ShowMessage(
+        string message,
+        string title,
+        MessageBoxButton buttons,
+        MessageBoxImage image)
+    {
+        var owner = MainWindow;
+
+        return owner is null
+            ? MessageBox.Show(message, title, buttons, image)
+            : MessageBox.Show(owner, message, title, buttons, image);
+    }
+}

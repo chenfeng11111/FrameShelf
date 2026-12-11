@@ -1,0 +1,926 @@
+using System.Globalization;
+using System.IO;
+using FrameShelf.App.Models;
+using Microsoft.Data.Sqlite;
+
+namespace FrameShelf.App.Services;
+
+/// <summary>
+/// SQLite implementation of <see cref="ILibraryStore"/>. Every operation uses its own pooled-disabled
+/// connection, so the store can be shared by the UI thread and background import tasks.
+/// </summary>
+public sealed class SqliteLibraryStore : ILibraryStore
+{
+    private const int MaxParametersPerStatement = 900;
+
+    private const string MediaColumns =
+        "id, location_kind, path, folder, file_name, kind, size_bytes, modified_at, imported_at, rating";
+
+    private const string CreateSchemaSql = """
+        CREATE TABLE IF NOT EXISTS library_info (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS media (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            location_kind INTEGER NOT NULL CHECK (location_kind IN (0, 1)),
+            path          TEXT NOT NULL COLLATE NOCASE,
+            folder        TEXT NOT NULL COLLATE NOCASE,
+            file_name     TEXT NOT NULL,
+            kind          INTEGER NOT NULL CHECK (kind IN (0, 1)),
+            size_bytes    INTEGER NOT NULL,
+            modified_at   TEXT NOT NULL,
+            imported_at   TEXT NOT NULL,
+            rating        INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
+            UNIQUE (location_kind, path)
+        );
+        CREATE TABLE IF NOT EXISTS media_metadata (
+            media_id     INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+            width        INTEGER,
+            height       INTEGER,
+            duration_ms  INTEGER,
+            video_codec  TEXT,
+            audio_codec  TEXT,
+            bitrate      INTEGER,
+            frame_rate   REAL,
+            extracted_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tags (
+            id    INTEGER PRIMARY KEY AUTOINCREMENT,
+            name  TEXT NOT NULL UNIQUE COLLATE NOCASE
+        );
+        CREATE TABLE IF NOT EXISTS media_tags (
+            media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+            tag_id   INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            PRIMARY KEY (media_id, tag_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_media_folder ON media(location_kind, folder);
+        CREATE INDEX IF NOT EXISTS ix_media_rating ON media(rating);
+        CREATE INDEX IF NOT EXISTS ix_media_kind ON media(kind);
+        CREATE INDEX IF NOT EXISTS ix_media_tags_tag ON media_tags(tag_id);
+        """;
+
+    private static readonly IReadOnlyDictionary<MediaSortField, string> SortColumns =
+        new Dictionary<MediaSortField, string>
+        {
+            [MediaSortField.FileName] = "file_name",
+            [MediaSortField.Size] = "size_bytes",
+            [MediaSortField.LastWriteTime] = "modified_at",
+            [MediaSortField.Rating] = "rating",
+            [MediaSortField.ImportedAt] = "imported_at"
+        };
+
+    private readonly SemaphoreSlim _initializeLock = new(1, 1);
+    private bool _initialized;
+    private bool _disposed;
+
+    /// <summary>Creates a store for the given library database.</summary>
+    public SqliteLibraryStore(Library library)
+    {
+        Library = library ?? throw new ArgumentNullException(nameof(library));
+    }
+
+    /// <inheritdoc />
+    public Library Library { get; }
+
+    /// <inheritdoc />
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _initializeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(Library.DataDirectory);
+
+            await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+            using (var pragma = connection.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA journal_mode = WAL;";
+                await pragma.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            using (var schema = connection.CreateCommand())
+            {
+                schema.CommandText = CreateSchemaSql;
+                await schema.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            string? versionText;
+
+            using (var select = connection.CreateCommand())
+            {
+                select.CommandText = "SELECT value FROM library_info WHERE key = 'schema_version';";
+                versionText = await select.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+            }
+
+            if (versionText is null)
+            {
+                using var insert = connection.CreateCommand();
+                insert.CommandText =
+                    "INSERT INTO library_info (key, value) VALUES ('schema_version', @version);";
+                insert.Parameters.AddWithValue(
+                    "@version",
+                    Library.CurrentFormatVersion.ToString(CultureInfo.InvariantCulture));
+                await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                if (!int.TryParse(versionText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version))
+                {
+                    throw new InvalidOperationException("该资源库的格式版本不受支持。");
+                }
+
+                if (version > Library.CurrentFormatVersion)
+                {
+                    throw new InvalidOperationException("该资源库由更新版本的 FrameShelf 创建，无法打开。");
+                }
+
+                if (version < Library.CurrentFormatVersion)
+                {
+                    throw new InvalidOperationException("该资源库的格式版本不受支持。");
+                }
+            }
+
+            _initialized = true;
+        }
+        finally
+        {
+            _initializeLock.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<MediaRecord>> QueryMediaAsync(
+        MediaQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+
+        var where = BuildFilter(query, command);
+        var sortColumn = SortColumns[query.SortField];
+        var direction = query.SortDirection == SortDirection.Descending ? "DESC" : "ASC";
+
+        command.CommandText =
+            $"SELECT {MediaColumns} FROM media {where} " +
+            $"ORDER BY {sortColumn} {direction}, file_name ASC, id ASC;";
+
+        var records = new List<MediaRecord>();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            records.Add(ReadMediaRecord(reader));
+        }
+
+        return records;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> CountMediaAsync(MediaQuery query, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+
+        var where = BuildFilter(query, command);
+        command.CommandText = $"SELECT COUNT(*) FROM media {where};";
+
+        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return Convert.ToInt32(result, CultureInfo.InvariantCulture);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<MediaRecord>> AddMediaAsync(
+        IReadOnlyList<MediaRecord> records,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (records.Count == 0)
+        {
+            return [];
+        }
+
+        var inserted = new List<MediaRecord>(records.Count);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText = """
+            INSERT INTO media (location_kind, path, folder, file_name, kind, size_bytes, modified_at, imported_at, rating)
+            VALUES (@locationKind, @path, @folder, @fileName, @kind, @sizeBytes, @modifiedAt, @importedAt, @rating)
+            ON CONFLICT(location_kind, path) DO NOTHING;
+            """;
+
+        var kindParameter = insert.Parameters.Add("@locationKind", SqliteType.Integer);
+        var pathParameter = insert.Parameters.Add("@path", SqliteType.Text);
+        var folderParameter = insert.Parameters.Add("@folder", SqliteType.Text);
+        var fileNameParameter = insert.Parameters.Add("@fileName", SqliteType.Text);
+        var mediaKindParameter = insert.Parameters.Add("@kind", SqliteType.Integer);
+        var sizeParameter = insert.Parameters.Add("@sizeBytes", SqliteType.Integer);
+        var modifiedParameter = insert.Parameters.Add("@modifiedAt", SqliteType.Text);
+        var importedParameter = insert.Parameters.Add("@importedAt", SqliteType.Text);
+        var ratingParameter = insert.Parameters.Add("@rating", SqliteType.Integer);
+
+        using var lastRowId = connection.CreateCommand();
+        lastRowId.Transaction = transaction;
+        lastRowId.CommandText = "SELECT last_insert_rowid();";
+
+        foreach (var record in records)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var importedAt = record.ImportedAt == default ? DateTimeOffset.UtcNow : record.ImportedAt;
+
+            kindParameter.Value = (int)record.LocationKind;
+            pathParameter.Value = record.StoredPath;
+            folderParameter.Value = record.Folder;
+            fileNameParameter.Value = record.FileName;
+            mediaKindParameter.Value = (int)record.Kind;
+            sizeParameter.Value = record.SizeBytes;
+            modifiedParameter.Value = FormatTimestamp(record.LastWriteTime);
+            importedParameter.Value = FormatTimestamp(importedAt);
+            ratingParameter.Value = record.Rating;
+
+            var affected = await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            if (affected == 0)
+            {
+                continue;
+            }
+
+            var id = Convert.ToInt64(
+                await lastRowId.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+
+            inserted.Add(new MediaRecord
+            {
+                Id = id,
+                LocationKind = record.LocationKind,
+                StoredPath = record.StoredPath,
+                Folder = record.Folder,
+                FileName = record.FileName,
+                Kind = record.Kind,
+                SizeBytes = record.SizeBytes,
+                LastWriteTime = record.LastWriteTime,
+                ImportedAt = importedAt,
+                Rating = record.Rating
+            });
+        }
+
+        transaction.Commit();
+        return inserted;
+    }
+
+    /// <inheritdoc />
+    public async Task RemoveMediaAsync(
+        IReadOnlyList<long> mediaIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(mediaIds);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (mediaIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+
+        foreach (var chunk in Chunk(mediaIds))
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+
+            var names = new string[chunk.Count];
+
+            for (var i = 0; i < chunk.Count; i++)
+            {
+                names[i] = "@id" + i.ToString(CultureInfo.InvariantCulture);
+                command.Parameters.AddWithValue(names[i], chunk[i]);
+            }
+
+            command.CommandText = $"DELETE FROM media WHERE id IN ({string.Join(", ", names)});";
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        transaction.Commit();
+    }
+
+    /// <inheritdoc />
+    public async Task UpdateFileStateAsync(
+        long mediaId,
+        long sizeBytes,
+        DateTimeOffset lastWriteTime,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "UPDATE media SET size_bytes = @sizeBytes, modified_at = @modifiedAt WHERE id = @id;";
+        command.Parameters.AddWithValue("@sizeBytes", sizeBytes);
+        command.Parameters.AddWithValue("@modifiedAt", FormatTimestamp(lastWriteTime));
+        command.Parameters.AddWithValue("@id", mediaId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT location_kind, folder, COUNT(*)
+            FROM media
+            GROUP BY location_kind, folder
+            ORDER BY location_kind, folder;
+            """;
+
+        var folders = new List<FolderEntry>();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            folders.Add(new FolderEntry(
+                (MediaLocationKind)reader.GetInt32(0),
+                reader.GetString(1),
+                reader.GetInt32(2)));
+        }
+
+        return folders;
+    }
+
+    /// <inheritdoc />
+    public async Task SetRatingAsync(
+        IReadOnlyList<long> mediaIds,
+        int rating,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(mediaIds);
+
+        if (rating is < 0 or > 5)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rating), rating, "评分必须在 0 到 5 之间。");
+        }
+
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (mediaIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+
+        foreach (var chunk in Chunk(mediaIds))
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+
+            var names = new string[chunk.Count];
+
+            for (var i = 0; i < chunk.Count; i++)
+            {
+                names[i] = "@id" + i.ToString(CultureInfo.InvariantCulture);
+                command.Parameters.AddWithValue(names[i], chunk[i]);
+            }
+
+            command.Parameters.AddWithValue("@rating", rating);
+            command.CommandText = $"UPDATE media SET rating = @rating WHERE id IN ({string.Join(", ", names)});";
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        transaction.Commit();
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Tag>> GetTagsAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT t.id, t.name, COUNT(mt.media_id)
+            FROM tags AS t
+            LEFT JOIN media_tags AS mt ON mt.tag_id = t.id
+            GROUP BY t.id, t.name
+            ORDER BY t.name;
+            """;
+
+        var tags = new List<Tag>();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            tags.Add(new Tag(reader.GetInt64(0), reader.GetString(1), reader.GetInt32(2)));
+        }
+
+        return tags;
+    }
+
+    /// <inheritdoc />
+    public async Task<Tag> CreateTagAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var normalizedName = NormalizeTagName(name);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        using (var existing = connection.CreateCommand())
+        {
+            existing.CommandText = "SELECT COUNT(*) FROM tags WHERE name = @name;";
+            existing.Parameters.AddWithValue("@name", normalizedName);
+            var count = Convert.ToInt32(
+                await existing.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+
+            if (count > 0)
+            {
+                throw new InvalidOperationException($"标签“{normalizedName}”已存在。");
+            }
+        }
+
+        try
+        {
+            using var insert = connection.CreateCommand();
+            insert.CommandText = "INSERT INTO tags (name) VALUES (@name); SELECT last_insert_rowid();";
+            insert.Parameters.AddWithValue("@name", normalizedName);
+            var id = Convert.ToInt64(
+                await insert.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+
+            return new Tag(id, normalizedName, 0);
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
+        {
+            throw new InvalidOperationException($"标签“{normalizedName}”已存在。", exception);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task RenameTagAsync(
+        long tagId,
+        string name,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedName = NormalizeTagName(name);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        using (var existing = connection.CreateCommand())
+        {
+            existing.CommandText = "SELECT COUNT(*) FROM tags WHERE name = @name AND id <> @id;";
+            existing.Parameters.AddWithValue("@name", normalizedName);
+            existing.Parameters.AddWithValue("@id", tagId);
+            var count = Convert.ToInt32(
+                await existing.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+
+            if (count > 0)
+            {
+                throw new InvalidOperationException($"标签“{normalizedName}”已存在。");
+            }
+        }
+
+        try
+        {
+            using var update = connection.CreateCommand();
+            update.CommandText = "UPDATE tags SET name = @name WHERE id = @id;";
+            update.Parameters.AddWithValue("@name", normalizedName);
+            update.Parameters.AddWithValue("@id", tagId);
+            await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
+        {
+            throw new InvalidOperationException($"标签“{normalizedName}”已存在。", exception);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task DeleteTagAsync(long tagId, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM tags WHERE id = @id;";
+        command.Parameters.AddWithValue("@id", tagId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<long, IReadOnlyList<Tag>>> GetAllMediaTagsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT mt.media_id, t.id, t.name,
+                   (SELECT COUNT(*) FROM media_tags AS c WHERE c.tag_id = t.id)
+            FROM media_tags AS mt
+            JOIN tags AS t ON t.id = mt.tag_id
+            ORDER BY t.name, t.id;
+            """;
+
+        var result = new Dictionary<long, IReadOnlyList<Tag>>();
+        var buffers = new Dictionary<long, List<Tag>>();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var mediaId = reader.GetInt64(0);
+
+            if (!buffers.TryGetValue(mediaId, out var tags))
+            {
+                tags = [];
+                buffers.Add(mediaId, tags);
+                result.Add(mediaId, tags);
+            }
+
+            tags.Add(new Tag(reader.GetInt64(1), reader.GetString(2), reader.GetInt32(3)));
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task AddTagToMediaAsync(
+        IReadOnlyList<long> mediaIds,
+        long tagId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(mediaIds);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (mediaIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+
+        foreach (var chunk in Chunk(mediaIds))
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+
+            var names = new string[chunk.Count];
+
+            for (var i = 0; i < chunk.Count; i++)
+            {
+                names[i] = "@id" + i.ToString(CultureInfo.InvariantCulture);
+                command.Parameters.AddWithValue(names[i], chunk[i]);
+            }
+
+            command.Parameters.AddWithValue("@tagId", tagId);
+            command.CommandText =
+                $"INSERT OR IGNORE INTO media_tags (media_id, tag_id) " +
+                $"SELECT id, @tagId FROM media WHERE id IN ({string.Join(", ", names)});";
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        transaction.Commit();
+    }
+
+    /// <inheritdoc />
+    public async Task RemoveTagFromMediaAsync(
+        IReadOnlyList<long> mediaIds,
+        long tagId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(mediaIds);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (mediaIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+
+        foreach (var chunk in Chunk(mediaIds))
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+
+            var names = new string[chunk.Count];
+
+            for (var i = 0; i < chunk.Count; i++)
+            {
+                names[i] = "@id" + i.ToString(CultureInfo.InvariantCulture);
+                command.Parameters.AddWithValue(names[i], chunk[i]);
+            }
+
+            command.Parameters.AddWithValue("@tagId", tagId);
+            command.CommandText =
+                $"DELETE FROM media_tags WHERE tag_id = @tagId AND media_id IN ({string.Join(", ", names)});";
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        transaction.Commit();
+    }
+
+    /// <inheritdoc />
+    public async Task<MediaMetadata?> GetMetadataAsync(
+        long mediaId,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT width, height, duration_ms, video_codec, audio_codec, bitrate, frame_rate, extracted_at
+            FROM media_metadata
+            WHERE media_id = @mediaId;
+            """;
+        command.Parameters.AddWithValue("@mediaId", mediaId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return new MediaMetadata
+        {
+            Width = reader.IsDBNull(0) ? null : reader.GetInt32(0),
+            Height = reader.IsDBNull(1) ? null : reader.GetInt32(1),
+            Duration = reader.IsDBNull(2) ? null : TimeSpan.FromMilliseconds(reader.GetInt64(2)),
+            VideoCodec = reader.IsDBNull(3) ? null : reader.GetString(3),
+            AudioCodec = reader.IsDBNull(4) ? null : reader.GetString(4),
+            Bitrate = reader.IsDBNull(5) ? null : reader.GetInt64(5),
+            FrameRate = reader.IsDBNull(6) ? null : reader.GetDouble(6),
+            ExtractedAt = ParseTimestamp(reader.GetString(7))
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task SaveMetadataAsync(
+        long mediaId,
+        MediaMetadata metadata,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO media_metadata
+                (media_id, width, height, duration_ms, video_codec, audio_codec, bitrate, frame_rate, extracted_at)
+            VALUES
+                (@mediaId, @width, @height, @durationMs, @videoCodec, @audioCodec, @bitrate, @frameRate, @extractedAt)
+            ON CONFLICT(media_id) DO UPDATE SET
+                width = excluded.width,
+                height = excluded.height,
+                duration_ms = excluded.duration_ms,
+                video_codec = excluded.video_codec,
+                audio_codec = excluded.audio_codec,
+                bitrate = excluded.bitrate,
+                frame_rate = excluded.frame_rate,
+                extracted_at = excluded.extracted_at;
+            """;
+
+        var extractedAt = metadata.ExtractedAt == default ? DateTimeOffset.UtcNow : metadata.ExtractedAt;
+
+        command.Parameters.AddWithValue("@mediaId", mediaId);
+        command.Parameters.AddWithValue("@width", (object?)metadata.Width ?? DBNull.Value);
+        command.Parameters.AddWithValue("@height", (object?)metadata.Height ?? DBNull.Value);
+        command.Parameters.AddWithValue(
+            "@durationMs",
+            metadata.Duration is { } duration ? (long)duration.TotalMilliseconds : DBNull.Value);
+        command.Parameters.AddWithValue("@videoCodec", (object?)metadata.VideoCodec ?? DBNull.Value);
+        command.Parameters.AddWithValue("@audioCodec", (object?)metadata.AudioCodec ?? DBNull.Value);
+        command.Parameters.AddWithValue("@bitrate", (object?)metadata.Bitrate ?? DBNull.Value);
+        command.Parameters.AddWithValue("@frameRate", (object?)metadata.FrameRate ?? DBNull.Value);
+        command.Parameters.AddWithValue("@extractedAt", FormatTimestamp(extractedAt));
+
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _initializeLock.Dispose();
+    }
+
+    private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken)
+    {
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = Library.DatabasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
+            DefaultTimeout = 5
+        };
+
+        var connection = new SqliteConnection(builder.ToString());
+
+        try
+        {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            using var pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA foreign_keys = ON;";
+            await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static string BuildFilter(MediaQuery query, SqliteCommand command)
+    {
+        var clauses = new List<string>();
+
+        if (query.LocationKind is { } locationKind)
+        {
+            clauses.Add("location_kind = @locationKind");
+            command.Parameters.AddWithValue("@locationKind", (int)locationKind);
+
+            if (query.Folder is not null)
+            {
+                command.Parameters.AddWithValue("@folder", query.Folder);
+
+                if (query.IncludeSubfolders)
+                {
+                    // An empty folder means the library root: every stored folder is a descendant.
+                    var prefix = query.Folder.Length == 0
+                        ? "%"
+                        : EscapeLike(query.Folder + "\\") + "%";
+                    clauses.Add("(folder = @folder OR folder LIKE @folderPrefix ESCAPE '\\')");
+                    command.Parameters.AddWithValue("@folderPrefix", prefix);
+                }
+                else
+                {
+                    clauses.Add("folder = @folder");
+                }
+            }
+        }
+
+        if (query.UnratedOnly)
+        {
+            clauses.Add("rating = 0");
+        }
+
+        if (query.MinRating is { } minRating)
+        {
+            clauses.Add("rating >= @minRating");
+            command.Parameters.AddWithValue("@minRating", minRating);
+        }
+
+        var tagIds = query.TagIds.Distinct().ToList();
+
+        if (tagIds.Count > 0)
+        {
+            var chunks = Chunk(tagIds);
+            var groups = new List<string>(chunks.Count);
+            var parameterIndex = 0;
+
+            foreach (var chunk in chunks)
+            {
+                var names = new string[chunk.Count];
+
+                for (var i = 0; i < chunk.Count; i++)
+                {
+                    var name = "@tag" + parameterIndex.ToString(CultureInfo.InvariantCulture);
+                    names[i] = name;
+                    command.Parameters.AddWithValue(name, chunk[i]);
+                    parameterIndex++;
+                }
+
+                groups.Add("(" + string.Join(", ", names) + ")");
+            }
+
+            var tagFilter = string.Join(" OR tag_id IN ", groups);
+
+            if (query.TagMatch == TagMatchMode.All)
+            {
+                clauses.Add(
+                    "id IN (SELECT media_id FROM media_tags " +
+                    $"WHERE tag_id IN {tagFilter} GROUP BY media_id " +
+                    $"HAVING COUNT(DISTINCT tag_id) = @tagCount)");
+                command.Parameters.AddWithValue("@tagCount", tagIds.Count);
+            }
+            else
+            {
+                clauses.Add(
+                    $"id IN (SELECT media_id FROM media_tags WHERE tag_id IN {tagFilter})");
+            }
+        }
+
+        if (!string.IsNullOrEmpty(query.SearchText))
+        {
+            clauses.Add("file_name LIKE @search ESCAPE '\\'");
+            command.Parameters.AddWithValue("@search", "%" + EscapeLike(query.SearchText) + "%");
+        }
+
+        return clauses.Count == 0 ? string.Empty : "WHERE " + string.Join(" AND ", clauses);
+    }
+
+    private static MediaRecord ReadMediaRecord(SqliteDataReader reader) => new()
+    {
+        Id = reader.GetInt64(0),
+        LocationKind = (MediaLocationKind)reader.GetInt32(1),
+        StoredPath = reader.GetString(2),
+        Folder = reader.GetString(3),
+        FileName = reader.GetString(4),
+        Kind = (MediaKind)reader.GetInt32(5),
+        SizeBytes = reader.GetInt64(6),
+        LastWriteTime = ParseTimestamp(reader.GetString(7)),
+        ImportedAt = ParseTimestamp(reader.GetString(8)),
+        Rating = reader.GetInt32(9)
+    };
+
+    private static string EscapeLike(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("%", "\\%", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal);
+
+    private static string NormalizeTagName(string name)
+    {
+        var normalized = (name ?? string.Empty).Trim();
+
+        if (normalized.Length == 0)
+        {
+            throw new ArgumentException("标签名称不能为空。", nameof(name));
+        }
+
+        if (normalized.Length > 50)
+        {
+            throw new ArgumentException("标签名称不能超过 50 个字符。", nameof(name));
+        }
+
+        return normalized;
+    }
+
+    private static string FormatTimestamp(DateTimeOffset value) =>
+        value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+    private static DateTimeOffset ParseTimestamp(string value) =>
+        DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    private static List<List<long>> Chunk(IReadOnlyList<long> ids)
+    {
+        var chunks = new List<List<long>>();
+
+        for (var index = 0; index < ids.Count; index += MaxParametersPerStatement)
+        {
+            var count = Math.Min(MaxParametersPerStatement, ids.Count - index);
+            var chunk = new List<long>(count);
+
+            for (var offset = 0; offset < count; offset++)
+            {
+                chunk.Add(ids[index + offset]);
+            }
+
+            chunks.Add(chunk);
+        }
+
+        return chunks;
+    }
+}

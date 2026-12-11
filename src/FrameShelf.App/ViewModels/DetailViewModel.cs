@@ -1,0 +1,441 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using FrameShelf.App.Helpers;
+using FrameShelf.App.Models;
+using FrameShelf.App.Services;
+
+namespace FrameShelf.App.ViewModels;
+
+/// <summary>
+/// The right-bottom panel: file information, metadata, rating and the tag checklist of the
+/// selected media items. Rating and tag changes apply to every selected item.
+/// </summary>
+public partial class DetailViewModel : ObservableObject
+{
+    private const string UnknownText = "—";
+    private const string LoadingText = "读取中…";
+
+    private readonly MainViewModel _owner;
+    private readonly IMetadataService _metadataService;
+    private readonly List<MediaItemViewModel> _selected = [];
+    private IReadOnlyList<Tag> _libraryTags = [];
+    private CancellationTokenSource? _metadataCancellation;
+    private bool _suppressTagChecks;
+
+    /// <summary>Creates the detail panel.</summary>
+    public DetailViewModel(MainViewModel owner, IMetadataService metadataService)
+    {
+        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
+        _metadataService = metadataService ?? throw new ArgumentNullException(nameof(metadataService));
+
+        for (var value = 1; value <= 5; value++)
+        {
+            Stars.Add(new StarViewModel(value));
+        }
+    }
+
+    public ObservableCollection<TagCheckItemViewModel> TagChecks { get; } = [];
+
+    public ObservableCollection<StarViewModel> Stars { get; } = [];
+
+    [ObservableProperty]
+    private MediaItemViewModel? _primary;
+
+    [ObservableProperty]
+    private int _selectionCount;
+
+    [ObservableProperty]
+    private bool _isMetadataLoading;
+
+    [ObservableProperty]
+    private string _fileNameText = UnknownText;
+
+    [ObservableProperty]
+    private string _kindText = UnknownText;
+
+    [ObservableProperty]
+    private string _sizeText = UnknownText;
+
+    [ObservableProperty]
+    private string _lastWriteTimeText = UnknownText;
+
+    [ObservableProperty]
+    private string _extensionText = UnknownText;
+
+    [ObservableProperty]
+    private string _filePathText = UnknownText;
+
+    [ObservableProperty]
+    private string _locationText = UnknownText;
+
+    [ObservableProperty]
+    private string _resolutionText = UnknownText;
+
+    [ObservableProperty]
+    private string _durationText = UnknownText;
+
+    [ObservableProperty]
+    private string _videoCodecText = UnknownText;
+
+    [ObservableProperty]
+    private string _audioCodecText = UnknownText;
+
+    [ObservableProperty]
+    private string _bitrateText = UnknownText;
+
+    [ObservableProperty]
+    private string _frameRateText = UnknownText;
+
+    public bool HasSelection => SelectionCount > 0;
+
+    public bool HasSingleSelection => SelectionCount == 1 && Primary is not null;
+
+    public bool HasMultipleSelection => SelectionCount > 1;
+
+    public string SelectionSummary => SelectionCount switch
+    {
+        0 => "未选择媒体",
+        1 => Primary?.FileName ?? "未选择媒体",
+        _ => $"已选择 {SelectionCount} 项"
+    };
+
+    public string RatingSummary => Primary?.Rating is > 0 and var rating
+        ? $"{rating} 星"
+        : "未评分";
+
+    public bool HasTags => _libraryTags.Count > 0;
+
+    public bool ShowTagHint => _libraryTags.Count == 0;
+
+    /// <summary>Replaces the selection shown by the detail panel.</summary>
+    public void UpdateSelection(
+        IReadOnlyList<MediaItemViewModel> selected,
+        MediaItemViewModel? primary)
+    {
+        _selected.Clear();
+        _selected.AddRange(selected);
+
+        SelectionCount = selected.Count;
+        Primary = selected.Count > 0 ? primary ?? selected[0] : null;
+
+        if (selected.Count == 1 && Primary is not null)
+        {
+            UpdateFileInfo(Primary);
+            _ = LoadMetadataAsync(Primary);
+        }
+        else
+        {
+            CancelMetadataLoad();
+            ClearFileInfo();
+            SetMetadataText(UnknownText);
+        }
+
+        UpdateStars();
+        RebuildTagChecks();
+        NotifyComputedProperties();
+    }
+
+    /// <summary>Replaces the library's tag dictionary shown as a checklist.</summary>
+    public void SetLibraryTags(IReadOnlyList<Tag> tags)
+    {
+        _libraryTags = tags ?? [];
+
+        OnPropertyChanged(nameof(HasTags));
+        OnPropertyChanged(nameof(ShowTagHint));
+        RebuildTagChecks();
+    }
+
+    /// <summary>Clears the panel when the library closes.</summary>
+    public void Reset()
+    {
+        CancelMetadataLoad();
+        _selected.Clear();
+        _libraryTags = [];
+        SelectedCountReset();
+        ClearFileInfo();
+        SetMetadataText(UnknownText);
+        UpdateStars();
+        TagChecks.Clear();
+        NotifyComputedProperties();
+    }
+
+    /// <summary>Sets the rating of every selected item; clicking the current value clears it.</summary>
+    [RelayCommand]
+    private async Task SetRatingAsync(int value)
+    {
+        var store = _owner.Store;
+
+        if (store is null || _selected.Count == 0)
+        {
+            return;
+        }
+
+        var currentRating = Primary?.Rating ?? 0;
+        var target = currentRating == value ? 0 : Math.Clamp(value, 0, 5);
+
+        try
+        {
+            await store.SetRatingAsync(_selected.Select(item => item.Id).ToList(), target);
+
+            foreach (var item in _selected)
+            {
+                item.Rating = target;
+            }
+
+            UpdateStars();
+            NotifyComputedProperties();
+        }
+        catch (Exception exception)
+        {
+            _owner.ShowErrorDialog($"设置评分失败：{exception.Message}");
+        }
+    }
+
+    private void SelectedCountReset()
+    {
+        SelectionCount = 0;
+        Primary = null;
+    }
+
+    private void NotifyComputedProperties()
+    {
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(HasSingleSelection));
+        OnPropertyChanged(nameof(HasMultipleSelection));
+        OnPropertyChanged(nameof(SelectionSummary));
+    }
+
+    private void UpdateFileInfo(MediaItemViewModel item)
+    {
+        FileNameText = item.FileName;
+        KindText = item.KindLabel;
+        SizeText = item.SizeText;
+        LastWriteTimeText = item.LastWriteTimeText;
+        ExtensionText = item.Extension;
+        FilePathText = item.FilePath;
+        LocationText = item.LocationLabel;
+    }
+
+    private void ClearFileInfo()
+    {
+        FileNameText = UnknownText;
+        KindText = UnknownText;
+        SizeText = UnknownText;
+        LastWriteTimeText = UnknownText;
+        ExtensionText = UnknownText;
+        FilePathText = UnknownText;
+        LocationText = UnknownText;
+    }
+
+    private async Task LoadMetadataAsync(MediaItemViewModel item)
+    {
+        CancelMetadataLoad();
+
+        var store = _owner.Store;
+
+        if (store is null)
+        {
+            SetMetadataText(UnknownText);
+            return;
+        }
+
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_owner.LibraryToken);
+        _metadataCancellation = cancellation;
+        IsMetadataLoading = true;
+        SetMetadataText(LoadingText);
+
+        try
+        {
+            var metadata = await store.GetMetadataAsync(item.Id, cancellation.Token);
+
+            if (metadata is null && !item.IsMissing && File.Exists(item.FilePath))
+            {
+                metadata = await _metadataService.ExtractAsync(
+                    item.FilePath,
+                    item.Kind,
+                    cancellation.Token);
+
+                if (metadata is not null)
+                {
+                    await store.SaveMetadataAsync(item.Id, metadata, cancellation.Token);
+                }
+            }
+
+            if (cancellation.IsCancellationRequested || !ReferenceEquals(Primary, item))
+            {
+                return;
+            }
+
+            item.Metadata = metadata;
+            ApplyMetadata(metadata);
+        }
+        catch (OperationCanceledException)
+        {
+            // The selection changed while the metadata was loading.
+        }
+        catch (Exception)
+        {
+            if (!cancellation.IsCancellationRequested && ReferenceEquals(Primary, item))
+            {
+                ApplyMetadata(null);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_metadataCancellation, cancellation))
+            {
+                _metadataCancellation = null;
+                IsMetadataLoading = false;
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
+    private void CancelMetadataLoad()
+    {
+        if (_metadataCancellation is null)
+        {
+            return;
+        }
+
+        _metadataCancellation.Cancel();
+        _metadataCancellation.Dispose();
+        _metadataCancellation = null;
+        IsMetadataLoading = false;
+    }
+
+    private void ApplyMetadata(MediaMetadata? metadata)
+    {
+        ResolutionText = FormatHelpers.FormatResolution(metadata?.Width, metadata?.Height);
+        DurationText = metadata?.Duration is { } duration
+            ? FormatHelpers.FormatDuration(duration)
+            : UnknownText;
+        VideoCodecText = string.IsNullOrWhiteSpace(metadata?.VideoCodec) ? UnknownText : metadata!.VideoCodec!;
+        AudioCodecText = string.IsNullOrWhiteSpace(metadata?.AudioCodec) ? UnknownText : metadata!.AudioCodec!;
+        BitrateText = FormatHelpers.FormatBitrate(metadata?.Bitrate);
+        FrameRateText = FormatHelpers.FormatFrameRate(metadata?.FrameRate);
+    }
+
+    private void SetMetadataText(string text)
+    {
+        ResolutionText = text;
+        DurationText = text;
+        VideoCodecText = text;
+        AudioCodecText = text;
+        BitrateText = text;
+        FrameRateText = text;
+    }
+
+    private void UpdateStars()
+    {
+        var rating = Primary?.Rating ?? 0;
+
+        foreach (var star in Stars)
+        {
+            star.IsFilled = star.Value <= rating;
+        }
+
+        OnPropertyChanged(nameof(RatingSummary));
+    }
+
+    private void RebuildTagChecks()
+    {
+        _suppressTagChecks = true;
+
+        try
+        {
+            TagChecks.Clear();
+
+            foreach (var tag in _libraryTags)
+            {
+                var state = GetTagState(tag.Id);
+                TagChecks.Add(new TagCheckItemViewModel(tag, state, OnTagCheckChanged));
+            }
+        }
+        finally
+        {
+            _suppressTagChecks = false;
+        }
+    }
+
+    private bool? GetTagState(long tagId)
+    {
+        if (_selected.Count == 0)
+        {
+            return false;
+        }
+
+        var withTag = _selected.Count(item => item.HasTag(tagId));
+
+        if (withTag == 0)
+        {
+            return false;
+        }
+
+        return withTag == _selected.Count ? true : null;
+    }
+
+    private void OnTagCheckChanged(TagCheckItemViewModel item)
+    {
+        if (_suppressTagChecks)
+        {
+            return;
+        }
+
+        _ = ApplyTagCheckAsync(item);
+    }
+
+    private async Task ApplyTagCheckAsync(TagCheckItemViewModel item)
+    {
+        var store = _owner.Store;
+
+        if (store is null || _selected.Count == 0)
+        {
+            return;
+        }
+
+        var tag = item.Tag;
+        var add = item.IsChecked == true;
+        var ids = _selected.Select(media => media.Id).ToList();
+
+        try
+        {
+            if (add)
+            {
+                await store.AddTagToMediaAsync(ids, tag.Id);
+            }
+            else
+            {
+                await store.RemoveTagFromMediaAsync(ids, tag.Id);
+            }
+
+            foreach (var media in _selected)
+            {
+                if (add)
+                {
+                    media.AddTag(tag);
+                }
+                else
+                {
+                    media.RemoveTag(tag.Id);
+                }
+            }
+
+            await _owner.RefreshTagsAsync();
+        }
+        catch (Exception exception)
+        {
+            _owner.ShowErrorDialog($"更新标签失败：{exception.Message}");
+            RebuildTagChecks();
+        }
+    }
+
+    partial void OnPrimaryChanged(MediaItemViewModel? value) =>
+        NotifyComputedProperties();
+
+    partial void OnSelectionCountChanged(int value) =>
+        NotifyComputedProperties();
+}

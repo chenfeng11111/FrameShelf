@@ -1,0 +1,171 @@
+using System.IO;
+using FrameShelf.App.Models;
+using FrameShelf.App.Services;
+
+namespace FrameShelf.App.Tests;
+
+public sealed class AppSettingsServiceTests
+{
+    [Fact]
+    public void MissingFileLoadsDefaults()
+    {
+        using var workspace = new TempDirectory();
+        var service = new AppSettingsService(workspace.Combine("settings.json"));
+        var beforeLoad = service.Current;
+
+        service.Load();
+
+        Assert.Same(beforeLoad, service.Current);
+        Assert.Equal(1320, service.Current.WindowWidth);
+        Assert.Equal(840, service.Current.WindowHeight);
+        Assert.Equal(BrowseZoom.DefaultItemsPerRow, service.Current.ItemsPerRow);
+        Assert.Empty(service.Current.RecentLibraries);
+    }
+
+    [Fact]
+    public void SaveThenLoadRoundTripsValues()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("config", "settings.json");
+
+        var first = new AppSettingsService(path);
+        first.Load();
+        first.Current.WindowWidth = 1500;
+        first.Current.WindowHeight = 900;
+        first.Current.WindowMaximized = true;
+        first.Current.LeftColumnWidth = 300;
+        first.Current.RightColumnWidth = 420;
+        first.Current.LeftTopRatio = 0.7;
+        first.Current.RightTopRatio = 0.4;
+        first.Current.ItemsPerRow = 8;
+        first.Current.FfmpegPath = @"C:\tools\ffmpeg.exe";
+        first.AddRecentLibrary(new Library(workspace.Combine("库一"), "库一"));
+
+        first.Save();
+
+        var second = new AppSettingsService(path);
+        second.Load();
+
+        Assert.Equal(1500, second.Current.WindowWidth);
+        Assert.Equal(900, second.Current.WindowHeight);
+        Assert.True(second.Current.WindowMaximized);
+        Assert.Equal(300, second.Current.LeftColumnWidth);
+        Assert.Equal(420, second.Current.RightColumnWidth);
+        Assert.Equal(0.7, second.Current.LeftTopRatio);
+        Assert.Equal(0.4, second.Current.RightTopRatio);
+        Assert.Equal(8, second.Current.ItemsPerRow);
+        Assert.Equal(@"C:\tools\ffmpeg.exe", second.Current.FfmpegPath);
+
+        var recent = Assert.Single(second.Current.RecentLibraries);
+        Assert.Equal("库一", recent.Name);
+        Assert.Equal(Path.GetFullPath(workspace.Combine("库一")), recent.Path);
+    }
+
+    [Fact]
+    public void CorruptFileIsMovedAsideAndDefaultsAreUsed()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        File.WriteAllText(path, "{ definitely not json");
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        Assert.Equal(1320, service.Current.WindowWidth);
+        Assert.Empty(service.Current.RecentLibraries);
+        Assert.False(File.Exists(path));
+        Assert.True(File.Exists(path + ".bad"));
+    }
+
+    [Fact]
+    public void LoadedValuesAreClampedAndSanitized()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        File.WriteAllText(path, """
+            {
+              "windowWidth": 100,
+              "windowHeight": 100,
+              "windowLeft": 12.5,
+              "windowTop": null,
+              "windowMaximized": false,
+              "leftColumnWidth": 50,
+              "rightColumnWidth": 50,
+              "leftTopRatio": 0.01,
+              "rightTopRatio": 2,
+              "itemsPerRow": 99,
+              "ffmpegPath": "",
+              "recentLibraries": [
+                { "path": "C:\\Library", "name": "Library", "lastOpened": "2024-01-01T00:00:00+00:00" },
+                { "path": "", "name": "ignored", "lastOpened": "2024-01-01T00:00:00+00:00" }
+              ]
+            }
+            """);
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        Assert.Equal(800, service.Current.WindowWidth);
+        Assert.Equal(500, service.Current.WindowHeight);
+        Assert.Equal(12.5, service.Current.WindowLeft);
+        Assert.Null(service.Current.WindowTop);
+        Assert.Equal(160, service.Current.LeftColumnWidth);
+        Assert.Equal(200, service.Current.RightColumnWidth);
+        Assert.Equal(0.15, service.Current.LeftTopRatio);
+        Assert.Equal(0.85, service.Current.RightTopRatio);
+        Assert.Equal(BrowseZoom.MaxItemsPerRow, service.Current.ItemsPerRow);
+        Assert.Null(service.Current.FfmpegPath);
+
+        var recent = Assert.Single(service.Current.RecentLibraries);
+        Assert.Equal(@"C:\Library", recent.Path);
+    }
+
+    [Fact]
+    public void RecentLibrariesAreOrderedDeduplicatedAndLimited()
+    {
+        using var workspace = new TempDirectory();
+        var service = new AppSettingsService(workspace.Combine("settings.json"));
+        service.Load();
+
+        for (var index = 1; index <= 12; index++)
+        {
+            service.AddRecentLibrary(new Library(workspace.Combine($"库{index}"), $"库{index}"));
+        }
+
+        Assert.Equal(10, service.Current.RecentLibraries.Count);
+        Assert.Equal(Path.GetFullPath(workspace.Combine("库12")), service.Current.RecentLibraries[0].Path);
+        Assert.Equal(Path.GetFullPath(workspace.Combine("库3")), service.Current.RecentLibraries[^1].Path);
+
+        service.AddRecentLibrary(new Library(workspace.Combine("库5"), "库5"));
+
+        Assert.Equal(10, service.Current.RecentLibraries.Count);
+        Assert.Equal(Path.GetFullPath(workspace.Combine("库5")), service.Current.RecentLibraries[0].Path);
+        Assert.Equal(
+            1,
+            service.Current.RecentLibraries.Count(entry =>
+                string.Equals(entry.Path, Path.GetFullPath(workspace.Combine("库5")), StringComparison.OrdinalIgnoreCase)));
+
+        service.RemoveRecentLibrary(Path.GetFullPath(workspace.Combine("库5")).ToUpperInvariant());
+
+        Assert.DoesNotContain(service.Current.RecentLibraries, entry =>
+            string.Equals(entry.Path, Path.GetFullPath(workspace.Combine("库5")), StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(9, service.Current.RecentLibraries.Count);
+    }
+
+    [Fact]
+    public void RecentLibraryUsesLibraryRootPathAndCurrentInstanceIsStable()
+    {
+        using var workspace = new TempDirectory();
+        var service = new AppSettingsService(workspace.Combine("settings.json"));
+        service.Load();
+
+        var current = service.Current;
+        var library = new Library(workspace.Combine("库"), "库");
+
+        service.AddRecentLibrary(library);
+
+        Assert.Same(current, service.Current);
+        Assert.Equal(library.RootPath, service.Current.RecentLibraries[0].Path);
+        Assert.NotEqual(default, service.Current.RecentLibraries[0].LastOpened);
+    }
+}

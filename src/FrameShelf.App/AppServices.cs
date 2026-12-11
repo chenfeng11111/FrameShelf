@@ -1,15 +1,33 @@
+using FrameShelf.App.Services;
+
 namespace FrameShelf.App;
 
 /// <summary>
-/// Application composition root. Long-lived services (LibVLC, SQLite, thumbnail cache, ...)
-/// will be created and disposed here as the project grows.
+/// Application composition root. Long-lived services are created and disposed here.
 /// </summary>
 public sealed class AppServices : IDisposable
 {
-    public Services.IFolderScanner FolderScanner { get; } = new Services.FolderScanner();
+    public AppServices()
+    {
+        ImportService = new ImportService(FolderScanner);
+        ThumbnailService = new ThumbnailService(Settings);
+        Settings.Load();
+    }
+
+    public IFolderScanner FolderScanner { get; } = new FolderScanner();
+
+    public ILibraryService LibraryService { get; } = new LibraryService();
+
+    public IImportService ImportService { get; }
+
+    public IAppSettingsService Settings { get; } = new AppSettingsService();
+
+    public IThumbnailService ThumbnailService { get; }
+
+    public IMetadataService MetadataService { get; } = new MediaInfoMetadataService();
 
     public void Dispose()
     {
-        // Nothing to dispose yet.
+        // Every service above is stateless or opens connections per call, so there is nothing to release yet.
     }
 }

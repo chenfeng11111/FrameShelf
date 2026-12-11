@@ -1,11 +1,172 @@
+using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
+using FrameShelf.App.Models;
+using FrameShelf.App.ViewModels;
 
 namespace FrameShelf.App.Views;
 
 public partial class MainWindow : Window
 {
+    private const double MinSideWidth = 140;
+    private const double RightMinSideWidth = 170;
+    private const double MinRatio = 0.15;
+    private const double MaxRatio = 0.85;
+
+    private bool _layoutRestored;
+
     public MainWindow()
     {
         InitializeComponent();
+
+        Loaded += OnLoaded;
+        Closing += OnClosing;
+        Closed += OnClosed;
+    }
+
+    private MainViewModel? ViewModel => DataContext as MainViewModel;
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_layoutRestored)
+        {
+            return;
+        }
+
+        _layoutRestored = true;
+
+        var viewModel = ViewModel;
+
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        var settings = viewModel.Settings;
+
+        RestoreWindow(settings);
+
+        var maxSide = Math.Max(MinSideWidth, (ActualWidth - 360) / 2);
+
+        LeftColumn.Width = new GridLength(
+            Math.Clamp(settings.LeftColumnWidth, MinSideWidth, maxSide),
+            GridUnitType.Pixel);
+        RightColumn.Width = new GridLength(
+            Math.Clamp(settings.RightColumnWidth, RightMinSideWidth, Math.Max(RightMinSideWidth, maxSide)),
+            GridUnitType.Pixel);
+
+        ApplyRatio(LeftTopRow, LeftBottomRow, settings.LeftTopRatio);
+        ApplyRatio(RightTopRow, RightBottomRow, settings.RightTopRatio);
+
+        if (settings.WindowMaximized)
+        {
+            WindowState = WindowState.Maximized;
+        }
+    }
+
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        var viewModel = ViewModel;
+
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        PersistLayout(viewModel.Settings);
+        viewModel.PersistSettings();
+    }
+
+    private void OnClosed(object? sender, EventArgs e) =>
+        ViewModel?.Shutdown();
+
+    private void RestoreWindow(AppSettings settings)
+    {
+        // The work area of the primary monitor keeps the window on a single screen;
+        // the virtual screen only decides whether a saved position is still usable.
+        var workArea = SystemParameters.WorkArea;
+
+        var width = Math.Clamp(
+            settings.WindowWidth,
+            MinWidth,
+            Math.Max(MinWidth, workArea.Width));
+        var height = Math.Clamp(
+            settings.WindowHeight,
+            MinHeight,
+            Math.Max(MinHeight, workArea.Height));
+
+        Width = width;
+        Height = height;
+
+        if (settings.WindowLeft is { } left
+            && settings.WindowTop is { } top
+            && IsVisibleOnScreen(left, top, width, height))
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = left;
+            Top = top;
+            return;
+        }
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = workArea.Left + ((workArea.Width - width) / 2);
+        Top = workArea.Top + ((workArea.Height - height) / 2);
+    }
+
+    private void PersistLayout(AppSettings settings)
+    {
+        var bounds = WindowState == WindowState.Normal
+            ? new Rect(Left, Top, ActualWidth, ActualHeight)
+            : RestoreBounds;
+
+        settings.WindowWidth = bounds.Width > 0 ? bounds.Width : settings.WindowWidth;
+        settings.WindowHeight = bounds.Height > 0 ? bounds.Height : settings.WindowHeight;
+        settings.WindowLeft = bounds.Width > 0 ? bounds.Left : settings.WindowLeft;
+        settings.WindowTop = bounds.Height > 0 ? bounds.Top : settings.WindowTop;
+        settings.WindowMaximized = WindowState == WindowState.Maximized;
+
+        settings.LeftColumnWidth = Math.Max(MinSideWidth, LeftColumn.ActualWidth);
+        settings.RightColumnWidth = Math.Max(RightMinSideWidth, RightColumn.ActualWidth);
+
+        settings.LeftTopRatio = GetRatio(LeftTopRow, LeftBottomRow, settings.LeftTopRatio);
+        settings.RightTopRatio = GetRatio(RightTopRow, RightBottomRow, settings.RightTopRatio);
+    }
+
+    private static void ApplyRatio(
+        RowDefinition topRow,
+        RowDefinition bottomRow,
+        double ratio)
+    {
+        var value = double.IsFinite(ratio) ? Math.Clamp(ratio, MinRatio, MaxRatio) : 0.6;
+
+        topRow.Height = new GridLength(value, GridUnitType.Star);
+        bottomRow.Height = new GridLength(1 - value, GridUnitType.Star);
+    }
+
+    private static double GetRatio(
+        RowDefinition topRow,
+        RowDefinition bottomRow,
+        double fallback)
+    {
+        var total = topRow.ActualHeight + bottomRow.ActualHeight;
+
+        return total <= 0
+            ? fallback
+            : Math.Clamp(topRow.ActualHeight / total, MinRatio, MaxRatio);
+    }
+
+    private static bool IsVisibleOnScreen(double left, double top, double width, double height)
+    {
+        var right = left + width;
+        var bottom = top + height;
+        var virtualLeft = SystemParameters.VirtualScreenLeft;
+        var virtualTop = SystemParameters.VirtualScreenTop;
+        var virtualRight = virtualLeft + SystemParameters.VirtualScreenWidth;
+        var virtualBottom = virtualTop + SystemParameters.VirtualScreenHeight;
+
+        return right > virtualLeft
+            && left < virtualRight
+            && bottom > virtualTop
+            && top < virtualBottom;
     }
 }

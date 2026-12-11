@@ -1,0 +1,185 @@
+<UserControl x:Class="FrameShelf.App.Views.DetailView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:FrameShelf.App.ViewModels"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:DetailViewModel}"
+             FontSize="12">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="12,10,12,14">
+      <TextBlock FontSize="12"
+                 FontWeight="SemiBold"
+                 Foreground="{StaticResource TextSecondaryBrush}"
+                 Text="{Binding SelectionSummary}"
+                 TextTrimming="CharacterEllipsis"
+                 ToolTip="{Binding SelectionSummary}" />
+
+      <TextBlock Margin="0,16"
+                 HorizontalAlignment="Center"
+                 FontSize="11"
+                 Foreground="{StaticResource TextMutedBrush}"
+                 Text="选择一个媒体文件以查看详细信息"
+                 TextWrapping="Wrap">
+        <TextBlock.Style>
+          <Style TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding HasSelection}" Value="False">
+                <Setter Property="Visibility" Value="Visible" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </TextBlock.Style>
+      </TextBlock>
+
+      <!-- File information -->
+      <StackPanel Margin="0,10,0,0"
+                  Visibility="{Binding HasSingleSelection, Converter={StaticResource BoolToVisibility}}">
+        <TextBlock Style="{StaticResource SectionLabelStyle}" Text="文件" />
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="64" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+
+          <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="文件名" />
+          <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding FileNameText}" />
+
+          <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="类型" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding KindText}" />
+
+          <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="大小" />
+          <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding SizeText}" />
+
+          <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="修改时间" />
+          <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding LastWriteTimeText}" />
+
+          <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="格式" />
+          <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding ExtensionText}" />
+
+          <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="位置" />
+          <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding LocationText}" />
+
+          <TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="路径" />
+          <TextBlock Grid.Row="6"
+                     Grid.Column="1"
+                     Margin="0,0,0,7"
+                     FontSize="11"
+                     Foreground="{StaticResource TextSecondaryBrush}"
+                     Text="{Binding FilePathText}"
+                     TextWrapping="Wrap" />
+        </Grid>
+
+        <Border Height="1" Margin="0,8,0,10" Background="{StaticResource BorderBrush}" />
+
+        <TextBlock Style="{StaticResource SectionLabelStyle}" Text="元数据" />
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="64" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+
+          <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="分辨率" />
+          <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding ResolutionText}" />
+
+          <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="时长" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding DurationText}" />
+
+          <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="视频编码" />
+          <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding VideoCodecText}" />
+
+          <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="音频编码" />
+          <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding AudioCodecText}" />
+
+          <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="码率" />
+          <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding BitrateText}" />
+
+          <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="帧率" />
+          <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding FrameRateText}" />
+        </Grid>
+      </StackPanel>
+
+      <!-- Rating and tags -->
+      <StackPanel Margin="0,14,0,0"
+                  Visibility="{Binding HasSelection, Converter={StaticResource BoolToVisibility}}">
+        <Border Height="1" Margin="0,0,0,12" Background="{StaticResource BorderBrush}" />
+
+        <TextBlock Style="{StaticResource SectionLabelStyle}" Text="评分" />
+        <DockPanel>
+          <ItemsControl DockPanel.Dock="Left" ItemsSource="{Binding Stars}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button Command="{Binding DataContext.SetRatingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        CommandParameter="{Binding Value}"
+                        Style="{StaticResource StarButtonStyle}"
+                        ToolTip="点击设置评分，再次点击当前星级可清除评分">
+                  <TextBlock FontSize="22"
+                             Foreground="{StaticResource StarBrush}"
+                             Text="{Binding Glyph}" />
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Margin="8,0,0,0"
+                     VerticalAlignment="Center"
+                     FontSize="11"
+                     Foreground="{StaticResource TextMutedBrush}"
+                     Text="{Binding RatingSummary}" />
+        </DockPanel>
+        <TextBlock Margin="0,5,0,0"
+                   FontSize="10"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   Text="评分会应用到所有选中的媒体。"
+                   TextWrapping="Wrap" />
+
+        <TextBlock Margin="0,16,0,6" Style="{StaticResource SectionLabelStyle}" Text="标签" />
+        <ItemsControl ItemsSource="{Binding TagChecks}"
+                      Visibility="{Binding HasTags, Converter={StaticResource BoolToVisibility}}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <CheckBox Margin="0,3"
+                        Content="{Binding DisplayText}"
+                        IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                        IsThreeState="True" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Border Padding="10"
+                Background="{StaticResource SurfaceAltBrush}"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Visibility="{Binding ShowTagHint, Converter={StaticResource BoolToVisibility}}">
+          <TextBlock FontSize="11"
+                     Foreground="{StaticResource TextMutedBrush}"
+                     Text="请先在标签管理中添加标签。"
+                     TextWrapping="Wrap" />
+        </Border>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

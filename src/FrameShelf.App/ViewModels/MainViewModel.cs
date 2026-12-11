@@ -1,83 +1,737 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using FrameShelf.App.Helpers;
 using FrameShelf.App.Models;
 using FrameShelf.App.Services;
-using Microsoft.Win32;
+using Microsoft.VisualBasic.FileIO;
 
 namespace FrameShelf.App.ViewModels;
 
+/// <summary>
+/// The main window view model: library lifecycle, layout preferences and the orchestration of the
+/// folder tree, browser, tag manager, preview and detail panels.
+/// </summary>
 public partial class MainViewModel : ObservableObject
 {
-    private readonly IFolderScanner _folderScanner;
+    private readonly ILibraryService _libraryService;
+    private readonly IImportService _importService;
+    private readonly IAppSettingsService _settings;
+    private readonly IDialogService _dialogs;
+    private readonly ThumbnailLoader _thumbnailLoader;
 
-    public MainViewModel(IFolderScanner folderScanner)
+    private ILibraryStore? _store;
+    private Library? _currentLibrary;
+    private CancellationTokenSource? _libraryCancellation;
+    private CancellationToken _libraryToken;
+    private int _storeGeneration;
+
+    /// <summary>Creates the main view model using the services from the composition root.</summary>
+    public MainViewModel(AppServices services)
     {
-        _folderScanner = folderScanner;
+        ArgumentNullException.ThrowIfNull(services);
+
+        _libraryService = services.LibraryService;
+        _importService = services.ImportService;
+        _settings = services.Settings;
+        _dialogs = new DialogService();
+        _thumbnailLoader = new ThumbnailLoader(services.ThumbnailService);
+
+        Browse = new BrowseViewModel(_thumbnailLoader, _settings);
+        FolderTree = new FolderTreeViewModel();
+        TagManager = new TagManagerViewModel(this);
+        Detail = new DetailViewModel(this, services.MetadataService);
+        Preview = new PreviewViewModel(services);
+
+        FolderTree.Initialize(OnFolderSelected);
+
+        Browse.SelectionChanged += OnBrowseSelectionChanged;
+        Browse.OpenRequested += OnBrowseOpenRequested;
+        Browse.RemoveRequested += OnBrowseRemoveRequested;
+        Browse.FolderResetRequested += () => FolderTree.SelectRoot(notify: false);
+        Browse.ErrorOccurred += message => StatusText = message;
+
+        RefreshRecentLibraries();
+        StatusText = "请新建或打开资源库。";
     }
 
-    public ObservableCollection<MediaItem> Items { get; } = [];
+    public FolderTreeViewModel FolderTree { get; }
+
+    public BrowseViewModel Browse { get; }
+
+    public TagManagerViewModel TagManager { get; }
+
+    public DetailViewModel Detail { get; }
+
+    public PreviewViewModel Preview { get; }
+
+    public ObservableCollection<RecentLibrary> RecentLibraries { get; } = [];
+
+    /// <summary>Application settings used by the window to restore and persist its layout.</summary>
+    public AppSettings Settings => _settings.Current;
 
     [ObservableProperty]
-    private string? _folderPath;
-
-    [ObservableProperty]
-    private MediaItem? _selectedItem;
+    private bool _hasLibrary;
 
     [ObservableProperty]
     private bool _isBusy;
 
     [ObservableProperty]
-    private string _statusText = "选择一个文件夹开始浏览。";
+    private string _statusText = string.Empty;
+
+    [ObservableProperty]
+    private string _libraryDisplayName = "未打开资源库";
+
+    [ObservableProperty]
+    private string _windowTitle = "FrameShelf";
+
+    [ObservableProperty]
+    private int _totalMediaCount;
+
+    [ObservableProperty]
+    private string _importStatusText = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasRecentLibraries;
+
+    public string? CurrentLibraryPath => _currentLibrary?.RootPath;
+
+    /// <summary>True when a library is open but contains no media at all.</summary>
+    public bool IsLibraryEmpty => HasLibrary && TotalMediaCount == 0;
+
+    internal ILibraryStore? Store => _store;
+
+    internal IDialogService Dialogs => _dialogs;
+
+    internal CancellationToken LibraryToken => _libraryToken;
+
+    /// <summary>Applies command line arguments. Never throws; failures are reported in the status bar.</summary>
+    public async Task InitializeAsync(string[] args)
+    {
+        try
+        {
+            RefreshRecentLibraries();
+
+            var libraryPath = GetLibraryArgument(args);
+
+            if (!string.IsNullOrWhiteSpace(libraryPath))
+            {
+                await OpenLibraryCoreAsync(libraryPath, showErrors: false);
+                return;
+            }
+
+            StatusText = RecentLibraries.Count > 0
+                ? "从“最近”中选择资源库，或者新建、打开一个资源库。"
+                : "请新建或打开资源库。";
+        }
+        catch (Exception exception)
+        {
+            StatusText = $"启动失败：{exception.Message}";
+        }
+    }
+
+    /// <summary>Cancels pending work and releases the open store when the window closes.</summary>
+    public void Shutdown()
+    {
+        try
+        {
+            _libraryCancellation?.Cancel();
+            _libraryCancellation?.Dispose();
+            _libraryCancellation = null;
+            Browse.Detach();
+            _store?.Dispose();
+            _store = null;
+            _currentLibrary = null;
+            _thumbnailLoader.Dispose();
+            Preview.Dispose();
+        }
+        catch (Exception)
+        {
+            // Shutdown is best effort.
+        }
+    }
 
     [RelayCommand]
-    private async Task OpenFolderAsync()
+    private async Task NewLibraryAsync()
     {
-        var dialog = new OpenFolderDialog
-        {
-            Title = "选择包含图片或视频的文件夹",
-            Multiselect = false
-        };
-
-        if (dialog.ShowDialog() != true)
+        if (IsBusy)
         {
             return;
         }
 
-        FolderPath = dialog.FolderName;
-        await LoadFolderAsync();
+        var request = _dialogs.CreateLibrary();
+
+        if (request is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        StatusText = "正在创建资源库…";
+
+        try
+        {
+            await _libraryService.CreateAsync(request.FolderPath, request.Name);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException
+            or ArgumentException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            IsBusy = false;
+            StatusText = exception.Message;
+            _dialogs.ShowError(exception.Message, "新建资源库");
+            return;
+        }
+        catch (Exception exception)
+        {
+            IsBusy = false;
+            StatusText = $"新建资源库失败：{exception.Message}";
+            _dialogs.ShowError($"新建资源库失败：{exception.Message}", "新建资源库");
+            return;
+        }
+
+        IsBusy = false;
+        await OpenLibraryCoreAsync(request.FolderPath, showErrors: true);
     }
 
-    private async Task LoadFolderAsync()
+    [RelayCommand]
+    private async Task OpenLibraryDialogAsync()
     {
-        if (string.IsNullOrWhiteSpace(FolderPath))
+        if (IsBusy)
+        {
+            return;
+        }
+
+        var folder = _dialogs.PickFolder("选择资源库文件夹");
+
+        if (folder is null)
+        {
+            return;
+        }
+
+        await OpenLibraryCoreAsync(folder, showErrors: true);
+    }
+
+    [RelayCommand]
+    private async Task OpenRecentAsync(RecentLibrary? recent)
+    {
+        if (recent is null || IsBusy)
+        {
+            return;
+        }
+
+        if (!Directory.Exists(recent.Path))
+        {
+            _dialogs.ShowError("该资源库文件夹已不存在。", "打开资源库");
+            _settings.RemoveRecentLibrary(recent.Path);
+            SaveSettingsSafely();
+            RefreshRecentLibraries();
+            return;
+        }
+
+        await OpenLibraryCoreAsync(recent.Path, showErrors: true);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseLibrary))]
+    private async Task ImportAsync()
+    {
+        var library = _currentLibrary;
+        var store = _store;
+
+        if (library is null || store is null)
+        {
+            return;
+        }
+
+        SetStatus("正在打开导入对话框…");
+
+        try
+        {
+            var targetFolder = FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library } node
+                ? node.Folder
+                : null;
+
+            var viewModel = new ImportDialogViewModel(
+                library,
+                store,
+                _importService,
+                _dialogs,
+                targetFolder);
+
+            viewModel.ProgressReported += OnImportProgress;
+
+            try
+            {
+                _dialogs.ShowImportDialog(viewModel);
+            }
+            finally
+            {
+                viewModel.ProgressReported -= OnImportProgress;
+                viewModel.Dispose();
+                ImportStatusText = string.Empty;
+            }
+
+            if (!viewModel.WasStarted)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(viewModel.SummaryText))
+            {
+                StatusText = viewModel.SummaryText;
+            }
+
+            await ReloadAllAsync();
+        }
+        catch (Exception exception)
+        {
+            StatusText = $"导入失败：{exception.Message}";
+            _dialogs.ShowError(exception.ToString(), "导入媒体");
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseLibrary))]
+    private async Task RefreshAsync()
+    {
+        await ReloadAllAsync();
+        SetStatus("已刷新。");
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseLibrary))]
+    private async Task RemoveSelectedAsync()
+    {
+        var store = _store;
+
+        if (store is null)
+        {
+            return;
+        }
+
+        var items = Browse.SelectedItems;
+
+        if (items.Count == 0)
+        {
+            SetStatus("请先选择要移出的媒体。");
+            return;
+        }
+
+        var confirmed = _dialogs.Confirm(
+            $"确定要从资源库中移出 {items.Count} 项吗？\n库内文件会被移入回收站，外部引用文件只删除记录。",
+            "移出资源库");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        var removable = await Task.Run(() => DeletePhysicalFiles(items));
+        var failures = removable.Failures;
+
+        try
+        {
+            if (removable.Ids.Count > 0)
+            {
+                await store.RemoveMediaAsync(removable.Ids);
+            }
+        }
+        catch (Exception exception)
+        {
+            _dialogs.ShowError($"删除媒体记录失败：{exception.Message}", "移出资源库");
+            return;
+        }
+
+        await ReloadAllAsync();
+
+        if (failures.Count > 0)
+        {
+            _dialogs.ShowError(
+                "以下文件无法删除，已保留在资源库中：\n" + string.Join('\n', failures),
+                "移出资源库");
+            SetStatus($"已移出 {removable.Ids.Count} 项，{failures.Count} 项未能删除。");
+        }
+        else
+        {
+            SetStatus($"已移出 {removable.Ids.Count} 项。");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenMedia(MediaItemViewModel? item)
+    {
+        item ??= Browse.PrimarySelected;
+
+        if (item is null)
+        {
+            return;
+        }
+
+        if (!File.Exists(item.FilePath))
+        {
+            item.IsMissing = true;
+            _dialogs.ShowError($"文件不存在：{item.FilePath}", "打开媒体");
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(item.FilePath)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception exception)
+        {
+            _dialogs.ShowError($"无法打开文件：{exception.Message}", "打开媒体");
+        }
+    }
+
+    /// <summary>Reloads the folder tree, tag list and browser of the current library.</summary>
+    internal async Task ReloadAllAsync(bool preserveSelection = true)
+    {
+        var store = _store;
+
+        if (store is null)
+        {
+            return;
+        }
+
+        var generation = _storeGeneration;
+        var token = _libraryToken;
+
+        try
+        {
+            var folders = await store.GetFoldersAsync(token);
+            var totalCount = await store.CountMediaAsync(new MediaQuery(), token);
+
+            if (generation != _storeGeneration)
+            {
+                return;
+            }
+
+            TotalMediaCount = totalCount;
+            FolderTree.Load(folders, totalCount);
+
+            if (generation != _storeGeneration)
+            {
+                return;
+            }
+
+            Browse.SetFolderFilter(FolderTree.SelectedKind, FolderTree.SelectedFolder);
+
+            var tags = await store.GetTagsAsync(token);
+
+            if (generation != _storeGeneration)
+            {
+                return;
+            }
+
+            TagManager.SetTags(tags);
+            Browse.SetFilterTags(tags);
+            Detail.SetLibraryTags(tags);
+
+            await Browse.ReloadAsync(preserveSelection);
+
+            if (generation != _storeGeneration)
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsLibraryEmpty));
+        }
+        catch (OperationCanceledException)
+        {
+            // The library was closed or switched.
+        }
+        catch (ObjectDisposedException)
+        {
+            // The library was closed while reloading.
+        }
+        catch (Exception exception)
+        {
+            StatusText = $"刷新失败：{exception.Message}";
+        }
+    }
+
+    /// <summary>Reloads tags and their counts, then updates the filter list, cards and checklist.</summary>
+    internal async Task RefreshTagsAsync()
+    {
+        var store = _store;
+
+        if (store is null)
         {
             return;
         }
 
         try
         {
-            IsBusy = true;
-            StatusText = "正在扫描文件夹…";
-            Items.Clear();
-            SelectedItem = null;
+            var tags = await store.GetTagsAsync(_libraryToken);
+            var mediaTags = await store.GetAllMediaTagsAsync(_libraryToken);
 
-            var items = await _folderScanner.ScanAsync(FolderPath);
-
-            foreach (var item in items)
+            if (!ReferenceEquals(store, _store))
             {
-                Items.Add(item);
+                return;
             }
 
-            StatusText = $"共 {Items.Count} 个媒体文件 · {FolderPath}";
+            TagManager.SetTags(tags);
+            Browse.ApplyMediaTags(mediaTags);
+            Browse.SetFilterTags(tags);
+            Detail.SetLibraryTags(tags);
+            OnPropertyChanged(nameof(IsLibraryEmpty));
         }
-        catch (Exception ex)
+        catch (OperationCanceledException)
         {
-            StatusText = $"扫描失败：{ex.Message}";
+            // The library changed.
         }
-        finally
+        catch (Exception exception)
         {
-            IsBusy = false;
+            StatusText = $"刷新标签失败：{exception.Message}";
         }
     }
+
+    internal void SetStatus(string message) => StatusText = message;
+
+    internal void ShowErrorDialog(string message) => _dialogs.ShowError(message);
+
+    /// <summary>Writes the current application settings after the window saved its layout.</summary>
+    internal void PersistSettings() => SaveSettingsSafely();
+
+    private async Task<bool> OpenLibraryCoreAsync(string path, bool showErrors)
+    {
+        if (string.IsNullOrWhiteSpace(path) || IsBusy)
+        {
+            return false;
+        }
+
+        IsBusy = true;
+        StatusText = "正在打开资源库…";
+
+        Library library;
+        ILibraryStore store;
+
+        try
+        {
+            library = await _libraryService.OpenAsync(path);
+            store = await _libraryService.OpenStoreAsync(library);
+        }
+        catch (Exception exception) when (exception is DirectoryNotFoundException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException
+            or ArgumentException)
+        {
+            IsBusy = false;
+            StatusText = exception.Message;
+
+            if (showErrors)
+            {
+                _dialogs.ShowError(exception.Message, "打开资源库");
+            }
+
+            return false;
+        }
+        catch (Exception exception)
+        {
+            IsBusy = false;
+            StatusText = $"无法打开资源库：{exception.Message}";
+
+            if (showErrors)
+            {
+                _dialogs.ShowError($"无法打开资源库：{exception.Message}", "打开资源库");
+            }
+
+            return false;
+        }
+
+        CloseCurrentLibrary();
+
+        _currentLibrary = library;
+        _store = store;
+        _storeGeneration++;
+        _libraryCancellation = new CancellationTokenSource();
+        _libraryToken = _libraryCancellation.Token;
+
+        HasLibrary = true;
+        LibraryDisplayName = library.Name;
+        WindowTitle = $"FrameShelf — {library.Name}";
+        TotalMediaCount = 0;
+
+        _settings.AddRecentLibrary(library);
+        SaveSettingsSafely();
+        RefreshRecentLibraries();
+
+        Browse.Attach(store, _libraryToken);
+
+        try
+        {
+            await ReloadAllAsync(preserveSelection: false);
+        }
+        catch (Exception exception)
+        {
+            StatusText = $"读取资源库失败：{exception.Message}";
+        }
+
+        IsBusy = false;
+
+        if (HasLibrary)
+        {
+            StatusText = $"已打开资源库“{library.Name}”。";
+        }
+
+        return true;
+    }
+
+    private void CloseCurrentLibrary()
+    {
+        _libraryCancellation?.Cancel();
+        _libraryCancellation?.Dispose();
+        _libraryCancellation = null;
+        _libraryToken = CancellationToken.None;
+
+        Browse.Detach();
+        FolderTree.Reset();
+        TagManager.Reset();
+        Detail.Reset();
+        Preview.Stop();
+        _thumbnailLoader.Reset();
+
+        var previousStore = _store;
+        _store = null;
+        _storeGeneration++;
+        _currentLibrary = null;
+
+        try
+        {
+            previousStore?.Dispose();
+        }
+        catch (Exception)
+        {
+            // Disposing the store is best effort.
+        }
+
+        HasLibrary = false;
+        LibraryDisplayName = "未打开资源库";
+        WindowTitle = "FrameShelf";
+        TotalMediaCount = 0;
+        ImportStatusText = string.Empty;
+    }
+
+    private void OnFolderSelected(MediaLocationKind? locationKind, string? folder) =>
+        Browse.SetFolderFilter(locationKind, folder);
+
+    private void OnBrowseSelectionChanged(object? sender, EventArgs e)
+    {
+        var selected = Browse.SelectedItems;
+        Detail.UpdateSelection(selected, Browse.PrimarySelected);
+        Preview.Show(_currentLibrary, Browse.PrimarySelected?.Record);
+    }
+
+    private void OnBrowseOpenRequested(object? sender, MediaItemViewModel item) =>
+        OpenMediaCommand.Execute(item);
+
+    private void OnBrowseRemoveRequested(object? sender, EventArgs e) =>
+        RemoveSelectedCommand.Execute(null);
+
+    private void OnImportProgress(ImportProgress progress)
+    {
+        ImportStatusText = progress.TotalFiles > 0
+            ? $"导入 {progress.ProcessedFiles}/{progress.TotalFiles}"
+            : "正在导入…";
+    }
+
+    private (List<long> Ids, List<string> Failures) DeletePhysicalFiles(
+        IReadOnlyList<MediaItemViewModel> items)
+    {
+        var ids = new List<long>(items.Count);
+        var failures = new List<string>();
+
+        foreach (var item in items)
+        {
+            if (item.Record.LocationKind == MediaLocationKind.Library
+                && File.Exists(item.FilePath))
+            {
+                try
+                {
+                    FileSystem.DeleteFile(
+                        item.FilePath,
+                        UIOption.OnlyErrorDialogs,
+                        RecycleOption.SendToRecycleBin);
+                }
+                catch (Exception exception)
+                {
+                    failures.Add($"{item.FileName}：{exception.Message}");
+                    continue;
+                }
+            }
+
+            ids.Add(item.Id);
+        }
+
+        return (ids, failures);
+    }
+
+    private void RefreshRecentLibraries()
+    {
+        RecentLibraries.Clear();
+
+        foreach (var recent in _settings.Current.RecentLibraries)
+        {
+            RecentLibraries.Add(recent);
+        }
+
+        HasRecentLibraries = RecentLibraries.Count > 0;
+    }
+
+    private void SaveSettingsSafely()
+    {
+        try
+        {
+            _settings.Save();
+        }
+        catch (Exception)
+        {
+            // Preferences are best effort; the current session keeps working.
+        }
+    }
+
+    private static string? GetLibraryArgument(string[]? args)
+    {
+        if (args is null)
+        {
+            return null;
+        }
+
+        for (var index = 0; index < args.Length; index++)
+        {
+            var argument = args[index];
+
+            if (string.Equals(argument, "--library", StringComparison.OrdinalIgnoreCase)
+                && index + 1 < args.Length)
+            {
+                return args[index + 1];
+            }
+
+            if (argument.StartsWith("--library=", StringComparison.OrdinalIgnoreCase))
+            {
+                return argument["--library=".Length..];
+            }
+        }
+
+        return null;
+    }
+
+    private bool CanUseLibrary() => HasLibrary;
+
+    partial void OnHasLibraryChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsLibraryEmpty));
+        ImportCommand.NotifyCanExecuteChanged();
+        RefreshCommand.NotifyCanExecuteChanged();
+        RemoveSelectedCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnTotalMediaCountChanged(int value) =>
+        OnPropertyChanged(nameof(IsLibraryEmpty));
 }

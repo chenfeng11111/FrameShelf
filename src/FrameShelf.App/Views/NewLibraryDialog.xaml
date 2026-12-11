@@ -1,0 +1,81 @@
+<Window x:Class="FrameShelf.App.Views.NewLibraryDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:FrameShelf.App.ViewModels"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:NewLibraryDialogViewModel}"
+        Title="新建资源库"
+        Width="520"
+        Height="300"
+        MinWidth="460"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{StaticResource AppBackgroundBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        FontFamily="Segoe UI"
+        FontSize="12"
+        UseLayoutRounding="True">
+  <Grid Margin="22">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <TextBlock Grid.Row="0"
+               Margin="0,0,0,18"
+               FontSize="17"
+               FontWeight="SemiBold"
+               Text="新建资源库" />
+
+    <TextBlock Grid.Row="1"
+               Margin="0,0,0,5"
+               Style="{StaticResource SectionLabelStyle}"
+               Text="资源库文件夹" />
+    <Grid Grid.Row="2" Margin="0,0,0,14">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <TextBox Text="{Binding FolderPath, UpdateSourceTrigger=PropertyChanged}" />
+      <Button Grid.Column="1"
+              Margin="8,0,0,0"
+              Command="{Binding BrowseFolderCommand}"
+              Content="浏览…" />
+    </Grid>
+
+    <StackPanel Grid.Row="3">
+      <TextBlock Margin="0,0,0,5"
+                 Style="{StaticResource SectionLabelStyle}"
+                 Text="资源库名称" />
+      <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" />
+      <TextBlock Margin="0,10,0,0"
+                 FontSize="11"
+                 Foreground="{StaticResource DangerBrush}"
+                 Text="{Binding ErrorText}"
+                 TextWrapping="Wrap"
+                 Visibility="{Binding ErrorText, Converter={StaticResource StringToVisibility}}" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="5"
+                Margin="0,16,0,0"
+                HorizontalAlignment="Right"
+                Orientation="Horizontal">
+      <Button MinWidth="84"
+              Margin="0,0,8,0"
+              Content="取消"
+              IsCancel="True" />
+      <Button MinWidth="84"
+              Click="Create_Click"
+              Content="创建"
+              IsDefault="True"
+              Style="{StaticResource AccentButtonStyle}" />
+    </StackPanel>
+  </Grid>
+</Window>

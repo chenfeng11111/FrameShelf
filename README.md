@@ -1,21 +1,23 @@
 # FrameShelf
 
-FrameShelf 是一个面向本地媒体收藏的 Windows 桌面浏览器。指定一个文件夹，即可批量浏览其中的图片与视频，在侧边栏查看大图或播放视频，读取分辨率、时长等详细信息，并通过评分、标签进行整理与筛选。
+FrameShelf 是一个面向本地媒体收藏的 Windows 桌面管理器。在指定文件夹下创建资源库，把图片与视频导入其中，即可按文件夹、标签、评分浏览与整理，在右侧预览大图或播放视频，并查看分辨率、时长等详细信息。
 
-> **当前状态：项目脚手架。** 解决方案、目录结构、依赖接入、文件夹扫描与列表展示已完成；缩略图、预览/播放、MediaInfo 元数据、SQLite 评分/标签尚未实现。
+> **当前状态：首个可用版本。** 资源库、导入（复制 / 引用）、三栏界面、缩略图、预览与播放、MediaInfo 元数据、评分与标签、筛选均已实现，并通过 65 个单元测试与手工界面验证。设置页、文件夹变化监视、日志与安装包尚未实现。
 
-## 功能规划
+## 功能
 
-- [x] 选择文件夹并列出其中的图片与视频（当前为非递归）
-- [x] MVVM 基础框架与依赖接入
-- [ ] 缩略图网格：Windows Shell 优先，ffmpeg 兜底，本地缓存
-- [ ] 侧边栏大图预览（SkiaSharp）与视频播放（LibVLCSharp）
-- [ ] 详细信息：文件大小、分辨率、视频时长、编码、码率等（MediaInfo）
-- [ ] 视频评分（0–5 星）与按评分筛选
-- [ ] 标签管理、按标签筛选
-- [ ] 双击使用 Windows 默认程序打开
-- [ ] 大目录性能优化（虚拟化、异步缩略图队列、取消与缓存）
-- [ ] 搜索与排序
+- [x] 资源库：在指定文件夹下创建与打开，数据（SQLite、元数据、缩略图）随库存放并默认隐藏
+- [x] 导入媒体：复制到资源库或仅引用原文件，只有导入过的媒体才能查看
+- [x] 三栏界面：文件夹树与标签管理 / 资源浏览 / 预览与详情，各区域大小可拖动调整并记忆
+- [x] 缩略图网格：Windows Shell 优先，ffmpeg 兜底（视频），SkiaSharp 兜底（图片），缓存在资源库内
+- [x] 资源浏览缩放：每行 10 个到 3 个文件（滑块或 Ctrl + 滚轮）
+- [x] 右侧图片大图预览（缩放、平移）与视频播放（LibVLCSharp）
+- [x] 详细信息：文件大小、分辨率、视频时长、编码、码率、帧率（MediaInfo）
+- [x] 视频评分（0–5 星）与标签：标签先在标签管理中创建，再分配给文件，一个文件可有多个标签
+- [x] 按文件夹、评分、标签、文件名筛选与排序
+- [x] 移出资源库（库内文件进入回收站）、丢失文件标记、双击使用默认程序打开
+- [ ] 大资源库性能优化（分页加载、缩略图缓存清理策略）
+- [ ] 设置页、文件夹变化监视、日志与安装包
 
 ## 技术栈
 
@@ -26,8 +28,8 @@ FrameShelf 是一个面向本地媒体收藏的 Windows 桌面浏览器。指定
 | 视频播放 | LibVLCSharp.WPF + VideoLAN.LibVLC.Windows | 3.10.2 / 3.0.24 |
 | 元数据 | MediaInfo.Wrapper.Core（含 MediaInfo.Core.Native） | 26.10.0 |
 | 图片解码 | SkiaSharp + SkiaSharp.Views.WPF | 4.159.0 |
-| 本地存储 | Microsoft.Data.Sqlite | 10.0.16 |
-| 缩略图 | Windows Shell（优先）+ ffmpeg（兜底）+ 本地缓存 | 规划中 |
+| 本地存储 | Microsoft.Data.Sqlite（每个资源库一个 `library.db`） | 10.0.16 |
+| 缩略图 | Windows Shell（优先）+ ffmpeg（视频兜底）+ SkiaSharp（图片兜底）+ 资源库内缓存 | 已实现 |
 
 依赖版本统一由 [`Directory.Packages.props`](Directory.Packages.props) 管理（Central Package Management）。
 
@@ -36,7 +38,7 @@ FrameShelf 是一个面向本地媒体收藏的 Windows 桌面浏览器。指定
 - Windows 10 2004（build 19041）或更高版本 / Windows 11，x64
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 10.0.103 或兼容版本
 - Git
-- **ffmpeg / ffprobe**：仅在缩略图兜底与部分探测场景需要，需加入 `PATH`
+- **ffmpeg / ffprobe**：仅在缩略图兜底与部分探测场景需要，需加入 `PATH`（或之后在设置页中指定）
 - **MediaInfo CLI**：可选，仅用于开发期验证；应用运行时使用 NuGet 内置的 MediaInfo 原生库
 - 无需单独安装 VLC，`VideoLAN.LibVLC.Windows` 会随构建输出复制 libVLC
 
@@ -55,11 +57,11 @@ dotnet run --project src/FrameShelf.App
 
 也可以直接用 Visual Studio 或 JetBrains Rider 打开 `FrameShelf.sln`。
 
-当前版本启动后：
+启动后：
 
-1. 点击右上角「选择文件夹…」；
-2. 选择包含图片/视频的文件夹；
-3. 左侧列表会显示扫描结果，右侧显示文件基础信息。
+1. 点击「新建…」选择文件夹创建资源库，或用「打开…」打开已有资源库；也可以用 `FrameShelf.exe --library <路径>` 直接打开；
+2. 点击「导入…」选择文件或文件夹，选择「复制到资源库」或「仅登记外部引用」；
+3. 在左侧文件夹树中筛选，在中间浏览（Ctrl + 滚轮缩放），在右侧预览、查看元数据、评分与标签。
 
 ## 目录结构
 
@@ -78,35 +80,41 @@ FrameShelf/
 │     ├─ Assets/                  # 图标等资源
 │     ├─ Controls/                # 自定义控件
 │     ├─ Converters/              # XAML 值转换器
-│     ├─ Helpers/                 # 工具方法
-│     ├─ Models/                  # 领域模型（MediaItem、MediaKind...）
-│     ├─ Services/                # 扫描、缩略图、元数据、播放、存储
+│     ├─ Helpers/                 # 缩略图加载、图片解码等工具
+│     ├─ Models/                  # 领域模型（MediaRecord、Library、MediaQuery...）
+│     ├─ Services/                # 资源库、导入、存储、缩略图、元数据、对话框
 │     ├─ Themes/                  # 颜色、样式、控件模板
 │     ├─ ViewModels/              # MVVM ViewModel
-│     ├─ Views/                   # 窗口与页面
-│     └─ AppServices.cs           # 组合根（后续接入 DI）
-└─ tests/                         # 测试项目（待添加）
+│     ├─ Views/                   # 窗口、面板与对话框
+│     └─ AppServices.cs           # 组合根
+└─ tests/
+   └─ FrameShelf.App.Tests/       # xUnit 单元测试
 ```
 
 各层职责与数据流见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
 ## 数据存储
 
-评分与标签计划存储在：
+资源库的数据全部存放在资源库文件夹内的隐藏目录 `.frameshelf` 中：
 
 ```text
-%LOCALAPPDATA%\FrameShelf\library.db
+<资源库文件夹>/
+├─ .frameshelf/        # 隐藏：library.json、library.db、thumbnails/
+└─ ...                 # 复制导入的媒体文件
 ```
 
-数据库以文件路径作为媒体主键，包含 `media`、`tags`、`media_tags` 三张表。详细 schema 见架构文档。
+数据库包含 `media`、`media_metadata`、`tags`、`media_tags` 等表：库内文件记录相对路径，外部引用记录绝对路径。详细 schema 见架构文档。
+
+应用级配置（窗口与分栏布局、缩放级别、最近打开的资源库、ffmpeg 路径）存放在 `%LOCALAPPDATA%\FrameShelf\settings.json`，不写入资源库。
 
 ## 开发约定
 
 - 采用 MVVM：View 只负责布局与交互，状态放在 ViewModel，IO/系统能力封装在 Service。
 - 文件枚举、元数据读取、缩略图生成均使用异步与取消令牌，避免阻塞 UI 线程。
-- 依赖通过接口注入；当前使用轻量组合根 `AppServices`，后续可替换为 `Microsoft.Extensions.DependencyInjection`。
+- 资源库数据统一放在隐藏目录 `.frameshelf`；浏览与筛选基于数据库，不依赖实时扫描磁盘。
+- 依赖通过接口注入，由 `AppServices` 组合；视图模型不直接引用窗口类型，窗口与对话框通过 `IDialogService` 打开。
 - 目标框架为 `net10.0-windows10.0.19041.0`：这是 SkiaSharp.Views.WPF 4.x 的最低 Windows 版本要求。
-- 每个新功能尽量附带对应测试；测试项目尚未创建。
+- 测试项目为 `tests/FrameShelf.App.Tests`（xUnit），运行 `dotnet test FrameShelf.sln`；每个新功能尽量附带对应测试。
 
 ## 文档
 

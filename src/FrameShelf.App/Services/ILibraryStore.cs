@@ -1,0 +1,68 @@
+using FrameShelf.App.Models;
+
+namespace FrameShelf.App.Services;
+
+/// <summary>
+/// Read and write access to the database of one open library. Implementations must be safe to call
+/// from several threads (the UI thread and background import tasks).
+/// </summary>
+public interface ILibraryStore : IDisposable
+{
+    Library Library { get; }
+
+    Task<IReadOnlyList<MediaRecord>> QueryMediaAsync(MediaQuery query, CancellationToken cancellationToken = default);
+
+    Task<int> CountMediaAsync(MediaQuery query, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Inserts the records and returns the ones actually inserted, with their ids.
+    /// Records whose (location kind, stored path) already exists are skipped.
+    /// </summary>
+    Task<IReadOnlyList<MediaRecord>> AddMediaAsync(
+        IReadOnlyList<MediaRecord> records,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveMediaAsync(IReadOnlyList<long> mediaIds, CancellationToken cancellationToken = default);
+
+    /// <summary>Updates the recorded file size and last write time of a media item.</summary>
+    Task UpdateFileStateAsync(
+        long mediaId,
+        long sizeBytes,
+        DateTimeOffset lastWriteTime,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the number of media items stored directly in each folder.</summary>
+    Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Sets the rating (0-5) of the given media items.</summary>
+    Task SetRatingAsync(IReadOnlyList<long> mediaIds, int rating, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns all tags with the number of media items carrying each of them.</summary>
+    Task<IReadOnlyList<Tag>> GetTagsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Creates a tag. Throws <see cref="InvalidOperationException"/> when the name is already taken.</summary>
+    Task<Tag> CreateTagAsync(string name, CancellationToken cancellationToken = default);
+
+    Task RenameTagAsync(long tagId, string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes a tag and removes it from every media item.</summary>
+    Task DeleteTagAsync(long tagId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the tags of every media item, keyed by media id.</summary>
+    Task<IReadOnlyDictionary<long, IReadOnlyList<Tag>>> GetAllMediaTagsAsync(
+        CancellationToken cancellationToken = default);
+
+    Task AddTagToMediaAsync(
+        IReadOnlyList<long> mediaIds,
+        long tagId,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveTagFromMediaAsync(
+        IReadOnlyList<long> mediaIds,
+        long tagId,
+        CancellationToken cancellationToken = default);
+
+    Task<MediaMetadata?> GetMetadataAsync(long mediaId, CancellationToken cancellationToken = default);
+
+    Task SaveMetadataAsync(long mediaId, MediaMetadata metadata, CancellationToken cancellationToken = default);
+}
