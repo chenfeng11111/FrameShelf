@@ -144,4 +144,4 @@ FrameShelf/
 
 ## 许可
 
-尚未选择开源许可证。发布前请补充 `LICENSE`。
+本项目采用 [MIT 许可证](LICENSE)。
