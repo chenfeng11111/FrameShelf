@@ -112,6 +112,10 @@
                        IsChecked="{Binding IsCopyMode, Mode=TwoWay}" />
           <RadioButton Margin="0,2"
                        GroupName="ImportMode"
+                       Content="剪切到资源库（移动原文件）"
+                       IsChecked="{Binding IsMoveMode, Mode=TwoWay}" />
+          <RadioButton Margin="0,2"
+                       GroupName="ImportMode"
                        Content="仅登记外部引用（不移动文件）"
                        IsChecked="{Binding IsReferenceMode, Mode=TwoWay}" />
           <TextBlock Margin="0,10,0,0"
@@ -119,6 +123,12 @@
                      Foreground="{StaticResource TextMutedBrush}"
                      Text="{Binding TargetSummary}"
                      TextWrapping="Wrap" />
+          <TextBlock Margin="0,6,0,0"
+                     FontSize="11"
+                     Foreground="{StaticResource DangerBrush}"
+                     Text="剪切导入会把原文件从原位置移走，无法撤销。"
+                     TextWrapping="Wrap"
+                     Visibility="{Binding IsMoveMode, Converter={StaticResource BoolToVisibility}}" />
 
           <Border Height="1" Margin="0,12" Background="{StaticResource BorderBrush}" />
 

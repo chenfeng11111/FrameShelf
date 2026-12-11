@@ -7,7 +7,10 @@ public enum ImportMode
     Copy,
 
     /// <summary>Leave the files where they are and only record their paths.</summary>
-    Reference
+    Reference,
+
+    /// <summary>Move the files into the library folder; the originals are removed from their location.</summary>
+    Move
 }
 
 public sealed class ImportRequest
@@ -18,7 +21,7 @@ public sealed class ImportRequest
     public required ImportMode Mode { get; init; }
 
     /// <summary>
-    /// Library-relative folder that receives copied files; null or empty means the library root.
+    /// Library-relative folder that receives copied or moved files; null or empty means the library root.
     /// Ignored for <see cref="ImportMode.Reference"/> and for sources already inside the library.
     /// </summary>
     public string? TargetFolder { get; init; }
@@ -49,5 +52,6 @@ public sealed class ImportResult
 
     public int FailedCount { get; init; }
 
+    /// <summary>Per-file failures and notes about files that were left in place.</summary>
     public IReadOnlyList<string> Errors { get; init; } = [];
 }

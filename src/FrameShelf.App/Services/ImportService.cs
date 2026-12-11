@@ -64,7 +64,7 @@ public sealed class ImportService : IImportService
 
         var plans = BuildPlans(library, request, candidates, cancellationToken);
 
-        var totalBytes = plans.Where(plan => plan.NeedsCopy).Sum(plan => plan.Item.SizeBytes);
+        var totalBytes = plans.Where(plan => plan.NeedsTransfer).Sum(plan => plan.Item.SizeBytes);
         var totalFiles = plans.Count;
         var batch = new List<MediaRecord>(BatchSize);
         var errors = new List<string>();
@@ -82,16 +82,27 @@ public sealed class ImportService : IImportService
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (plan.NeedsCopy)
+                if (plan.NeedsTransfer)
                 {
-                    await CopyFileAsync(
-                            plan.Item.FilePath,
-                            plan.FullPath,
-                            plan.Item.LastWriteTime,
-                            cancellationToken)
-                        .ConfigureAwait(false);
+                    if (request.Mode == ImportMode.Move)
+                    {
+                        MoveFile(plan.Item.FilePath, plan.FullPath, cancellationToken);
+                    }
+                    else
+                    {
+                        await CopyFileAsync(
+                                plan.Item.FilePath,
+                                plan.FullPath,
+                                plan.Item.LastWriteTime,
+                                cancellationToken)
+                            .ConfigureAwait(false);
+                    }
 
                     copiedBytes += plan.Item.SizeBytes;
+                }
+                else if (plan.SourceLeftInPlace)
+                {
+                    errors.Add($"{fileName}：资源库中已有相同文件，原文件保留在原位置。");
                 }
 
                 var targetInfo = new FileInfo(plan.FullPath);
@@ -150,6 +161,12 @@ public sealed class ImportService : IImportService
         {
             await FlushAsync(store, batch, CancellationToken.None).ConfigureAwait(false);
             throw;
+        }
+
+        if (request.Mode == ImportMode.Move)
+        {
+            // A folder that was cut into the library disappears from its old location once it is empty.
+            RemoveEmptySourceDirectories(library, candidates);
         }
 
         return new ImportResult
@@ -272,7 +289,7 @@ public sealed class ImportService : IImportService
                     LocationKind = MediaLocationKind.Library,
                     StoredPath = relativePath,
                     FullPath = fullPath,
-                    NeedsCopy = false
+                    NeedsTransfer = false
                 });
 
                 continue;
@@ -288,7 +305,7 @@ public sealed class ImportService : IImportService
                     LocationKind = MediaLocationKind.Referenced,
                     StoredPath = fullPath,
                     FullPath = fullPath,
-                    NeedsCopy = false
+                    NeedsTransfer = false
                 });
 
                 continue;
@@ -297,11 +314,15 @@ public sealed class ImportService : IImportService
             var relativeTarget = BuildTargetRelativePath(candidate, targetFolder);
             var targetPath = Path.GetFullPath(Path.Combine(library.RootPath, relativeTarget));
             var targetInfo = new FileInfo(targetPath);
-            var needsCopy = true;
+            var needsTransfer = true;
+            var sourceLeftInPlace = false;
 
             if (targetInfo.Exists && IsSameFile(targetInfo, item))
             {
-                needsCopy = false;
+                // The identical file is already in the library. In move mode the original is kept:
+                // a source file is only ever removed by moving it.
+                needsTransfer = false;
+                sourceLeftInPlace = request.Mode == ImportMode.Move;
             }
             else if (targetInfo.Exists || claimedTargets.Contains(targetPath))
             {
@@ -321,7 +342,8 @@ public sealed class ImportService : IImportService
                 LocationKind = MediaLocationKind.Library,
                 StoredPath = storedPath,
                 FullPath = targetPath,
-                NeedsCopy = needsCopy
+                NeedsTransfer = needsTransfer,
+                SourceLeftInPlace = sourceLeftInPlace
             });
         }
 
@@ -434,6 +456,74 @@ public sealed class ImportService : IImportService
         }
     }
 
+    private static void MoveFile(string sourcePath, string targetPath, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var targetDirectory = Path.GetDirectoryName(targetPath);
+
+        if (!string.IsNullOrEmpty(targetDirectory))
+        {
+            Directory.CreateDirectory(targetDirectory);
+        }
+
+        // File.Move never overwrites and keeps the timestamps; when it fails the source stays intact.
+        File.Move(sourcePath, targetPath);
+    }
+
+    /// <summary>
+    /// Deletes the folders of a move import that are empty afterwards, deepest first. Folders that
+    /// still hold other files, and everything inside the library, are left alone.
+    /// </summary>
+    private static void RemoveEmptySourceDirectories(Library library, IReadOnlyList<Candidate> candidates)
+    {
+        var roots = candidates
+            .Where(candidate => candidate.SourceRoot is not null)
+            .Select(candidate => candidate.SourceRoot!)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var root in roots)
+        {
+            if (!Directory.Exists(root) || library.ContainsFolder(root))
+            {
+                continue;
+            }
+
+            List<string> directories;
+
+            try
+            {
+                directories = [.. Directory.GetDirectories(root, "*", SearchOption.AllDirectories)];
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            directories.Add(root);
+
+            foreach (var directory in directories.OrderByDescending(path => path.Length))
+            {
+                if (library.ContainsFolder(directory))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(directory).Any())
+                    {
+                        Directory.Delete(directory);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // The folder stays; it is not empty or cannot be removed.
+                }
+            }
+        }
+    }
+
     private static async Task<(int Inserted, int Skipped)> FlushAsync(
         ILibraryStore store,
         List<MediaRecord> batch,
@@ -493,6 +583,10 @@ public sealed class ImportService : IImportService
 
         public required string FullPath { get; init; }
 
-        public required bool NeedsCopy { get; init; }
+        /// <summary>True when the file has to be copied or moved to <see cref="FullPath"/>.</summary>
+        public required bool NeedsTransfer { get; init; }
+
+        /// <summary>True when a move was skipped because the library already holds an identical file.</summary>
+        public bool SourceLeftInPlace { get; init; }
     }
 }

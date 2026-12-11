@@ -110,6 +110,7 @@ public sealed class ImportServiceTests
     [Theory]
     [InlineData(ImportMode.Copy)]
     [InlineData(ImportMode.Reference)]
+    [InlineData(ImportMode.Move)]
     public async Task SourceInsideLibraryIsRegisteredWithoutCopying(ImportMode mode)
     {
         using var workspace = new TempDirectory();
@@ -345,6 +346,159 @@ public sealed class ImportServiceTests
         Assert.Equal(0, last.TotalBytes);
         Assert.Equal(0, last.CopiedBytes);
         Assert.Equal(1, last.TotalFiles);
+    }
+
+    [Fact]
+    public async Task MoveModeMovesFilesAndRemovesTheEmptySourceFolder()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var timestamp = new DateTimeOffset(2024, 4, 5, 6, 7, 8, TimeSpan.Zero);
+        var sourceFolder = workspace.Combine("来源");
+        var firstSource = workspace.CreateFile(Path.Combine("来源", "旅行", "a.jpg"), "image-a", timestamp);
+        var secondSource = workspace.CreateFile(
+            Path.Combine("来源", "旅行", "sub", "b.mp4"),
+            new byte[] { 1, 2, 3, 4, 5 },
+            timestamp.AddDays(1));
+
+        var result = await _importService.ImportAsync(library, store, new ImportRequest
+        {
+            SourcePaths = [sourceFolder],
+            Mode = ImportMode.Move,
+            TargetFolder = "导入"
+        });
+
+        Assert.Equal(2, result.ImportedCount);
+        Assert.Equal(0, result.SkippedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.Empty(result.Errors);
+
+        Assert.False(File.Exists(firstSource));
+        Assert.False(File.Exists(secondSource));
+        Assert.False(Directory.Exists(sourceFolder));
+
+        var records = await store.QueryMediaAsync(new MediaQuery());
+        var first = records.Single(record => record.FileName == "a.jpg");
+        var second = records.Single(record => record.FileName == "b.mp4");
+
+        Assert.Equal(Path.Combine("导入", "来源", "旅行", "a.jpg"), first.StoredPath);
+        Assert.Equal(Path.Combine("导入", "来源", "旅行", "sub", "b.mp4"), second.StoredPath);
+        Assert.Equal("image-a", await File.ReadAllTextAsync(first.ResolvePath(library.RootPath)));
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5 }, await File.ReadAllBytesAsync(second.ResolvePath(library.RootPath)));
+        Assert.Equal(
+            TruncateToSecond(timestamp.UtcDateTime),
+            TruncateToSecond(File.GetLastWriteTimeUtc(first.ResolvePath(library.RootPath))));
+    }
+
+    [Fact]
+    public async Task MoveModeKeepsSourceFoldersThatStillHoldOtherFiles()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var sourceFolder = workspace.Combine("来源");
+        var source = workspace.CreateFile(Path.Combine("来源", "a.jpg"), "image");
+        var other = workspace.CreateFile(Path.Combine("来源", "notes.txt"), "notes");
+
+        var result = await _importService.ImportAsync(library, store, new ImportRequest
+        {
+            SourcePaths = [sourceFolder],
+            Mode = ImportMode.Move
+        });
+
+        Assert.Equal(1, result.ImportedCount);
+        Assert.False(File.Exists(source));
+        Assert.True(File.Exists(other));
+        Assert.True(Directory.Exists(sourceFolder));
+        Assert.Single(MediaFiles(library));
+    }
+
+    [Fact]
+    public async Task MoveModeKeepsTheOriginalWhenAnIdenticalFileExists()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var timestamp = new DateTimeOffset(2024, 3, 4, 5, 6, 7, TimeSpan.Zero);
+        var source = workspace.CreateFile(Path.Combine("来源", "a.jpg"), "same-content", timestamp);
+        workspace.CreateFile(Path.Combine("Library", "a.jpg"), "same-content", timestamp);
+
+        var result = await _importService.ImportAsync(library, store, new ImportRequest
+        {
+            SourcePaths = [source],
+            Mode = ImportMode.Move
+        });
+
+        Assert.Equal(1, result.ImportedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.True(File.Exists(source));
+        Assert.Single(MediaFiles(library));
+
+        var note = Assert.Single(result.Errors);
+        Assert.Contains("原文件保留在原位置", note);
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal("a.jpg", record.StoredPath);
+    }
+
+    [Fact]
+    public async Task MoveModeRenamesWhenTheTargetNameIsTaken()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var source = workspace.CreateFile(
+            Path.Combine("来源", "a.jpg"),
+            "new-content",
+            new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        workspace.CreateFile(
+            Path.Combine("Library", "a.jpg"),
+            "old-content",
+            new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var result = await _importService.ImportAsync(library, store, new ImportRequest
+        {
+            SourcePaths = [source],
+            Mode = ImportMode.Move
+        });
+
+        Assert.Equal(1, result.ImportedCount);
+        Assert.False(File.Exists(source));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal("a (1).jpg", record.StoredPath);
+        Assert.Equal("new-content", await File.ReadAllTextAsync(Path.Combine(library.RootPath, "a (1).jpg")));
+        Assert.Equal("old-content", await File.ReadAllTextAsync(Path.Combine(library.RootPath, "a.jpg")));
+    }
+
+    [Fact]
+    public async Task MoveModeReportsAFileThatCannotBeMoved()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var source = workspace.CreateFile(Path.Combine("来源", "a.jpg"), "locked");
+
+        await using (var handle = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var result = await _importService.ImportAsync(library, store, new ImportRequest
+            {
+                SourcePaths = [source],
+                Mode = ImportMode.Move
+            });
+
+            Assert.Equal(0, result.ImportedCount);
+            Assert.Equal(1, result.FailedCount);
+            Assert.Single(result.Errors);
+            Assert.True(File.Exists(source));
+            Assert.Empty(MediaFiles(library));
+        }
     }
 
     private static DateTime TruncateToSecond(DateTime value) =>

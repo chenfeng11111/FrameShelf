@@ -8,7 +8,7 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// The import dialog: source selection, copy-or-reference mode, target folder, progress and result.
+/// The import dialog: source selection, copy, move or reference mode, target folder, progress and result.
 /// </summary>
 public partial class ImportDialogViewModel : ObservableObject
 {
@@ -63,6 +63,9 @@ public partial class ImportDialogViewModel : ObservableObject
     private bool _isCopyMode = true;
 
     [ObservableProperty]
+    private bool _isMoveMode;
+
+    [ObservableProperty]
     private bool _isRunning;
 
     [ObservableProperty]
@@ -85,19 +88,33 @@ public partial class ImportDialogViewModel : ObservableObject
 
     public bool IsReferenceMode
     {
-        get => !IsCopyMode;
+        get => !IsCopyMode && !IsMoveMode;
         set
         {
             if (value)
             {
                 IsCopyMode = false;
+                IsMoveMode = false;
             }
         }
     }
 
-    public string TargetSummary => IsCopyMode
-        ? $"目标文件夹：{(_targetFolder is null ? "资源库根目录" : $"资源库根目录\\{_targetFolder}")}"
-        : "文件保留在原位置，仅登记引用。";
+    public string TargetSummary
+    {
+        get
+        {
+            if (IsReferenceMode)
+            {
+                return "文件保留在原位置，仅登记引用。";
+            }
+
+            var target = _targetFolder is null ? "资源库根目录" : $"资源库根目录\\{_targetFolder}";
+
+            return IsMoveMode
+                ? $"目标文件夹：{target}。原文件会从原位置移走。"
+                : $"目标文件夹：{target}";
+        }
+    }
 
     public bool CanStart => CandidateCount > 0 && !IsRunning;
 
@@ -156,6 +173,16 @@ public partial class ImportDialogViewModel : ObservableObject
             return;
         }
 
+        var mode = IsCopyMode ? ImportMode.Copy : IsMoveMode ? ImportMode.Move : ImportMode.Reference;
+
+        if (mode == ImportMode.Move
+            && !_dialogs.Confirm(
+                $"剪切导入会把 {CandidateCount} 个文件从原位置移走，原位置的文件将被删除且无法恢复。\n确定继续吗？",
+                "剪切导入"))
+        {
+            return;
+        }
+
         WasStarted = true;
         IsRunning = true;
         ProgressValue = 0;
@@ -172,8 +199,8 @@ public partial class ImportDialogViewModel : ObservableObject
         var request = new ImportRequest
         {
             SourcePaths = Sources.ToList(),
-            Mode = IsCopyMode ? ImportMode.Copy : ImportMode.Reference,
-            TargetFolder = IsCopyMode ? _targetFolder : null,
+            Mode = mode,
+            TargetFolder = mode == ImportMode.Reference ? null : _targetFolder,
             Recursive = true
         };
 
@@ -366,6 +393,12 @@ public partial class ImportDialogViewModel : ObservableObject
     partial void OnIsRunningChanged(bool value) => NotifyCommands();
 
     partial void OnIsCopyModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsReferenceMode));
+        OnPropertyChanged(nameof(TargetSummary));
+    }
+
+    partial void OnIsMoveModeChanged(bool value)
     {
         OnPropertyChanged(nameof(IsReferenceMode));
         OnPropertyChanged(nameof(TargetSummary));
