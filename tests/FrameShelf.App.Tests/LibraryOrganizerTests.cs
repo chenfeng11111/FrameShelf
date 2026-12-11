@@ -494,6 +494,181 @@ public sealed class LibraryOrganizerTests
     }
 
     [Fact]
+    public async Task RenameFolderRenamesTheFolderAndUpdatesTheRecordsInsideIt()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "旅行", "2024", "b.jpg"), "b");
+        workspace.CreateFile(Path.Combine("Library", "旅行2", "c.jpg"), "c");
+        var referencedPath = workspace.CreateFile(Path.Combine("外部", "ref.jpg"), "referenced");
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "2024", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("旅行2", "c.jpg"), "c.jpg"),
+            TestRecords.Referenced(referencedPath)
+        ]);
+
+        var renamedFolder = await _organizer.RenameFolderAsync(library, store, "旅行", "  相册  ");
+
+        Assert.Equal("相册", renamedFolder);
+        Assert.False(Directory.Exists(Path.Combine(library.RootPath, "旅行")));
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "相册", "a.jpg")));
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "相册", "2024", "b.jpg")));
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "旅行2", "c.jpg")));
+        Assert.True(File.Exists(referencedPath));
+
+        var records = await store.QueryMediaAsync(new MediaQuery());
+
+        var direct = records.Single(record => record.FileName == "a.jpg");
+        Assert.Equal(Path.Combine("相册", "a.jpg"), direct.StoredPath);
+        Assert.Equal("相册", direct.Folder);
+
+        var nested = records.Single(record => record.FileName == "b.jpg");
+        Assert.Equal(Path.Combine("相册", "2024", "b.jpg"), nested.StoredPath);
+        Assert.Equal(Path.Combine("相册", "2024"), nested.Folder);
+
+        // A folder whose name only starts with the renamed one keeps its records.
+        var sibling = records.Single(record => record.FileName == "c.jpg");
+        Assert.Equal(Path.Combine("旅行2", "c.jpg"), sibling.StoredPath);
+
+        var referenced = records.Single(record => record.LocationKind == MediaLocationKind.Referenced);
+        Assert.Equal(referencedPath, referenced.StoredPath);
+    }
+
+    [Fact]
+    public async Task RenameFolderCanChangeOnlyTheCase()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "travel", "a.jpg"), "content");
+        var inserted = await store.AddMediaAsync(
+            [TestRecords.Library(Path.Combine("travel", "a.jpg"), "a.jpg")]);
+
+        var renamedFolder = await _organizer.RenameFolderAsync(library, store, "travel", "Travel");
+
+        Assert.Equal("Travel", renamedFolder);
+        Assert.Contains("Travel", Directory.GetDirectories(library.RootPath).Select(Path.GetFileName));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal(inserted[0].Id, record.Id);
+        Assert.Equal(Path.Combine("Travel", "a.jpg"), record.StoredPath);
+        Assert.Equal("Travel", record.Folder);
+    }
+
+    [Fact]
+    public async Task RenameFolderRejectsAnExistingTarget()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "相册", "b.jpg"), "b");
+
+        await store.AddMediaAsync([TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg")]);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _organizer.RenameFolderAsync(library, store, "旅行", "相册"));
+
+        Assert.Equal("文件夹“相册”已存在。", exception.Message);
+        Assert.True(Directory.Exists(Path.Combine(library.RootPath, "旅行")));
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "相册", "b.jpg")));
+        Assert.Equal(
+            Path.Combine("旅行", "a.jpg"),
+            (await store.QueryMediaAsync(new MediaQuery())).Single().StoredPath);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("a\\b")]
+    [InlineData("a/b")]
+    [InlineData("a:b")]
+    [InlineData("末尾.")]
+    public async Task RenameFolderRejectsInvalidNames(string name)
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "content");
+        await store.AddMediaAsync([TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg")]);
+
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => _organizer.RenameFolderAsync(library, store, "旅行", name));
+
+        Assert.True(Directory.Exists(Path.Combine(library.RootPath, "旅行")));
+        Assert.Equal(
+            Path.Combine("旅行", "a.jpg"),
+            (await store.QueryMediaAsync(new MediaQuery())).Single().StoredPath);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData(Library.DataDirectoryName)]
+    public async Task RenameFolderRejectsTheLibraryRootAndFoldersOutsideTheLibrary(string folder)
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => _organizer.RenameFolderAsync(library, store, folder, "重命名"));
+    }
+
+    [Fact]
+    public async Task RenameFolderReportsMissingFolders()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var exception = await Assert.ThrowsAsync<DirectoryNotFoundException>(
+            () => _organizer.RenameFolderAsync(library, store, "旅行", "相册"));
+
+        Assert.Contains("旅行", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RenameFolderRollsTheFolderBackWhenTheRecordsCannotBeUpdated()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        // The target folder exists only in the database, so the folder can be renamed on disk but
+        // the unique path of its new records is already taken.
+        var source = workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "moving");
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("相册", "a.jpg"), "a.jpg")
+        ]);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _organizer.RenameFolderAsync(library, store, "旅行", "相册"));
+
+        Assert.Contains("记录更新失败", exception.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(source));
+        Assert.False(Directory.Exists(Path.Combine(library.RootPath, "相册")));
+        Assert.Equal(
+            Path.Combine("旅行", "a.jpg"),
+            (await store.QueryMediaAsync(new MediaQuery())).Single(record => record.Id == inserted[0].Id).StoredPath);
+    }
+
+    [Fact]
     public async Task DeleteFolderRemovesTheFolderItsContentsAndTheRecords()
     {
         using var workspace = new TempDirectory();

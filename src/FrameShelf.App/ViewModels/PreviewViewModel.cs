@@ -34,6 +34,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     /// <summary>How many seconds the left and right arrow keys move the playback position.</summary>
     public const int SeekStepSeconds = 5;
 
+    /// <summary>How much one press of the up and down arrow keys changes the volume.</summary>
+    public const int VolumeStep = 5;
+
     private readonly DispatcherTimer _playbackTimer;
     private readonly DispatcherTimer _animationTimer;
     private readonly Stopwatch _animationClock = new();
@@ -59,10 +62,16 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     /// <summary>Creates the preview panel using the services from the composition root.</summary>
     public PreviewViewModel(AppServices services)
+        : this(services?.ThumbnailService ?? throw new ArgumentNullException(nameof(services)))
     {
-        ArgumentNullException.ThrowIfNull(services);
+    }
 
-        _thumbnailService = services.ThumbnailService;
+    /// <summary>Creates the preview panel with an explicit thumbnail source. Intended for tests.</summary>
+    internal PreviewViewModel(IThumbnailService thumbnailService)
+    {
+        ArgumentNullException.ThrowIfNull(thumbnailService);
+
+        _thumbnailService = thumbnailService;
 
         _playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -349,6 +358,24 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         catch (Exception)
         {
             // Seeking can fail while the player is still opening the media.
+        }
+    }
+
+    /// <summary>Raises the volume by one step; a muted player is unmuted so the change is audible.</summary>
+    public void VolumeUp() => AdjustVolume(VolumeStep);
+
+    /// <summary>Lowers the volume by one step.</summary>
+    public void VolumeDown() => AdjustVolume(-VolumeStep);
+
+    /// <summary>Changes the volume by <paramref name="delta"/> and clamps it to 0-100.</summary>
+    public void AdjustVolume(int delta)
+    {
+        Volume = (int)Math.Clamp(Volume + (long)delta, 0, 100);
+
+        // Raising the volume is an explicit request to hear something, so it also cancels mute.
+        if (delta > 0 && IsMuted)
+        {
+            IsMuted = false;
         }
     }
 

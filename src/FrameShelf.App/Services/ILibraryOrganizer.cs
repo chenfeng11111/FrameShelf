@@ -24,6 +24,19 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Renames a library folder on disk and rewrites the stored paths of the media inside it,
+    /// including the media in its subfolders. <paramref name="newName"/> is the new folder name
+    /// without any parent path. Returns the new library-relative folder path. The library root and
+    /// the data directory cannot be renamed, and an existing target is rejected.
+    /// </summary>
+    Task<string> RenameFolderAsync(
+        Library library,
+        ILibraryStore store,
+        string folder,
+        string newName,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Moves library files into <paramref name="targetFolder"/> (null or empty means the library root)
     /// and updates their records. Referenced files are left alone and counted as skipped.
     /// </summary>

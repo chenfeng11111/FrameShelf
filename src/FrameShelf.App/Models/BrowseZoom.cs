@@ -5,8 +5,8 @@ namespace FrameShelf.App.Models;
 /// </summary>
 public static class BrowseZoom
 {
-    /// <summary>Largest zoom: three items per row.</summary>
-    public const int MinItemsPerRow = 3;
+    /// <summary>Largest zoom: two items per row.</summary>
+    public const int MinItemsPerRow = 2;
 
     /// <summary>Smallest zoom: ten items per row.</summary>
     public const int MaxItemsPerRow = 10;

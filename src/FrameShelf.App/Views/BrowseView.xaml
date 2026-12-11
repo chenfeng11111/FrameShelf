@@ -127,11 +127,11 @@
                   Margin="0,0,7,0"
                   VerticalAlignment="Center"
                   IsSnapToTickEnabled="True"
-                  Maximum="7"
+                  Maximum="{Binding ZoomSliderMaximum}"
                   Minimum="0"
                   TickFrequency="1"
                   Value="{Binding ZoomSliderValue, Mode=TwoWay}"
-                  ToolTip="每行显示数量" />
+                  ToolTip="每行显示数量（每行 2–10 个）" />
 
           <TextBlock VerticalAlignment="Center"
                      FontSize="11"

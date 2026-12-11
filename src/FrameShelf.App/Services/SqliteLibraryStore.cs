@@ -413,6 +413,35 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
+    public async Task<int> RenameFolderAsync(
+        string oldFolder,
+        string newFolder,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(oldFolder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newFolder);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+
+        // Both the path and the folder of a library file start with the folder being renamed, so the
+        // prefix is replaced for the folder itself and for every subfolder.
+        command.CommandText = """
+            UPDATE media
+            SET path = @newFolder || substr(path, length(@oldFolder) + 1),
+                folder = @newFolder || substr(folder, length(@oldFolder) + 1)
+            WHERE location_kind = 0
+              AND (folder = @oldFolder OR folder LIKE @folderPrefix ESCAPE '\');
+            """;
+        command.Parameters.AddWithValue("@oldFolder", oldFolder);
+        command.Parameters.AddWithValue("@newFolder", newFolder);
+        command.Parameters.AddWithValue("@folderPrefix", EscapeLike(oldFolder + "\\") + "%");
+
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

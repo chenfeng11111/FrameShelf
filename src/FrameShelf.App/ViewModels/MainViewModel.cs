@@ -55,6 +55,7 @@ public partial class MainViewModel : ObservableObject
             if (e.PropertyName == nameof(FolderTreeViewModel.SelectedNode))
             {
                 DeleteFolderCommand.NotifyCanExecuteChanged();
+                RenameFolderCommand.NotifyCanExecuteChanged();
             }
         };
 
@@ -362,6 +363,71 @@ public partial class MainViewModel : ObservableObject
         {
             SetStatus(exception.Message);
             _dialogs.ShowError(exception.Message, "新建文件夹");
+        }
+    }
+
+    /// <summary>Renames the selected library folder and keeps the media inside it registered.</summary>
+    [RelayCommand(CanExecute = nameof(CanRenameFolder))]
+    private async Task RenameFolderAsync()
+    {
+        var library = _currentLibrary;
+        var store = _store;
+        var node = FolderTree.SelectedNode;
+
+        if (library is null
+            || store is null
+            || IsBusy
+            || node is not { LocationKind: MediaLocationKind.Library, Folder.Length: > 0 })
+        {
+            return;
+        }
+
+        var folder = node.Folder;
+        var currentName = Path.GetFileName(folder);
+
+        var name = _dialogs.PromptText("重命名文件夹", "新文件夹名称", currentName);
+
+        if (name is null)
+        {
+            return;
+        }
+
+        // The preview may hold a file open; stop it before the folder is renamed.
+        Preview.Stop();
+        IsBusy = true;
+        SetStatus($"正在重命名文件夹“{currentName}”…");
+
+        try
+        {
+            var renamedFolder = await _libraryOrganizer.RenameFolderAsync(library, store, folder, name);
+
+            if (string.Equals(renamedFolder, folder, StringComparison.Ordinal))
+            {
+                SetStatus("文件夹名未改变。");
+                return;
+            }
+
+            await ReloadAllAsync(preserveSelection: false);
+            FolderTree.SelectLibraryFolder(renamedFolder);
+            SetStatus($"已将文件夹“{currentName}”重命名为“{Path.GetFileName(renamedFolder)}”。");
+        }
+        catch (Exception exception) when (exception is ArgumentException
+            or DirectoryNotFoundException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException
+            or NotSupportedException
+            or DbException)
+        {
+            // The folder may already have been renamed even though the records could not be updated;
+            // the organizer restores it, but refreshing keeps the tree and browser in sync either way.
+            await ReloadAllAsync();
+            SetStatus($"重命名文件夹失败：{exception.Message}");
+            _dialogs.ShowError($"重命名文件夹失败：{exception.Message}", "重命名文件夹");
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 
@@ -1050,6 +1116,9 @@ public partial class MainViewModel : ObservableObject
         HasLibrary
         && FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library, Folder.Length: > 0 };
 
+    /// <summary>Only a real folder inside the library can be renamed, not the root or "外部引用".</summary>
+    private bool CanRenameFolder() => CanDeleteFolder();
+
     partial void OnHasLibraryChanged(bool value)
     {
         OnPropertyChanged(nameof(IsLibraryEmpty));
@@ -1057,6 +1126,7 @@ public partial class MainViewModel : ObservableObject
         RefreshCommand.NotifyCanExecuteChanged();
         CreateFolderCommand.NotifyCanExecuteChanged();
         DeleteFolderCommand.NotifyCanExecuteChanged();
+        RenameFolderCommand.NotifyCanExecuteChanged();
         MoveSelectedCommand.NotifyCanExecuteChanged();
         RenameMediaCommand.NotifyCanExecuteChanged();
         RemoveSelectedCommand.NotifyCanExecuteChanged();

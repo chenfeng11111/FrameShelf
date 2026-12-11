@@ -55,6 +55,16 @@ public interface ILibraryStore : IDisposable
         string fileName,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Rewrites the stored path and folder of every library file inside <paramref name="oldFolder"/>
+    /// and its subfolders after the folder was renamed on disk. Returns the number of updated
+    /// records; referenced files are never touched.
+    /// </summary>
+    Task<int> RenameFolderAsync(
+        string oldFolder,
+        string newFolder,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Returns the number of media items stored directly in each folder.</summary>
     Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default);
 

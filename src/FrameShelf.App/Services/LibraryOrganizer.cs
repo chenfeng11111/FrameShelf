@@ -146,6 +146,109 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
     }
 
     /// <inheritdoc />
+    public async Task<string> RenameFolderAsync(
+        Library library,
+        ILibraryStore store,
+        string folder,
+        string newName,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(library);
+        ArgumentNullException.ThrowIfNull(store);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var current = (folder ?? string.Empty).Trim();
+
+        if (current.Length == 0)
+        {
+            throw new ArgumentException("请选择要重命名的文件夹。", nameof(folder));
+        }
+
+        var sourcePath = Path.GetFullPath(Path.Combine(library.RootPath, current));
+
+        if (!library.TryGetRelativePath(sourcePath, out var relative)
+            || relative == "."
+            || !library.ContainsFolder(sourcePath))
+        {
+            throw new ArgumentException("目标文件夹不在资源库内。", nameof(folder));
+        }
+
+        var name = (newName ?? string.Empty).Trim();
+        ValidateName(name);
+
+        if (!Directory.Exists(sourcePath))
+        {
+            throw new DirectoryNotFoundException($"文件夹“{relative}”不存在。");
+        }
+
+        var parentPath = Path.GetDirectoryName(sourcePath) ?? library.RootPath;
+        var targetPath = Path.GetFullPath(Path.Combine(parentPath, name));
+
+        if (!library.ContainsFolder(targetPath))
+        {
+            throw new ArgumentException("目标文件夹不在资源库内。", nameof(newName));
+        }
+
+        // On Windows a rename that only changes the case reports the target as existing because
+        // both paths point at the same folder; that case still has to be allowed.
+        var caseOnlyChange = string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase);
+
+        if (!caseOnlyChange && (Directory.Exists(targetPath) || File.Exists(targetPath)))
+        {
+            throw new InvalidOperationException($"文件夹“{name}”已存在。");
+        }
+
+        if (string.Equals(sourcePath, targetPath, StringComparison.Ordinal))
+        {
+            return relative;
+        }
+
+        try
+        {
+            MoveDirectory(sourcePath, targetPath);
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            throw new InvalidOperationException(
+                $"无法重命名文件夹“{relative}”：{exception.Message}",
+                exception);
+        }
+
+        if (!library.TryGetRelativePath(targetPath, out var renamed))
+        {
+            TryMoveDirectoryBack(targetPath, sourcePath);
+            throw new InvalidOperationException("无法计算重命名后的文件夹路径。");
+        }
+
+        try
+        {
+            await store
+                .RenameFolderAsync(relative, renamed, cancellationToken)
+                .ConfigureAwait(false);
+
+            return renamed;
+        }
+        catch (Exception exception)
+        {
+            // Records that could not be updated must not point at a folder that no longer exists.
+            var restored = TryMoveDirectoryBack(targetPath, sourcePath);
+
+            if (exception is OperationCanceledException)
+            {
+                throw;
+            }
+
+            throw new InvalidOperationException(
+                restored
+                    ? $"文件夹“{name}”的记录更新失败，已恢复原名：{exception.Message}"
+                    : $"文件夹已改名为“{name}”，但记录更新失败，且无法恢复原名：{exception.Message}",
+                exception);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<MoveResult> MoveMediaAsync(
         Library library,
         ILibraryStore store,
@@ -574,6 +677,73 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             {
                 return candidate;
             }
+        }
+    }
+
+    /// <summary>
+    /// Moves a directory. Windows refuses a move whose target differs only in case, so such a rename
+    /// hops through a temporary folder in the same parent.
+    /// </summary>
+    private static void MoveDirectory(string sourcePath, string targetPath)
+    {
+        if (string.Equals(sourcePath, targetPath, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (!string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            Directory.Move(sourcePath, targetPath);
+            return;
+        }
+
+        var temporaryPath = targetPath + ".frameshelf-rename-" + Guid.NewGuid().ToString("N");
+        Directory.Move(sourcePath, temporaryPath);
+
+        try
+        {
+            Directory.Move(temporaryPath, targetPath);
+        }
+        catch (Exception exception)
+        {
+            if (!TryMoveDirectoryBack(temporaryPath, sourcePath))
+            {
+                throw new InvalidOperationException(
+                    $"无法重命名文件夹，并且无法恢复原名；文件夹现在位于“{temporaryPath}”。",
+                    exception);
+            }
+
+            throw;
+        }
+    }
+
+    private static bool TryMoveDirectoryBack(string movedPath, string originalPath)
+    {
+        try
+        {
+            if (!Directory.Exists(movedPath))
+            {
+                return false;
+            }
+
+            // A case-only rename still sees the original path as existing, because both names point
+            // at the same folder; moving it back is allowed in that case.
+            var sameDirectory = string.Equals(movedPath, originalPath, StringComparison.OrdinalIgnoreCase);
+
+            if (!sameDirectory && Directory.Exists(originalPath))
+            {
+                return false;
+            }
+
+            MoveDirectory(movedPath, originalPath);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            // The folder stays in the target location; the error is reported to the caller.
+            return false;
         }
     }
 

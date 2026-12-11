@@ -24,7 +24,8 @@
                  FontWeight="SemiBold"
                  Foreground="{StaticResource TextSecondaryBrush}"
                  Text="资源库文件夹"
-                 TextTrimming="CharacterEllipsis" />
+                 TextTrimming="CharacterEllipsis"
+                 ToolTip="F2 重命名文件夹 · Delete 删除文件夹 · 右键打开操作菜单" />
       <StackPanel Grid.Column="1"
                   VerticalAlignment="Center"
                   Orientation="Horizontal">
@@ -45,11 +46,26 @@
 
     <TreeView Grid.Row="1"
               Margin="6,0,6,8"
-              ItemsSource="{Binding Roots}">
+              ItemsSource="{Binding Roots}"
+              PreviewMouseRightButtonDown="Tree_PreviewMouseRightButtonDown"
+              Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
       <TreeView.InputBindings>
         <KeyBinding Key="Delete"
                     Command="{Binding DataContext.DeleteFolderCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
+        <KeyBinding Key="F2"
+                    Command="{Binding DataContext.RenameFolderCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
       </TreeView.InputBindings>
+      <TreeView.ContextMenu>
+        <ContextMenu DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
+          <MenuItem Command="{Binding RenameFolderCommand}"
+                    Header="重命名文件夹"
+                    InputGestureText="F2" />
+          <MenuItem Command="{Binding CreateFolderCommand}" Header="新建子文件夹" />
+          <MenuItem Command="{Binding DeleteFolderCommand}"
+                    Header="删除文件夹"
+                    InputGestureText="Delete" />
+        </ContextMenu>
+      </TreeView.ContextMenu>
       <TreeView.ItemTemplate>
         <HierarchicalDataTemplate DataType="{x:Type vm:FolderNodeViewModel}"
                                   ItemsSource="{Binding Children}">

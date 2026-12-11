@@ -174,7 +174,7 @@ public partial class BrowseViewModel : ObservableObject
         }
     }
 
-    /// <summary>Cards per row, 3 (largest) through 10 (smallest).</summary>
+    /// <summary>Cards per row, 2 (largest) through 10 (smallest).</summary>
     public int ItemsPerRow => _itemsPerRow;
 
     public string ZoomLabel => $"每行 {ItemsPerRow} 个";
@@ -203,7 +203,10 @@ public partial class BrowseViewModel : ObservableObject
             ? "这个文件夹还没有媒体。"
             : "资源库中还没有媒体，点击“导入…”添加。";
 
-    /// <summary>Selection slider value: 0 shows ten per row, 7 shows three per row.</summary>
+    /// <summary>Largest value of the zoom slider, which shows the smallest cards.</summary>
+    public double ZoomSliderMaximum => BrowseZoom.MaxItemsPerRow - BrowseZoom.MinItemsPerRow;
+
+    /// <summary>Selection slider value: 0 shows ten per row, 8 shows two per row.</summary>
     public double ZoomSliderValue
     {
         get => BrowseZoom.MaxItemsPerRow - _itemsPerRow;

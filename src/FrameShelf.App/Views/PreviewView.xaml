@@ -133,9 +133,11 @@
         <Slider Grid.Column="4"
                 Width="76"
                 VerticalAlignment="Center"
+                LargeChange="10"
                 Maximum="100"
                 Minimum="0"
-                ToolTip="音量"
+                SmallChange="5"
+                ToolTip="音量（播放时 ↑ / ↓ 调节）"
                 Value="{Binding Volume, Mode=TwoWay}" />
       </Grid>
     </Border>

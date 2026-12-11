@@ -335,6 +335,106 @@ public sealed class SqliteLibraryStoreTests
     }
 
     [Fact]
+    public async Task RenameFolderRewritesThePathsOfTheFolderAndItsSubfolders()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var referencedPath = Path.Combine(workspace.Path, "外部", "ref.jpg");
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "2024", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("旅行2", "c.jpg"), "c.jpg"),
+            TestRecords.Library("d.jpg", "d.jpg"),
+            TestRecords.Referenced(referencedPath)
+        ]);
+
+        var updated = await store.RenameFolderAsync("旅行", "相册");
+
+        Assert.Equal(2, updated);
+
+        var records = await store.QueryMediaAsync(new MediaQuery());
+
+        Assert.Equal(
+            Path.Combine("相册", "a.jpg"),
+            records.Single(record => record.FileName == "a.jpg").StoredPath);
+        Assert.Equal(
+            Path.Combine("相册", "2024", "b.jpg"),
+            records.Single(record => record.FileName == "b.jpg").StoredPath);
+        Assert.Equal(
+            Path.Combine("相册", "2024"),
+            records.Single(record => record.FileName == "b.jpg").Folder);
+
+        // Folders that merely share a prefix, root files and referenced files stay unchanged.
+        Assert.Equal(
+            Path.Combine("旅行2", "c.jpg"),
+            records.Single(record => record.FileName == "c.jpg").StoredPath);
+        Assert.Equal("d.jpg", records.Single(record => record.FileName == "d.jpg").StoredPath);
+        Assert.Equal(
+            referencedPath,
+            records.Single(record => record.LocationKind == MediaLocationKind.Referenced).StoredPath);
+    }
+
+    [Fact]
+    public async Task RenameFolderTreatsLikeWildcardsInTheFolderNameAsLiterals()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("100%_a", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("1000xa", "b.jpg"), "b.jpg")
+        ]);
+
+        var updated = await store.RenameFolderAsync("100%_a", "已满");
+
+        Assert.Equal(1, updated);
+
+        var records = await store.QueryMediaAsync(new MediaQuery());
+
+        Assert.Equal("已满", records.Single(record => record.FileName == "a.jpg").Folder);
+        Assert.Equal(
+            Path.Combine("1000xa", "b.jpg"),
+            records.Single(record => record.FileName == "b.jpg").StoredPath);
+    }
+
+    [Fact]
+    public async Task RenameFolderCanRenameANestedSubfolder()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("旅行", "2024", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "2025", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "c.jpg"), "c.jpg")
+        ]);
+
+        var updated = await store.RenameFolderAsync(Path.Combine("旅行", "2024"), Path.Combine("旅行", "存档"));
+
+        Assert.Equal(1, updated);
+
+        var records = await store.QueryMediaAsync(new MediaQuery());
+
+        Assert.Equal(
+            Path.Combine("旅行", "存档", "a.jpg"),
+            records.Single(record => record.FileName == "a.jpg").StoredPath);
+        Assert.Equal(
+            Path.Combine("旅行", "2025", "b.jpg"),
+            records.Single(record => record.FileName == "b.jpg").StoredPath);
+        Assert.Equal(
+            Path.Combine("旅行", "c.jpg"),
+            records.Single(record => record.FileName == "c.jpg").StoredPath);
+    }
+
+    [Fact]
     public async Task SettingRatingOutsideRangeThrows()
     {
         using var workspace = new TempDirectory();

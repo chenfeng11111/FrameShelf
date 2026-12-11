@@ -80,8 +80,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// While a video is in playback mode the arrow keys scrub instead of moving the browser selection:
-    /// left and right jump backwards and forwards, up and down are swallowed so they cannot switch files.
+    /// While a video is in playback mode the arrow keys control it instead of moving the browser
+    /// selection: left and right jump backwards and forwards, up and down change the volume.
     /// </summary>
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -119,12 +119,10 @@ public partial class MainWindow : Window
                 viewModel.Preview.SeekBy(PreviewViewModel.SeekStepSeconds);
                 break;
             case Key.Up:
+                viewModel.Preview.VolumeUp();
+                break;
             case Key.Down:
-                if (!inBrowser)
-                {
-                    return;
-                }
-
+                viewModel.Preview.VolumeDown();
                 break;
             default:
                 return;
