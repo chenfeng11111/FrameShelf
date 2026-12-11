@@ -19,6 +19,7 @@
         FontFamily="Segoe UI"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True"
+        PreviewKeyDown="Window_PreviewKeyDown"
         SnapsToDevicePixels="True">
   <Grid>
     <Grid.RowDefinitions>
@@ -275,7 +276,7 @@
                      Visibility="{Binding ImportStatusText, Converter={StaticResource StringToVisibility}}" />
           <TextBlock FontSize="11"
                      Foreground="{StaticResource TextMutedBrush}"
-                     Text="Ctrl+滚轮缩放 · F2 重命名 · Delete 移出 · Enter 打开" />
+                     Text="Ctrl+滚轮缩放 · F2 重命名 · Delete 移出 · Enter 打开 · 播放时 ←/→ 快退快进" />
         </StackPanel>
       </Grid>
     </Border>

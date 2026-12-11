@@ -104,7 +104,7 @@
                 PreviewMouseLeftButtonUp="SeekSlider_PreviewMouseLeftButtonUp"
                 Thumb.DragCompleted="SeekSlider_DragCompleted"
                 Thumb.DragStarted="SeekSlider_DragStarted"
-                ToolTip="播放进度"
+                ToolTip="播放进度（← / → 快退 / 快进 5 秒）"
                 Value="{Binding SeekValue, Mode=TwoWay}" />
 
         <TextBlock Grid.Column="2"

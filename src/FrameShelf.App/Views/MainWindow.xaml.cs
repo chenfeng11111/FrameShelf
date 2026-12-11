@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using FrameShelf.App.Models;
 using FrameShelf.App.ViewModels;
 
@@ -76,6 +78,78 @@ public partial class MainWindow : Window
         PersistLayout(viewModel.Settings);
         viewModel.PersistSettings();
     }
+
+    /// <summary>
+    /// While a video is in playback mode the arrow keys scrub instead of moving the browser selection:
+    /// left and right jump backwards and forwards, up and down are swallowed so they cannot switch files.
+    /// </summary>
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var viewModel = ViewModel;
+
+        if (viewModel is null || !viewModel.Preview.ShowVideoView)
+        {
+            return;
+        }
+
+        if (Keyboard.Modifiers != ModifierKeys.None
+            || Keyboard.FocusedElement is not DependencyObject focused
+            || FindAncestor<Slider>(focused) is not null
+            || FindAncestor<ComboBox>(focused) is not null
+            || FindAncestor<TextBox>(focused) is not null)
+        {
+            // Sliders, combo boxes and text boxes keep the arrow keys for themselves.
+            return;
+        }
+
+        var inBrowser = FindAncestor<BrowseView>(focused) is not null;
+        var inPreview = FindAncestor<PreviewView>(focused) is not null;
+
+        if (!inBrowser && !inPreview)
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.Left:
+                viewModel.Preview.SeekBy(-PreviewViewModel.SeekStepSeconds);
+                break;
+            case Key.Right:
+                viewModel.Preview.SeekBy(PreviewViewModel.SeekStepSeconds);
+                break;
+            case Key.Up:
+            case Key.Down:
+                if (!inBrowser)
+                {
+                    return;
+                }
+
+                break;
+            default:
+                return;
+        }
+
+        e.Handled = true;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject element) where T : DependencyObject
+    {
+        for (var current = element; current is not null; current = GetParent(current))
+        {
+            if (current is T ancestor)
+            {
+                return ancestor;
+            }
+        }
+
+        return null;
+    }
+
+    private static DependencyObject? GetParent(DependencyObject element) =>
+        element is Visual
+            ? VisualTreeHelper.GetParent(element)
+            : LogicalTreeHelper.GetParent(element);
 
     private void OnClosed(object? sender, EventArgs e) =>
         ViewModel?.Shutdown();

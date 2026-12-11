@@ -41,6 +41,7 @@
 - [x] LibVLCSharp 视频播放、暂停、进度与音量
 - [x] 切换选中项时正确释放媒体与停止播放
 - [x] 键盘导航（方向键、Home/End、PageUp/PageDown、Ctrl+A、Enter、Delete）
+- [x] 视频播放时 ← / → 快退 / 快进 5 秒，↑ / ↓ 不再切换选中
 
 ## Phase 4 — 元数据（已完成）
 

@@ -14,7 +14,7 @@ namespace FrameShelf.App.ViewModels;
 
 /// <summary>
 /// The right-top panel: shows the selected image or plays the selected video.
-/// The public surface below is the contract with <see cref="MainViewModel"/> and must not change.
+/// The public surface below is the contract with <see cref="MainViewModel"/> and the views and must not change.
 /// </summary>
 public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 {
@@ -22,6 +22,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private const int MaxDecodePixels = 4096;
     private const int MinDecodePixels = 512;
     private const int DefaultVolume = 80;
+
+    /// <summary>How many seconds the left and right arrow keys move the playback position.</summary>
+    public const int SeekStepSeconds = 5;
 
     private readonly DispatcherTimer _playbackTimer;
     private readonly IThumbnailService _thumbnailService;
@@ -285,6 +288,50 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         {
             // Seeking can fail while the player is still opening the media.
         }
+    }
+
+    /// <summary>Moves the playback position by the given number of seconds, clamped to the media length.</summary>
+    public void SeekBy(double seconds)
+    {
+        var player = _player;
+
+        if (player is null || _media is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var length = player.Length;
+
+            if (length <= 0)
+            {
+                return;
+            }
+
+            var target = GetSeekTarget(player.Time, length, seconds);
+            player.Time = target;
+
+            // Publish the new position immediately; the playback timer only refreshes it every 250 ms.
+            SeekValue = target / (double)length * 1000;
+            TimeText = $"{FormatTime(target)} / {FormatTime(length)}";
+        }
+        catch (Exception)
+        {
+            // Seeking can fail while the player is still opening the media.
+        }
+    }
+
+    /// <summary>
+    /// Returns the position a relative jump ends at, clamped to the media; an unknown current time counts as the start.
+    /// </summary>
+    internal static long GetSeekTarget(long time, long length, double seconds)
+    {
+        var last = Math.Max(0, length - 1);
+        var current = Math.Clamp(time, 0, last);
+        var delta = (long)Math.Round(seconds * 1000, MidpointRounding.AwayFromZero);
+
+        return Math.Clamp(current + delta, 0, last);
     }
 
     [RelayCommand]
