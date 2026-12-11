@@ -297,6 +297,195 @@ public sealed class LibraryOrganizerTests
     }
 
     [Fact]
+    public async Task RenameRenamesTheFileAndUpdatesTheRecord()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var source = workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "content");
+        var inserted = await store.AddMediaAsync([TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg")]);
+
+        var renamedPath = await _organizer.RenameMediaAsync(library, store, inserted[0], "  新名字  ");
+
+        Assert.Equal(Path.Combine("照片", "新名字.jpg"), renamedPath);
+        Assert.False(File.Exists(source));
+        Assert.Equal(
+            "content",
+            await File.ReadAllTextAsync(Path.Combine(library.RootPath, "照片", "新名字.jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal(inserted[0].Id, record.Id);
+        Assert.Equal(Path.Combine("照片", "新名字.jpg"), record.StoredPath);
+        Assert.Equal("照片", record.Folder);
+        Assert.Equal("新名字.jpg", record.FileName);
+    }
+
+    [Fact]
+    public async Task RenameKeepsTheExtensionWhenTheNameContainsDots()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "旅行", "photo.2024.jpg"), "content");
+        var inserted = await store.AddMediaAsync(
+            [TestRecords.Library(Path.Combine("旅行", "photo.2024.jpg"), "photo.2024.jpg")]);
+
+        var renamedPath = await _organizer.RenameMediaAsync(library, store, inserted[0], "summer");
+
+        Assert.Equal(Path.Combine("旅行", "summer.jpg"), renamedPath);
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "旅行", "summer.jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal("summer.jpg", record.FileName);
+    }
+
+    [Fact]
+    public async Task RenameCanChangeOnlyTheCase()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "a.jpg"), "content");
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+
+        var renamedPath = await _organizer.RenameMediaAsync(library, store, inserted[0], "A");
+
+        Assert.Equal("A.jpg", renamedPath);
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "A.jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal("A.jpg", record.FileName);
+    }
+
+    [Fact]
+    public async Task RenameWithTheSameNameChangesNothing()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var source = workspace.CreateFile(Path.Combine("Library", "a.jpg"), "content");
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+
+        var renamedPath = await _organizer.RenameMediaAsync(library, store, inserted[0], "a");
+
+        Assert.Equal("a.jpg", renamedPath);
+        Assert.True(File.Exists(source));
+    }
+
+    [Fact]
+    public async Task RenameRejectsReferencedFiles()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var referencedPath = workspace.CreateFile(Path.Combine("外部", "ref.jpg"), "referenced");
+        var inserted = await store.AddMediaAsync([TestRecords.Referenced(referencedPath)]);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _organizer.RenameMediaAsync(library, store, inserted[0], "renamed"));
+
+        Assert.Contains("外部引用", exception.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(referencedPath));
+    }
+
+    [Fact]
+    public async Task RenameRejectsAnExistingTarget()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var source = workspace.CreateFile(Path.Combine("Library", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "b.jpg"), "b");
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _organizer.RenameMediaAsync(library, store, inserted[0], "b"));
+
+        Assert.Equal("文件“b.jpg”已存在。", exception.Message);
+        Assert.True(File.Exists(source));
+        Assert.Equal("b", await File.ReadAllTextAsync(Path.Combine(library.RootPath, "b.jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal("a.jpg", record.FileName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("a\\b")]
+    [InlineData("a/b")]
+    [InlineData("a:b")]
+    [InlineData("a?b")]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("末尾.")]
+    [InlineData("CON")]
+    [InlineData("nul")]
+    public async Task RenameRejectsInvalidNames(string name)
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var source = workspace.CreateFile(Path.Combine("Library", "a.jpg"), "content");
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => _organizer.RenameMediaAsync(library, store, inserted[0], name));
+
+        Assert.True(File.Exists(source));
+        Assert.Equal("a.jpg", (await store.QueryMediaAsync(new MediaQuery())).Single().FileName);
+    }
+
+    [Fact]
+    public async Task RenameReportsMissingFiles()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync([TestRecords.Library("gone.jpg", "gone.jpg")]);
+
+        var exception = await Assert.ThrowsAsync<FileNotFoundException>(
+            () => _organizer.RenameMediaAsync(library, store, inserted[0], "renamed"));
+
+        Assert.Contains("gone.jpg", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RenameRollsTheFileBackWhenTheRecordCannotBeUpdated()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        // The second record already owns the target path, so the database update of the first one fails.
+        var source = workspace.CreateFile(Path.Combine("Library", "a.jpg"), "moving");
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library("a.jpg", "a.jpg"),
+            TestRecords.Library("b.jpg", "b.jpg")
+        ]);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _organizer.RenameMediaAsync(library, store, inserted[0], "b"));
+
+        Assert.Contains("记录更新失败", exception.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(source));
+        Assert.False(File.Exists(Path.Combine(library.RootPath, "b.jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single(item => item.Id == inserted[0].Id);
+        Assert.Equal("a.jpg", record.FileName);
+        Assert.Equal("a.jpg", record.StoredPath);
+    }
+
+    [Fact]
     public async Task DeleteFolderRemovesTheFolderItsContentsAndTheRecords()
     {
         using var workspace = new TempDirectory();

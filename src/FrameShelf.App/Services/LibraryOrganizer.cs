@@ -13,6 +13,15 @@ namespace FrameShelf.App.Services;
 public sealed class LibraryOrganizer : ILibraryOrganizer
 {
     private const int MaxFolderNameLength = 100;
+    private const int MaxFileNameLength = 255;
+
+    private static readonly IReadOnlySet<string> ReservedFileNames =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL", "CLOCK$",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
 
     private readonly Action<string> _deleteDirectory;
 
@@ -226,6 +235,112 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
     }
 
     /// <inheritdoc />
+    public async Task<string> RenameMediaAsync(
+        Library library,
+        ILibraryStore store,
+        MediaRecord record,
+        string newName,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(library);
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(record);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (record.LocationKind != MediaLocationKind.Library)
+        {
+            throw new InvalidOperationException("外部引用的文件保留在原位置，不能重命名。");
+        }
+
+        var baseName = (newName ?? string.Empty).Trim();
+        var extension = Path.GetExtension(record.FileName);
+        ValidateFileName(baseName, extension);
+
+        var newFileName = baseName + extension;
+        var sourcePath = Path.GetFullPath(record.ResolvePath(library.RootPath));
+
+        if (!library.ContainsFile(sourcePath))
+        {
+            throw new ArgumentException("源文件不在资源库内。", nameof(record));
+        }
+
+        if (!File.Exists(sourcePath))
+        {
+            throw new FileNotFoundException($"文件“{record.FileName}”不存在。", sourcePath);
+        }
+
+        if (string.Equals(newFileName, record.FileName, StringComparison.Ordinal))
+        {
+            return record.StoredPath;
+        }
+
+        var directory = Path.GetDirectoryName(sourcePath) ?? library.RootPath;
+        var targetPath = Path.GetFullPath(Path.Combine(directory, newFileName));
+
+        if (!library.ContainsFile(targetPath))
+        {
+            throw new ArgumentException("目标文件不在资源库内。", nameof(newName));
+        }
+
+        // On Windows a rename that only changes the case reports the target as existing because
+        // both paths point at the same file; that case still has to be allowed.
+        var caseOnlyChange = string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase);
+
+        if (!caseOnlyChange && Directory.Exists(targetPath))
+        {
+            throw new InvalidOperationException($"文件夹“{newFileName}”已存在。");
+        }
+
+        if (!caseOnlyChange && File.Exists(targetPath))
+        {
+            throw new InvalidOperationException($"文件“{newFileName}”已存在。");
+        }
+
+        try
+        {
+            File.Move(sourcePath, targetPath);
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            throw new InvalidOperationException(
+                $"无法重命名“{record.FileName}”：{exception.Message}",
+                exception);
+        }
+
+        try
+        {
+            if (!library.TryGetRelativePath(targetPath, out var storedPath))
+            {
+                throw new InvalidOperationException("无法计算重命名后的文件路径。");
+            }
+
+            await store
+                .RenameMediaAsync(record.Id, storedPath, newFileName, cancellationToken)
+                .ConfigureAwait(false);
+
+            return storedPath;
+        }
+        catch (Exception exception)
+        {
+            // A record that could not be updated must not point at a file that is no longer there.
+            var restored = TryMoveBack(targetPath, sourcePath);
+
+            if (exception is OperationCanceledException)
+            {
+                throw;
+            }
+
+            throw new InvalidOperationException(
+                restored
+                    ? $"文件“{newFileName}”的记录更新失败，已恢复原名：{exception.Message}"
+                    : $"文件已改名为“{newFileName}”，但记录更新失败，且无法恢复原名：{exception.Message}",
+                exception);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<int> DeleteFolderAsync(
         Library library,
         ILibraryStore store,
@@ -302,6 +417,44 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         }
     }
 
+    private static void ValidateFileName(string baseName, string extension)
+    {
+        if (baseName.Length == 0)
+        {
+            throw new ArgumentException("文件名不能为空。", nameof(baseName));
+        }
+
+        if (baseName.Length + extension.Length > MaxFileNameLength)
+        {
+            throw new ArgumentException(
+                $"文件名不能超过 {MaxFileNameLength} 个字符。",
+                nameof(baseName));
+        }
+
+        if (baseName is "." or "..")
+        {
+            throw new ArgumentException("文件名无效。", nameof(baseName));
+        }
+
+        if (baseName.EndsWith('.') || baseName.EndsWith(' '))
+        {
+            throw new ArgumentException("文件名不能以句点或空格结尾。", nameof(baseName));
+        }
+
+        if (baseName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            throw new ArgumentException("文件名不能包含 \\ / : * ? \" < > | 等字符。", nameof(baseName));
+        }
+
+        // Windows reserves the name before the first dot, so "CON" and "CON.txt" are both invalid.
+        var stem = baseName.Split('.', 2)[0];
+
+        if (ReservedFileNames.Contains(stem))
+        {
+            throw new ArgumentException($"“{stem}”是 Windows 保留名称，不能用作文件名。", nameof(baseName));
+        }
+    }
+
     private static void ValidateName(string name)
     {
         if (name.Length == 0)
@@ -351,18 +504,31 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         }
     }
 
-    private static void TryMoveBack(string movedPath, string originalPath)
+    private static bool TryMoveBack(string movedPath, string originalPath)
     {
         try
         {
-            if (File.Exists(movedPath) && !File.Exists(originalPath))
+            if (!File.Exists(movedPath))
             {
-                File.Move(movedPath, originalPath);
+                return false;
             }
+
+            // A rename that only changed the case still sees the original path as existing, because
+            // both names point at the same file; moving it back is allowed in that case.
+            var sameFile = string.Equals(movedPath, originalPath, StringComparison.OrdinalIgnoreCase);
+
+            if (!sameFile && File.Exists(originalPath))
+            {
+                return false;
+            }
+
+            File.Move(movedPath, originalPath);
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // The file stays in the target folder; the error is reported to the caller.
+            return false;
         }
     }
 }

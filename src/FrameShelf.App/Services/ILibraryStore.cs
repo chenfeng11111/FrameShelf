@@ -48,6 +48,13 @@ public interface ILibraryStore : IDisposable
         string folder,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Updates the stored path and file name of a library file after it was renamed in place.</summary>
+    Task RenameMediaAsync(
+        long mediaId,
+        string storedPath,
+        string fileName,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Returns the number of media items stored directly in each folder.</summary>
     Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default);
 

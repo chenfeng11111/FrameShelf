@@ -314,6 +314,27 @@ public sealed class SqliteLibraryStoreTests
     }
 
     [Fact]
+    public async Task RenameChangesTheStoredPathAndFileName()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync(
+            [TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg")]);
+
+        await store.RenameMediaAsync(
+            inserted[0].Id,
+            Path.Combine("照片", "b.jpg"),
+            "b.jpg");
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal(Path.Combine("照片", "b.jpg"), record.StoredPath);
+        Assert.Equal("b.jpg", record.FileName);
+        Assert.Equal("照片", record.Folder);
+    }
+
+    [Fact]
     public async Task SettingRatingOutsideRangeThrows()
     {
         using var workspace = new TempDirectory();

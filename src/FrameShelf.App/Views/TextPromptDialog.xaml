@@ -29,7 +29,8 @@
     <TextBlock x:Name="LabelText"
                Grid.Row="1"
                Margin="0,0,0,5"
-               Style="{StaticResource SectionLabelStyle}" />
+               Style="{StaticResource SectionLabelStyle}"
+               TextWrapping="Wrap" />
 
     <TextBox x:Name="ValueBox"
              Grid.Row="2"

@@ -394,6 +394,25 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
+    public async Task RenameMediaAsync(
+        long mediaId,
+        string storedPath,
+        string fileName,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "UPDATE media SET path = @path, file_name = @fileName WHERE id = @id;";
+        command.Parameters.AddWithValue("@path", storedPath);
+        command.Parameters.AddWithValue("@fileName", fileName);
+        command.Parameters.AddWithValue("@id", mediaId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

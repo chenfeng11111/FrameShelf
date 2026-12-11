@@ -35,6 +35,18 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Renames a library file on disk and updates its record. <paramref name="newName"/> is the file
+    /// name without its extension, which is kept unchanged. Returns the new library-relative path.
+    /// Referenced files live outside the library and are rejected.
+    /// </summary>
+    Task<string> RenameMediaAsync(
+        Library library,
+        ILibraryStore store,
+        MediaRecord record,
+        string newName,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Deletes a library folder with everything inside it — files and subfolders — and removes the
     /// records of the media it contained. Referenced files are never touched. Returns the number of
     /// removed records.

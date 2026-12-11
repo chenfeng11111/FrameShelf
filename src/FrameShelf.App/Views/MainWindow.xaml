@@ -80,6 +80,11 @@
                   Command="{Binding RefreshCommand}"
                   Content="刷新"
                   ToolTip="重新读取文件夹、标签和媒体" />
+          <Button AutomationProperties.AutomationId="RenameButton"
+                  Margin="0,0,6,0"
+                  Command="{Binding RenameMediaCommand}"
+                  Content="重命名…"
+                  ToolTip="重命名选中的库内文件（F2）" />
           <Button Margin="0,0,6,0"
                   Command="{Binding MoveSelectedCommand}"
                   Content="移动到…"
@@ -270,7 +275,7 @@
                      Visibility="{Binding ImportStatusText, Converter={StaticResource StringToVisibility}}" />
           <TextBlock FontSize="11"
                      Foreground="{StaticResource TextMutedBrush}"
-                     Text="Ctrl+滚轮缩放 · Delete 移出 · Enter 打开" />
+                     Text="Ctrl+滚轮缩放 · F2 重命名 · Delete 移出 · Enter 打开" />
         </StackPanel>
       </Grid>
     </Border>

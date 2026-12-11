@@ -61,6 +61,7 @@ public partial class MainViewModel : ObservableObject
         Browse.OpenRequested += OnBrowseOpenRequested;
         Browse.RemoveRequested += OnBrowseRemoveRequested;
         Browse.MoveRequested += OnBrowseMoveRequested;
+        Browse.RenameRequested += OnBrowseRenameRequested;
         Browse.FolderResetRequested += () => FolderTree.SelectRoot(notify: false);
         Browse.ErrorOccurred += message => StatusText = message;
 
@@ -509,6 +510,89 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>Renames the selected library file, keeping its extension.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseLibrary))]
+    private async Task RenameMediaAsync(MediaItemViewModel? item)
+    {
+        var library = _currentLibrary;
+        var store = _store;
+
+        item ??= Browse.PrimarySelected;
+
+        if (library is null || store is null || IsBusy)
+        {
+            return;
+        }
+
+        if (item is null)
+        {
+            SetStatus("请先选择要重命名的媒体。");
+            return;
+        }
+
+        if (item.Record.LocationKind != MediaLocationKind.Library)
+        {
+            _dialogs.ShowError("外部引用的文件保留在原位置，不能重命名。", "重命名文件");
+            return;
+        }
+
+        if (!File.Exists(item.FilePath))
+        {
+            item.IsMissing = true;
+            _dialogs.ShowError($"文件不存在：{item.FilePath}", "重命名文件");
+            return;
+        }
+
+        var oldName = item.FileName;
+        var oldPath = item.Record.StoredPath;
+        var extension = Path.GetExtension(oldName);
+        var label = extension.Length == 0
+            ? "新文件名"
+            : $"新文件名（扩展名 {extension} 保持不变）";
+
+        var name = _dialogs.PromptText(
+            "重命名文件",
+            label,
+            Path.GetFileNameWithoutExtension(oldName));
+
+        if (name is null)
+        {
+            return;
+        }
+
+        // The preview may hold the file open; stop it before the file is renamed.
+        Preview.Stop();
+        IsBusy = true;
+        SetStatus($"正在重命名“{oldName}”…");
+
+        try
+        {
+            var renamedPath = await _libraryOrganizer.RenameMediaAsync(library, store, item.Record, name);
+
+            if (string.Equals(renamedPath, oldPath, StringComparison.Ordinal))
+            {
+                SetStatus("文件名未改变。");
+                return;
+            }
+
+            await ReloadAllAsync(preserveSelection: true);
+            SetStatus($"已将“{oldName}”重命名为“{Path.GetFileName(renamedPath)}”。");
+        }
+        catch (Exception exception) when (exception is ArgumentException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            SetStatus($"重命名失败：{exception.Message}");
+            _dialogs.ShowError($"重命名失败：{exception.Message}", "重命名文件");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task RemoveSelectedAsync()
     {
@@ -861,6 +945,9 @@ public partial class MainViewModel : ObservableObject
     private void OnBrowseMoveRequested(object? sender, EventArgs e) =>
         MoveSelectedCommand.Execute(null);
 
+    private void OnBrowseRenameRequested(object? sender, MediaItemViewModel item) =>
+        RenameMediaCommand.Execute(item);
+
     private void OnImportProgress(ImportProgress progress)
     {
         ImportStatusText = progress.TotalFiles > 0
@@ -987,6 +1074,7 @@ public partial class MainViewModel : ObservableObject
         CreateFolderCommand.NotifyCanExecuteChanged();
         DeleteFolderCommand.NotifyCanExecuteChanged();
         MoveSelectedCommand.NotifyCanExecuteChanged();
+        RenameMediaCommand.NotifyCanExecuteChanged();
         RemoveSelectedCommand.NotifyCanExecuteChanged();
     }
 
