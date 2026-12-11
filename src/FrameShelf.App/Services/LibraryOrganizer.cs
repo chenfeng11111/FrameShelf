@@ -23,20 +23,35 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
         };
 
+    private readonly Action<string> _deleteFile;
     private readonly Action<string> _deleteDirectory;
 
-    /// <summary>Creates an organizer that sends deleted folders to the Recycle Bin.</summary>
+    /// <summary>Creates an organizer that sends deleted files and folders to the Recycle Bin.</summary>
     public LibraryOrganizer()
-        : this(static path => FileSystem.DeleteDirectory(
-            path,
-            UIOption.OnlyErrorDialogs,
-            RecycleOption.SendToRecycleBin))
+        : this(RecycleFile, RecycleDirectory)
     {
     }
 
     /// <summary>Creates an organizer that removes folders with <paramref name="deleteDirectory"/>. Intended for tests.</summary>
-    internal LibraryOrganizer(Action<string> deleteDirectory) =>
+    internal LibraryOrganizer(Action<string> deleteDirectory)
+        : this(RecycleFile, deleteDirectory)
+    {
+    }
+
+    /// <summary>
+    /// Creates an organizer with explicit file and folder removal. Intended for tests.
+    /// </summary>
+    internal LibraryOrganizer(Action<string> deleteFile, Action<string> deleteDirectory)
+    {
+        _deleteFile = deleteFile ?? throw new ArgumentNullException(nameof(deleteFile));
         _deleteDirectory = deleteDirectory ?? throw new ArgumentNullException(nameof(deleteDirectory));
+    }
+
+    private static void RecycleFile(string path) =>
+        FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+
+    private static void RecycleDirectory(string path) =>
+        FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
 
     /// <inheritdoc />
     public IReadOnlyList<string> GetFolders(Library library)
@@ -366,20 +381,78 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             throw new ArgumentException("目标文件夹不在资源库内。", nameof(folder));
         }
 
-        if (!Directory.Exists(fullPath))
+        // A folder that was moved or deleted outside the app is already gone from disk; only the
+        // records are left, so the folder is removed from the library without touching the disk.
+        if (Directory.Exists(fullPath))
         {
-            throw new DirectoryNotFoundException("文件夹不存在。");
+            // The folder goes first: records that cannot be removed afterwards stay visible as lost
+            // entries, while removing the records first would leave files on disk that are no longer
+            // part of the library.
+            await Task.Run(() => DeleteDirectory(fullPath), cancellationToken).ConfigureAwait(false);
         }
-
-        // The folder goes first: records that cannot be removed afterwards stay visible as lost
-        // entries, while removing the records first would leave files on disk that are no longer
-        // part of the library.
-        await Task.Run(() => DeleteDirectory(fullPath), cancellationToken).ConfigureAwait(false);
 
         var removedIds = await store.RemoveMediaInFolderAsync(relative, cancellationToken).ConfigureAwait(false);
         DeleteThumbnails(library, removedIds);
 
         return removedIds.Count;
+    }
+
+    /// <inheritdoc />
+    public Task<MediaRemovalResult> DeleteMediaFilesAsync(
+        Library library,
+        IReadOnlyList<MediaRecord> records,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(library);
+        ArgumentNullException.ThrowIfNull(records);
+
+        return Task.Run(
+            () =>
+            {
+                var removableIds = new List<long>(records.Count);
+                var failures = new List<string>();
+
+                foreach (var record in records)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (record.LocationKind == MediaLocationKind.Library)
+                    {
+                        var path = record.ResolvePath(library.RootPath);
+
+                        try
+                        {
+                            // A library file that is no longer on disk was moved or deleted outside
+                            // the app; only its record is left, so it is removable like a deleted one.
+                            if (File.Exists(path))
+                            {
+                                _deleteFile(path);
+                            }
+                        }
+                        catch (Exception exception) when (exception is FileNotFoundException
+                            or DirectoryNotFoundException)
+                        {
+                            // The file disappeared between the existence check and the deletion.
+                        }
+                        catch (Exception exception) when (exception is IOException
+                            or UnauthorizedAccessException
+                            or NotSupportedException)
+                        {
+                            failures.Add($"{record.FileName}：{exception.Message}");
+                            continue;
+                        }
+                    }
+
+                    removableIds.Add(record.Id);
+                }
+
+                return new MediaRemovalResult
+                {
+                    RemovableIds = removableIds,
+                    Failures = failures
+                };
+            },
+            cancellationToken);
     }
 
     private void DeleteDirectory(string fullPath)

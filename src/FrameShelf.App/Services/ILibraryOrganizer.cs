@@ -48,12 +48,24 @@ public interface ILibraryOrganizer
 
     /// <summary>
     /// Deletes a library folder with everything inside it — files and subfolders — and removes the
-    /// records of the media it contained. Referenced files are never touched. Returns the number of
-    /// removed records.
+    /// records of the media it contained. Referenced files are never touched. A folder that is
+    /// already gone from disk is removed from the library as well. Returns the number of removed
+    /// records.
     /// </summary>
     Task<int> DeleteFolderAsync(
         Library library,
         ILibraryStore store,
         string folder,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes the library files of <paramref name="records"/> (to the Recycle Bin) so that their
+    /// records can be removed. Files that are already gone from disk, and referenced files that are
+    /// never touched, are treated as removable too; a file that exists but cannot be deleted is
+    /// reported as a failure and keeps its record.
+    /// </summary>
+    Task<MediaRemovalResult> DeleteMediaFilesAsync(
+        Library library,
+        IReadOnlyList<MediaRecord> records,
         CancellationToken cancellationToken = default);
 }

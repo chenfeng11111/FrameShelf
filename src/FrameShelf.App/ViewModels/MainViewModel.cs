@@ -7,7 +7,6 @@ using CommunityToolkit.Mvvm.Input;
 using FrameShelf.App.Helpers;
 using FrameShelf.App.Models;
 using FrameShelf.App.Services;
-using Microsoft.VisualBasic.FileIO;
 
 namespace FrameShelf.App.ViewModels;
 
@@ -382,8 +381,14 @@ public partial class MainViewModel : ObservableObject
 
         var folder = node.Folder;
 
+        // A folder that was moved out of the library by hand has no files left on disk; deleting it
+        // then only removes the records, which the confirmation points out.
+        var folderExists = Directory.Exists(Path.Combine(library.RootPath, folder));
+
         var confirmed = _dialogs.Confirm(
-            $"确定要删除文件夹“{folder}”吗？\n其中的所有文件和子文件夹（共 {node.RecursiveCount} 项媒体）都会被移入回收站。",
+            folderExists
+                ? $"确定要删除文件夹“{folder}”吗？\n其中的所有文件和子文件夹（共 {node.RecursiveCount} 项媒体）都会被移入回收站。"
+                : $"文件夹“{folder}”已不在磁盘上（可能被手动移动或删除）。\n确定要从资源库中移除它的记录吗？共 {node.RecursiveCount} 项媒体。",
             "删除文件夹");
 
         if (!confirmed)
@@ -596,9 +601,10 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task RemoveSelectedAsync()
     {
+        var library = _currentLibrary;
         var store = _store;
 
-        if (store is null)
+        if (library is null || store is null)
         {
             return;
         }
@@ -620,14 +626,17 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var removable = await Task.Run(() => DeletePhysicalFiles(items));
-        var failures = removable.Failures;
+        var removal = await _libraryOrganizer.DeleteMediaFilesAsync(
+            library,
+            items.Select(item => item.Record).ToList());
+
+        var failures = removal.Failures;
 
         try
         {
-            if (removable.Ids.Count > 0)
+            if (removal.RemovableIds.Count > 0)
             {
-                await store.RemoveMediaAsync(removable.Ids);
+                await store.RemoveMediaAsync(removal.RemovableIds);
             }
         }
         catch (Exception exception)
@@ -643,11 +652,11 @@ public partial class MainViewModel : ObservableObject
             _dialogs.ShowError(
                 "以下文件无法删除，已保留在资源库中：\n" + string.Join('\n', failures),
                 "移出资源库");
-            SetStatus($"已移出 {removable.Ids.Count} 项，{failures.Count} 项未能删除。");
+            SetStatus($"已移出 {removal.RemovableIds.Count} 项，{failures.Count} 项未能删除。");
         }
         else
         {
-            SetStatus($"已移出 {removable.Ids.Count} 项。");
+            SetStatus($"已移出 {removal.RemovableIds.Count} 项。");
         }
     }
 
@@ -953,37 +962,6 @@ public partial class MainViewModel : ObservableObject
         ImportStatusText = progress.TotalFiles > 0
             ? $"导入 {progress.ProcessedFiles}/{progress.TotalFiles}"
             : "正在导入…";
-    }
-
-    private (List<long> Ids, List<string> Failures) DeletePhysicalFiles(
-        IReadOnlyList<MediaItemViewModel> items)
-    {
-        var ids = new List<long>(items.Count);
-        var failures = new List<string>();
-
-        foreach (var item in items)
-        {
-            if (item.Record.LocationKind == MediaLocationKind.Library
-                && File.Exists(item.FilePath))
-            {
-                try
-                {
-                    FileSystem.DeleteFile(
-                        item.FilePath,
-                        UIOption.OnlyErrorDialogs,
-                        RecycleOption.SendToRecycleBin);
-                }
-                catch (Exception exception)
-                {
-                    failures.Add($"{item.FileName}：{exception.Message}");
-                    continue;
-                }
-            }
-
-            ids.Add(item.Id);
-        }
-
-        return (ids, failures);
     }
 
     private void RefreshRecentLibraries()
