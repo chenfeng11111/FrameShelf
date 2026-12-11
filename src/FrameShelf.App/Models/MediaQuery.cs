@@ -39,8 +39,11 @@ public sealed class MediaQuery
     /// </summary>
     public string? Folder { get; init; }
 
-    /// <summary>When true, media in subfolders of <see cref="Folder"/> is included.</summary>
-    public bool IncludeSubfolders { get; init; } = true;
+    /// <summary>
+    /// When true, media in subfolders of <see cref="Folder"/> is included. False matches
+    /// <see cref="Folder"/> exactly, which is how the folder tree filters its selection.
+    /// </summary>
+    public bool IncludeSubfolders { get; init; }
 
     /// <summary>When true, only media with rating 0 is returned.</summary>
     public bool UnratedOnly { get; init; }

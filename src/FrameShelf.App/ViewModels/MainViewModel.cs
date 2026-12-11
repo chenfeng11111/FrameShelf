@@ -382,7 +382,7 @@ public partial class MainViewModel : ObservableObject
         var folder = node.Folder;
 
         var confirmed = _dialogs.Confirm(
-            $"确定要删除文件夹“{folder}”吗？\n其中的所有文件和子文件夹（共 {node.Count} 项媒体）都会被移入回收站。",
+            $"确定要删除文件夹“{folder}”吗？\n其中的所有文件和子文件夹（共 {node.RecursiveCount} 项媒体）都会被移入回收站。",
             "删除文件夹");
 
         if (!confirmed)

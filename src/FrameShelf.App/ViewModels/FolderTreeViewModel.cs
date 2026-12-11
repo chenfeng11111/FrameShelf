@@ -46,6 +46,10 @@ public partial class FolderTreeViewModel : ObservableObject
         var previousKind = SelectedNode?.LocationKind;
         var previousFolder = SelectedNode?.Folder;
         var hadSelection = SelectedNode is not null;
+        var expandedNodes = EnumerateNodes(Roots)
+            .Where(node => node.IsExpanded)
+            .Select(node => (node.LocationKind, node.Folder))
+            .ToHashSet();
 
         TotalCount = totalCount;
 
@@ -76,11 +80,14 @@ public partial class FolderTreeViewModel : ObservableObject
             AddLibraryNodes(libraryFolders, physicalFolders);
             AddReferencedNodes(referencedFolders);
 
+            // Folders are collapsed by default; only nodes the user had opened before the reload
+            // are expanded again. The path to the selection is opened below.
             foreach (var node in EnumerateNodes(Roots).Where(node => node.Children.Count > 0))
             {
-                // The referenced hierarchy starts at an absolute path (for example "C:\Users\..."),
-                // so only "外部引用" is expanded; its drive chain is expanded on demand.
-                node.IsExpanded = node.LocationKind != MediaLocationKind.Referenced || node.Folder is null;
+                if (expandedNodes.Contains((node.LocationKind, node.Folder)))
+                {
+                    node.IsExpanded = true;
+                }
             }
 
             FolderNodeViewModel selected;
@@ -96,6 +103,7 @@ public partial class FolderTreeViewModel : ObservableObject
 
             SelectedNode = selected;
             selected.IsSelected = true;
+            ExpandAncestors(selected);
         }
         finally
         {
@@ -151,6 +159,7 @@ public partial class FolderTreeViewModel : ObservableObject
 
             SelectedNode = node;
             node.IsSelected = true;
+            ExpandAncestors(node);
         }
         finally
         {
@@ -176,14 +185,21 @@ public partial class FolderTreeViewModel : ObservableObject
 
     private void AddLibraryNodes(IReadOnlyList<FolderEntry> entries, IReadOnlyList<string>? physicalFolders)
     {
+        // A folder's count covers the media stored directly inside it; subfolders are counted
+        // separately and only appear when expanded.
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entry in entries)
         {
-            foreach (var ancestor in GetRelativeAncestors(entry.Folder))
-            {
-                counts[ancestor] = counts.GetValueOrDefault(ancestor) + entry.Count;
-            }
+            var folder = NormalizePath(entry.Folder);
+            counts[folder] = counts.GetValueOrDefault(folder) + entry.Count;
+        }
+
+        // Every ancestor is shown as well, with a count of zero when it only holds media in
+        // subfolders.
+        foreach (var folder in counts.Keys.ToList())
+        {
+            AddAncestors(counts, folder);
         }
 
         if (physicalFolders is not null)
@@ -191,10 +207,7 @@ public partial class FolderTreeViewModel : ObservableObject
             // Folders without media have no entries; they are shown with a count of zero.
             foreach (var folder in physicalFolders)
             {
-                foreach (var ancestor in GetRelativeAncestors(folder))
-                {
-                    counts.TryAdd(ancestor, 0);
-                }
+                AddAncestors(counts, folder);
             }
         }
 
@@ -205,9 +218,10 @@ public partial class FolderTreeViewModel : ObservableObject
 
         var nodes = CreateNodes(counts, path => path.Split('\\')[^1], MediaLocationKind.Library);
 
-        foreach (var node in nodes.Where(node => node.ParentPath is null))
+        foreach (var node in SortByName(
+                     nodes.Where(node => node.ParentPath is null).Select(node => node.Node)))
         {
-            Roots.Add(node.Node);
+            Roots.Add(node);
         }
     }
 
@@ -218,18 +232,19 @@ public partial class FolderTreeViewModel : ObservableObject
             return;
         }
 
+        // Referenced folders are counted exactly like library folders. The "外部引用" node itself
+        // keeps the total of all referenced media so that selecting it still shows everything.
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entry in entries)
         {
-            var normalized = NormalizePath(entry.Folder);
-            var segments = normalized.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            var folder = NormalizePath(entry.Folder);
+            counts[folder] = counts.GetValueOrDefault(folder) + entry.Count;
+        }
 
-            for (var length = 1; length <= segments.Length; length++)
-            {
-                var ancestor = string.Join('\\', segments.Take(length));
-                counts[ancestor] = counts.GetValueOrDefault(ancestor) + entry.Count;
-            }
+        foreach (var folder in counts.Keys.ToList())
+        {
+            AddAncestors(counts, folder);
         }
 
         var total = entries.Sum(entry => entry.Count);
@@ -250,12 +265,15 @@ public partial class FolderTreeViewModel : ObservableObject
             externalRoot.Children.Add(node.Node);
         }
 
-        if (externalRoot.Children.Count > 0)
-        {
-            externalRoot.IsExpanded = true;
-        }
-
         Roots.Add(externalRoot);
+    }
+
+    private static void AddAncestors(Dictionary<string, int> counts, string folder)
+    {
+        foreach (var ancestor in GetRelativeAncestors(folder))
+        {
+            counts.TryAdd(ancestor, 0);
+        }
     }
 
     private List<(string? ParentPath, FolderNodeViewModel Node)> CreateNodes(
@@ -331,9 +349,7 @@ public partial class FolderTreeViewModel : ObservableObject
             return;
         }
 
-        var sorted = parent.Children
-            .OrderBy(child => child.Label, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
+        var sorted = SortByName(parent.Children).ToList();
 
         parent.Children.Clear();
 
@@ -341,6 +357,33 @@ public partial class FolderTreeViewModel : ObservableObject
         {
             parent.Children.Add(child);
         }
+    }
+
+    /// <summary>Sibling folders are always listed alphabetically by their folder name.</summary>
+    private static IEnumerable<FolderNodeViewModel> SortByName(IEnumerable<FolderNodeViewModel> nodes) =>
+        nodes.OrderBy(node => node.Label, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(node => node.Label, StringComparer.Ordinal);
+
+    /// <summary>Opens every ancestor of <paramref name="target"/> so that the node is visible.</summary>
+    private void ExpandAncestors(FolderNodeViewModel target) => ExpandAncestors(Roots, target);
+
+    private static bool ExpandAncestors(IEnumerable<FolderNodeViewModel> nodes, FolderNodeViewModel target)
+    {
+        foreach (var node in nodes)
+        {
+            if (ReferenceEquals(node, target))
+            {
+                return true;
+            }
+
+            if (node.Children.Count > 0 && ExpandAncestors(node.Children, target))
+            {
+                node.IsExpanded = true;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private FolderNodeViewModel? FindNode(MediaLocationKind? locationKind, string? folder)

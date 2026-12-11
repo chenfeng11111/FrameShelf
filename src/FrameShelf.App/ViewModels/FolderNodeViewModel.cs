@@ -12,7 +12,10 @@ public partial class FolderNodeViewModel : ObservableObject
 {
     private readonly Action<FolderNodeViewModel>? _onSelected;
 
-    /// <summary>Creates a folder node. <paramref name="count"/> includes all descendant folders.</summary>
+    /// <summary>
+    /// Creates a folder node. <paramref name="count"/> is the number of media stored directly in the
+    /// folder; media in subfolders is not counted.
+    /// </summary>
     public FolderNodeViewModel(
         string label,
         MediaLocationKind? locationKind,
@@ -27,7 +30,6 @@ public partial class FolderNodeViewModel : ObservableObject
         Count = count;
         IsRoot = isRoot;
         _onSelected = onSelected;
-        _isExpanded = true;
     }
 
     public string Label { get; }
@@ -40,6 +42,12 @@ public partial class FolderNodeViewModel : ObservableObject
     public bool IsRoot { get; }
 
     public ObservableCollection<FolderNodeViewModel> Children { get; } = [];
+
+    /// <summary>
+    /// Number of media in this folder and every descendant folder. Used by actions that affect the
+    /// whole subtree, such as deleting a folder.
+    /// </summary>
+    public int RecursiveCount => Count + Children.Sum(child => child.RecursiveCount);
 
     [ObservableProperty]
     private int _count;

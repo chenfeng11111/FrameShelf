@@ -905,7 +905,9 @@ public partial class BrowseViewModel : ObservableObject
     {
         LocationKind = _folderKind,
         Folder = _folderKind is null ? null : _folder,
-        IncludeSubfolders = true,
+        // Selecting a folder shows the media stored directly in it; subfolders are separate
+        // entries in the folder tree and are not included.
+        IncludeSubfolders = false,
         UnratedOnly = SelectedRating.Value == -1,
         MinRating = SelectedRating.Value >= 1 ? SelectedRating.Value : null,
         TagIds = CheckedTagIds,

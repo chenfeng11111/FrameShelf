@@ -54,6 +54,12 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
             }
         }
 
+        // The dialog shows the whole hierarchy expanded, unlike the folder tree of the main window.
+        foreach (var node in EnumerateNodes(Roots))
+        {
+            node.IsExpanded = true;
+        }
+
         var selected = initialFolder is null ? root : nodes.GetValueOrDefault(initialFolder) ?? root;
         SelectedNode = selected;
         selected.IsSelected = true;
@@ -90,6 +96,19 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
         if (node.IsSelected)
         {
             SelectedNode = node;
+        }
+    }
+
+    private static IEnumerable<FolderNodeViewModel> EnumerateNodes(IEnumerable<FolderNodeViewModel> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            yield return node;
+
+            foreach (var child in EnumerateNodes(node.Children))
+            {
+                yield return child;
+            }
         }
     }
 }
