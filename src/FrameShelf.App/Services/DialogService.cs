@@ -129,6 +129,32 @@ public sealed class DialogService : IDialogService
         return dialog.ShowDialog() == true ? viewModel.Result : null;
     }
 
+    /// <inheritdoc />
+    public IReadOnlyList<Tag>? PickTagsToAdd(
+        IReadOnlyList<Tag> libraryTags,
+        IReadOnlyCollection<long> assignedTagIds,
+        IReadOnlyCollection<long> partiallyAssignedTagIds,
+        int mediaCount)
+    {
+        ArgumentNullException.ThrowIfNull(libraryTags);
+        ArgumentNullException.ThrowIfNull(assignedTagIds);
+        ArgumentNullException.ThrowIfNull(partiallyAssignedTagIds);
+
+        var viewModel = new TagPickerDialogViewModel(
+            libraryTags,
+            assignedTagIds,
+            partiallyAssignedTagIds,
+            mediaCount);
+
+        var dialog = new TagPickerDialog
+        {
+            DataContext = viewModel,
+            Owner = MainWindow
+        };
+
+        return dialog.ShowDialog() == true ? viewModel.Result : null;
+    }
+
     private static Window? MainWindow => Application.Current?.MainWindow;
 
     private static MessageBoxResult ShowMessage(

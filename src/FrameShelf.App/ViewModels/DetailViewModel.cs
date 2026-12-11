@@ -9,8 +9,9 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// The right-bottom panel: file information, metadata, rating and the tag checklist of the
-/// selected media items. Rating and tag changes apply to every selected item.
+/// The right-bottom panel: file information, metadata, rating and the tags of the selected media
+/// items. Rating and tag changes apply to every selected item; tags are added through a picker
+/// dialog and removed from the chip list.
 /// </summary>
 public partial class DetailViewModel : ObservableObject
 {
@@ -22,7 +23,6 @@ public partial class DetailViewModel : ObservableObject
     private readonly List<MediaItemViewModel> _selected = [];
     private IReadOnlyList<Tag> _libraryTags = [];
     private CancellationTokenSource? _metadataCancellation;
-    private bool _suppressTagChecks;
 
     /// <summary>Creates the detail panel.</summary>
     public DetailViewModel(MainViewModel owner, IMetadataService metadataService)
@@ -36,7 +36,8 @@ public partial class DetailViewModel : ObservableObject
         }
     }
 
-    public ObservableCollection<TagCheckItemViewModel> TagChecks { get; } = [];
+    /// <summary>Tags of the current selection, shown as chips that can be removed one by one.</summary>
+    public ObservableCollection<TagAssignmentViewModel> AssignedTags { get; } = [];
 
     public ObservableCollection<StarViewModel> Stars { get; } = [];
 
@@ -115,6 +116,12 @@ public partial class DetailViewModel : ObservableObject
 
     public bool ShowTagHint => _libraryTags.Count == 0;
 
+    /// <summary>True when the current selection carries at least one tag.</summary>
+    public bool HasAssignedTags => AssignedTags.Count > 0;
+
+    /// <summary>True when tags exist but none of them is attached to the selection yet.</summary>
+    public bool ShowNoAssignedTagsHint => HasSelection && HasTags && AssignedTags.Count == 0;
+
     /// <summary>Replaces the selection shown by the detail panel.</summary>
     public void UpdateSelection(
         IReadOnlyList<MediaItemViewModel> selected,
@@ -139,18 +146,20 @@ public partial class DetailViewModel : ObservableObject
         }
 
         UpdateStars();
-        RebuildTagChecks();
+        RebuildAssignedTags();
+        AddTagsCommand.NotifyCanExecuteChanged();
         NotifyComputedProperties();
     }
 
-    /// <summary>Replaces the library's tag dictionary shown as a checklist.</summary>
+    /// <summary>Replaces the library's tag dictionary used when adding tags to the selection.</summary>
     public void SetLibraryTags(IReadOnlyList<Tag> tags)
     {
         _libraryTags = tags ?? [];
 
         OnPropertyChanged(nameof(HasTags));
         OnPropertyChanged(nameof(ShowTagHint));
-        RebuildTagChecks();
+        RebuildAssignedTags();
+        AddTagsCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>Clears the panel when the library closes.</summary>
@@ -163,7 +172,9 @@ public partial class DetailViewModel : ObservableObject
         ClearFileInfo();
         SetMetadataText(UnknownText);
         UpdateStars();
-        TagChecks.Clear();
+        AssignedTags.Clear();
+        NotifyTagPanelState();
+        AddTagsCommand.NotifyCanExecuteChanged();
         NotifyComputedProperties();
     }
 
@@ -349,54 +360,9 @@ public partial class DetailViewModel : ObservableObject
         OnPropertyChanged(nameof(RatingSummary));
     }
 
-    private void RebuildTagChecks()
-    {
-        _suppressTagChecks = true;
-
-        try
-        {
-            TagChecks.Clear();
-
-            foreach (var tag in _libraryTags)
-            {
-                var state = GetTagState(tag.Id);
-                TagChecks.Add(new TagCheckItemViewModel(tag, state, OnTagCheckChanged));
-            }
-        }
-        finally
-        {
-            _suppressTagChecks = false;
-        }
-    }
-
-    private bool? GetTagState(long tagId)
-    {
-        if (_selected.Count == 0)
-        {
-            return false;
-        }
-
-        var withTag = _selected.Count(item => item.HasTag(tagId));
-
-        if (withTag == 0)
-        {
-            return false;
-        }
-
-        return withTag == _selected.Count ? true : null;
-    }
-
-    private void OnTagCheckChanged(TagCheckItemViewModel item)
-    {
-        if (_suppressTagChecks)
-        {
-            return;
-        }
-
-        _ = ApplyTagCheckAsync(item);
-    }
-
-    private async Task ApplyTagCheckAsync(TagCheckItemViewModel item)
+    /// <summary>Opens the tag picker and adds the chosen tags to every selected item.</summary>
+    [RelayCommand(CanExecute = nameof(CanAddTags))]
+    private async Task AddTagsAsync()
     {
         var store = _owner.Store;
 
@@ -405,40 +371,123 @@ public partial class DetailViewModel : ObservableObject
             return;
         }
 
-        var tag = item.Tag;
-        var add = item.IsChecked == true;
+        var assigned = new HashSet<long>();
+        var partiallyAssigned = new HashSet<long>();
+
+        foreach (var tag in _libraryTags)
+        {
+            var withTag = _selected.Count(item => item.HasTag(tag.Id));
+
+            if (withTag == _selected.Count)
+            {
+                assigned.Add(tag.Id);
+            }
+            else if (withTag > 0)
+            {
+                partiallyAssigned.Add(tag.Id);
+            }
+        }
+
+        var picked = _owner.Dialogs.PickTagsToAdd(
+            _libraryTags,
+            assigned,
+            partiallyAssigned,
+            _selected.Count);
+
+        if (picked is null || picked.Count == 0)
+        {
+            return;
+        }
+
         var ids = _selected.Select(media => media.Id).ToList();
 
         try
         {
-            if (add)
+            foreach (var tag in picked)
             {
                 await store.AddTagToMediaAsync(ids, tag.Id);
-            }
-            else
-            {
-                await store.RemoveTagFromMediaAsync(ids, tag.Id);
             }
 
             foreach (var media in _selected)
             {
-                if (add)
+                foreach (var tag in picked)
                 {
                     media.AddTag(tag);
                 }
-                else
-                {
-                    media.RemoveTag(tag.Id);
-                }
             }
 
+            RebuildAssignedTags();
             await _owner.RefreshTagsAsync();
+            _owner.SetStatus($"已为 {ids.Count} 项媒体添加 {picked.Count} 个标签。");
         }
         catch (Exception exception)
         {
-            _owner.ShowErrorDialog($"更新标签失败：{exception.Message}");
-            RebuildTagChecks();
+            _owner.ShowErrorDialog($"添加标签失败：{exception.Message}");
+            RebuildAssignedTags();
         }
+    }
+
+    private bool CanAddTags() =>
+        _owner.Store is not null && _selected.Count > 0 && _libraryTags.Count > 0;
+
+    /// <summary>Removes a tag from every selected item.</summary>
+    [RelayCommand]
+    private async Task RemoveTagAsync(TagAssignmentViewModel? assignment)
+    {
+        var store = _owner.Store;
+
+        if (store is null || assignment is null || _selected.Count == 0)
+        {
+            return;
+        }
+
+        var ids = _selected.Select(media => media.Id).ToList();
+
+        try
+        {
+            await store.RemoveTagFromMediaAsync(ids, assignment.Id);
+
+            foreach (var media in _selected)
+            {
+                media.RemoveTag(assignment.Id);
+            }
+
+            RebuildAssignedTags();
+            await _owner.RefreshTagsAsync();
+            _owner.SetStatus($"已从 {ids.Count} 项媒体移除标签“{assignment.Name}”。");
+        }
+        catch (Exception exception)
+        {
+            _owner.ShowErrorDialog($"移除标签失败：{exception.Message}");
+            RebuildAssignedTags();
+        }
+    }
+
+    private void RebuildAssignedTags()
+    {
+        AssignedTags.Clear();
+
+        if (_selected.Count > 0)
+        {
+            var chips = _libraryTags
+                .Select(tag => (Tag: tag, Count: _selected.Count(item => item.HasTag(tag.Id))))
+                .Where(entry => entry.Count > 0)
+                .OrderBy(entry => entry.Tag.Name, StringComparer.CurrentCultureIgnoreCase)
+                .Select(entry => new TagAssignmentViewModel(entry.Tag, entry.Count < _selected.Count));
+
+            foreach (var chip in chips)
+            {
+                AssignedTags.Add(chip);
+            }
+        }
+
+        NotifyTagPanelState();
+    }
+
+    private void NotifyTagPanelState()
+    {
+        OnPropertyChanged(nameof(HasAssignedTags));
+        OnPropertyChanged(nameof(ShowNoAssignedTagsHint));
     }
 
     partial void OnPrimaryChanged(MediaItemViewModel? value) =>

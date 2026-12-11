@@ -178,18 +178,66 @@
                    Text="评分会应用到所有选中的媒体。"
                    TextWrapping="Wrap" />
 
-        <TextBlock Margin="0,16,0,6" Style="{StaticResource SectionLabelStyle}" Text="标签" />
-        <ItemsControl ItemsSource="{Binding TagChecks}"
-                      Visibility="{Binding HasTags, Converter={StaticResource BoolToVisibility}}">
+        <DockPanel Margin="0,16,0,4" LastChildFill="False">
+          <TextBlock Margin="0"
+                     VerticalAlignment="Center"
+                     DockPanel.Dock="Left"
+                     Style="{StaticResource SectionLabelStyle}"
+                     Text="标签" />
+          <Button DockPanel.Dock="Right"
+                  MinHeight="24"
+                  Padding="9,2"
+                  AutomationProperties.AutomationId="AddTagsButton"
+                  Background="{StaticResource AccentSoftBrush}"
+                  BorderBrush="{StaticResource AccentBrush}"
+                  Command="{Binding AddTagsCommand}"
+                  Content="+ 添加标签"
+                  FontSize="11"
+                  Foreground="{StaticResource TextPrimaryBrush}"
+                  ToolTip="从资源库的标签中选择要添加到所选媒体的标签" />
+        </DockPanel>
+
+        <ItemsControl ItemsSource="{Binding AssignedTags}"
+                      Visibility="{Binding HasAssignedTags, Converter={StaticResource BoolToVisibility}}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
-              <CheckBox Margin="0,3"
-                        Content="{Binding DisplayText}"
-                        IsChecked="{Binding IsChecked, Mode=TwoWay}"
-                        IsThreeState="True" />
+              <Border Margin="0,0,6,6"
+                      Padding="8,2,2,2"
+                      Background="{StaticResource AccentSoftBrush}"
+                      BorderBrush="{StaticResource BorderBrush}"
+                      BorderThickness="1"
+                      CornerRadius="10"
+                      ToolTip="{Binding ToolTip}">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock VerticalAlignment="Center"
+                             FontSize="11"
+                             Text="{Binding DisplayName}" />
+                  <Button Margin="2,0,0,0"
+                          Padding="5,0"
+                          AutomationProperties.Name="移除标签"
+                          Command="{Binding DataContext.RemoveTagCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                          CommandParameter="{Binding}"
+                          Content="×"
+                          Style="{StaticResource FlatButtonStyle}"
+                          ToolTip="从所有选中项移除该标签" />
+                </StackPanel>
+              </Border>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+
+        <TextBlock Margin="0,1,0,0"
+                   FontSize="11"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   Text="还没有标签，点击“+ 添加标签”从资源库的标签中选择。"
+                   TextWrapping="Wrap"
+                   Visibility="{Binding ShowNoAssignedTagsHint, Converter={StaticResource BoolToVisibility}}" />
+
         <Border Padding="10"
                 Background="{StaticResource SurfaceAltBrush}"
                 BorderBrush="{StaticResource BorderBrush}"
