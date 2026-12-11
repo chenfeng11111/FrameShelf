@@ -7,8 +7,14 @@
     <AssemblyName>FrameShelf</AssemblyName>
     <RootNamespace>FrameShelf.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\FrameShelf.ico</ApplicationIcon>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\FrameShelf.ico" />
+    <Resource Include="Assets\FrameShelf-icon.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />

@@ -8,6 +8,7 @@
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="{Binding WindowTitle}"
+        Icon="/Assets/FrameShelf.ico"
         Width="1320"
         Height="840"
         MinWidth="900"
@@ -38,18 +39,10 @@
         </Grid.ColumnDefinitions>
 
         <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-          <Border Width="26"
-                  Height="26"
-                  Margin="0,0,9,0"
-                  Background="{StaticResource AccentBrush}"
-                  CornerRadius="7">
-            <TextBlock HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       FontSize="14"
-                       FontWeight="Bold"
-                       Foreground="White"
-                       Text="F" />
-          </Border>
+          <Image Width="26"
+                 Height="26"
+                 Margin="0,0,9,0"
+                 Source="/Assets/FrameShelf-icon.png" />
           <TextBlock Margin="0,0,16,0"
                      VerticalAlignment="Center"
                      FontSize="16"
