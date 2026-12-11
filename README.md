@@ -65,6 +65,24 @@ dotnet run --project src/FrameShelf.App
 2. 点击「导入…」选择文件或文件夹，选择「复制到资源库」或「仅登记外部引用」；
 3. 在左侧文件夹树中筛选，在中间浏览（Ctrl + 滚轮缩放），在右侧预览、查看元数据、评分与标签。
 
+方向键移动选择，Enter 或双击用系统默认程序打开，Delete 移出资源库。
+
+## 构建发布版本
+
+```powershell
+dotnet publish src/FrameShelf.App -c Release -r win-x64 --self-contained false -o publish
+```
+
+产物在 `publish/`（约 170 MB，已被 `.gitignore` 忽略），入口是 `publish\FrameShelf.exe`，目标机器需要安装 .NET 10 桌面运行时。发布时会自动去掉用不到的 libVLC 架构（x86、ARM64）和 SkiaSharp 的原生符号文件。
+
+如果希望目标机器不安装 .NET 也能运行，可以发布自包含版本：
+
+```powershell
+dotnet publish src/FrameShelf.App -c Release -r win-x64 --self-contained true -o publish-sc
+```
+
+只做编译的话用 `dotnet build FrameShelf.sln -c Release`，产物在 `src/FrameShelf.App/bin/Release/`。
+
 ## 目录结构
 
 ```text

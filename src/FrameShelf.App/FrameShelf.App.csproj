@@ -20,4 +20,17 @@
     <PackageReference Include="VideoLAN.LibVLC.Windows" />
   </ItemGroup>
 
+  <!--
+    Release packaging for x64: the published folder keeps only what the x64 build loads.
+    The LibVLC package also copies the 32-bit and ARM64 players, and SkiaSharp ships a 96 MB
+    native symbol file; none of them is used at run time.
+  -->
+  <Target Name="TrimReleaseOutput"
+          AfterTargets="Publish"
+          Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64' and '$(PublishDir)' != ''">
+    <RemoveDir Directories="$(PublishDir)libvlc\win-x86" Condition="Exists('$(PublishDir)libvlc\win-x86')" />
+    <RemoveDir Directories="$(PublishDir)libvlc\win-arm64" Condition="Exists('$(PublishDir)libvlc\win-arm64')" />
+    <Delete Files="$(PublishDir)libSkiaSharp.pdb" Condition="Exists('$(PublishDir)libSkiaSharp.pdb')" />
+  </Target>
+
 </Project>
