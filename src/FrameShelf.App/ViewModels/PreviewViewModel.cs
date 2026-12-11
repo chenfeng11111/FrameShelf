@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FrameShelf.App.Helpers;
 using FrameShelf.App.Models;
+using FrameShelf.App.Services;
 using LibVLCSharp.Shared;
 using SkiaSharp;
 
@@ -23,12 +24,14 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private const int DefaultVolume = 80;
 
     private readonly DispatcherTimer _playbackTimer;
+    private readonly IThumbnailService _thumbnailService;
 
     private Library? _library;
     private MediaRecord? _record;
     private CancellationTokenSource? _loadCancellation;
 
     private SKBitmap? _image;
+    private bool _imageIsThumbnail;
     private LibVLC? _libVlc;
     private MediaPlayer? _player;
     private Media? _media;
@@ -43,6 +46,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     public PreviewViewModel(AppServices services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        _thumbnailService = services.ThumbnailService;
 
         _playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -66,6 +71,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     public bool IsImage => _record?.Kind == MediaKind.Image;
 
     public bool IsVideo => _record?.Kind == MediaKind.Video;
+
+    /// <summary>True while the image surface is shown: an image, or the thumbnail of a video.</summary>
+    public bool ShowImage => IsImage || (IsVideo && !ShowVideo);
+
+    /// <summary>True while the video view is shown, that is once playback was started.</summary>
+    public bool ShowVideoView => IsVideo && ShowVideo;
 
     /// <summary>True while nothing is selected.</summary>
     public bool ShowHint => _record is null;
@@ -125,6 +136,13 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _timeText = "00:00 / 00:00";
 
+    /// <summary>
+    /// For videos: false while the thumbnail is shown, true once the video view takes over
+    /// (the user pressed play, or no thumbnail could be produced).
+    /// </summary>
+    [ObservableProperty]
+    private bool _showVideo;
+
     /// <summary>Shows the given media item; null clears the panel.</summary>
     public void Show(Library? library, MediaRecord? record)
     {
@@ -146,10 +164,13 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsImage));
         OnPropertyChanged(nameof(IsVideo));
         OnPropertyChanged(nameof(ShowHint));
+        OnPropertyChanged(nameof(ShowImage));
+        OnPropertyChanged(nameof(ShowVideoView));
 
         CancelLoad();
         StopPlayback();
         ClearImage();
+        ShowVideo = false;
         Message = null;
 
         if (library is null || record is null)
@@ -171,7 +192,10 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         else
         {
+            // The player is prepared silently so that the length is known; the panel shows the
+            // thumbnail until the user starts playback.
             StartPlayback(path);
+            _ = LoadThumbnailAsync(library, record);
         }
     }
 
@@ -194,7 +218,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     /// <summary>Multiplies the zoom factor; values are clamped between fit and 8× fit.</summary>
     public void ZoomBy(double factor)
     {
-        if (_image is null || factor <= 0)
+        if (_image is null || _imageIsThumbnail || factor <= 0)
         {
             return;
         }
@@ -206,7 +230,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     /// <summary>Moves the image by the given amount of device independent pixels.</summary>
     public void PanBy(double deltaX, double deltaY)
     {
-        if (_image is null)
+        if (_image is null || _imageIsThumbnail)
         {
             return;
         }
@@ -219,7 +243,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     /// <summary>Switches between "fit to panel" and the original pixel size.</summary>
     public void ToggleFit()
     {
-        if (_image is null)
+        if (_image is null || _imageIsThumbnail)
         {
             return;
         }
@@ -271,6 +295,13 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         if (player is null || _media is null)
         {
             return;
+        }
+
+        // Playback replaces the thumbnail with the video view.
+        if (!ShowVideo)
+        {
+            ShowVideo = true;
+            ClearImage();
         }
 
         try
@@ -369,6 +400,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     partial void OnIsPlayingChanged(bool value) =>
         OnPropertyChanged(nameof(PlayButtonText));
 
+    partial void OnShowVideoChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowImage));
+        OnPropertyChanged(nameof(ShowVideoView));
+    }
+
     partial void OnIsMutedChanged(bool value)
     {
         if (_player is not null && !_startupMuted)
@@ -436,6 +473,85 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             cancellation.Dispose();
         }
     }
+
+    /// <summary>
+    /// Loads the cached thumbnail of a video so that the panel shows a picture before playback starts.
+    /// When no thumbnail can be produced, the panel falls back to the paused first frame.
+    /// </summary>
+    private async Task LoadThumbnailAsync(Library library, MediaRecord record)
+    {
+        var cancellation = new CancellationTokenSource();
+        _loadCancellation = cancellation;
+        IsLoading = true;
+
+        try
+        {
+            var thumbnailPath = await _thumbnailService.GetThumbnailAsync(library, record, cancellation.Token);
+
+            if (!CanShowThumbnail(cancellation))
+            {
+                return;
+            }
+
+            if (thumbnailPath is null)
+            {
+                ShowVideo = true;
+                return;
+            }
+
+            var maxPixels = GetDecodeLimit();
+            var (bitmap, origin) = await Task.Run(
+                () => SkiaImageLoader.Load(thumbnailPath, maxPixels),
+                cancellation.Token);
+
+            if (!CanShowThumbnail(cancellation))
+            {
+                bitmap?.Dispose();
+                return;
+            }
+
+            if (bitmap is null)
+            {
+                ShowVideo = true;
+                return;
+            }
+
+            _image = bitmap;
+            _imageIsThumbnail = true;
+            (DisplayWidth, DisplayHeight, Orientation) = GetOrientation(bitmap.Width, bitmap.Height, origin);
+            Zoom = 1;
+            OffsetX = 0;
+            OffsetY = 0;
+            ImageChanged?.Invoke();
+        }
+        catch (OperationCanceledException)
+        {
+            // The selection changed while the thumbnail was loading.
+        }
+        catch (Exception)
+        {
+            if (CanShowThumbnail(cancellation))
+            {
+                ShowVideo = true;
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_loadCancellation, cancellation))
+            {
+                _loadCancellation = null;
+                IsLoading = false;
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
+    private bool CanShowThumbnail(CancellationTokenSource cancellation) =>
+        !cancellation.IsCancellationRequested
+        && !_disposed
+        && ReferenceEquals(cancellation, _loadCancellation)
+        && !ShowVideo;
 
     private void StartPlayback(string path)
     {
@@ -539,6 +655,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     {
         var image = _image;
         _image = null;
+        _imageIsThumbnail = false;
 
         if (image is not null)
         {

@@ -66,10 +66,10 @@
                         MouseWheel="ImageSurface_MouseWheel"
                         PaintSurface="ImageSurface_PaintSurface"
                         SizeChanged="ImageSurface_SizeChanged"
-                        Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibility}}" />
+                        Visibility="{Binding ShowImage, Converter={StaticResource BoolToVisibility}}" />
 
         <vlc:VideoView x:Name="VideoView"
-                       Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
+                       Visibility="{Binding ShowVideoView, Converter={StaticResource BoolToVisibility}}" />
       </Grid>
     </Border>
 
