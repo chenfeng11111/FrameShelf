@@ -33,6 +33,28 @@ public sealed class MoveToDialogViewModelTests
     }
 
     [Fact]
+    public void NumbersAreSortedByValueAtEveryLevel()
+    {
+        var dialog = new MoveToDialogViewModel(
+            [
+                "9",
+                "10",
+                Path.Combine("9", "1月"),
+                Path.Combine("9", "2月"),
+                Path.Combine("9", "10月")
+            ],
+            initialFolder: null);
+
+        var root = Assert.Single(dialog.Roots);
+
+        Assert.Equal(["9", "10"], root.Children.Select(node => node.Label));
+
+        var nine = root.Children.Single(node => node.Label == "9");
+
+        Assert.Equal(["1月", "2月", "10月"], nine.Children.Select(node => node.Label));
+    }
+
+    [Fact]
     public void TreeOpensCollapsedLikeTheLibraryFolderTree()
     {
         var dialog = new MoveToDialogViewModel(

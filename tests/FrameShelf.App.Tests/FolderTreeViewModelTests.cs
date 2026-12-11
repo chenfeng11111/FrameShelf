@@ -34,6 +34,52 @@ public sealed class FolderTreeViewModelTests
     }
 
     [Fact]
+    public void NumbersAreSortedByValueAtEveryLevel()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Library, "9", 0),
+            new FolderEntry(MediaLocationKind.Library, "10", 0),
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("9", "1月"), 1),
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("9", "2月"), 1),
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("9", "10月"), 1),
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("9", "第1章"), 1),
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("9", "第2章"), 1),
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("9", "第10章"), 1)
+        };
+
+        var tree = new FolderTreeViewModel();
+
+        tree.Load(folders, 6);
+
+        Assert.Equal(["全部媒体", "9", "10"], tree.Roots.Select(node => node.Label));
+
+        var nine = tree.Roots.Single(node => node.Label == "9");
+
+        Assert.Equal(
+            ["1月", "2月", "10月", "第1章", "第2章", "第10章"],
+            nine.Children.Select(node => node.Label));
+    }
+
+    [Fact]
+    public void ReferencedFolderRootsAreSortedAsWell()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Referenced, @"D:\照片", 1),
+            new FolderEntry(MediaLocationKind.Referenced, @"C:\照片", 1)
+        };
+
+        var tree = new FolderTreeViewModel();
+
+        tree.Load(folders, 2);
+
+        var externalRoot = tree.Roots.Single(node => node.Label == "外部引用");
+
+        Assert.Equal(["C:", "D:"], externalRoot.Children.Select(node => node.Label));
+    }
+
+    [Fact]
     public void TreeStartsCompletelyCollapsed()
     {
         var folders = new[]

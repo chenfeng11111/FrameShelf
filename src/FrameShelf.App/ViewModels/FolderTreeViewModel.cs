@@ -80,6 +80,11 @@ public partial class FolderTreeViewModel : ObservableObject
             AddLibraryNodes(libraryFolders, physicalFolders);
             AddReferencedNodes(referencedFolders);
 
+            // Sort every sibling group, including the top-level folders of "外部引用" that are not
+            // built by CreateNodes. The order of Roots itself keeps "全部媒体" first and
+            // "外部引用" last.
+            FolderTreeRules.SortAllChildren(Roots);
+
             // Folders are collapsed by default; only nodes the user had opened before the reload
             // are expanded again. The path to the selection is opened below.
             foreach (var node in FolderTreeRules.Enumerate(Roots).Where(node => node.Children.Count > 0))

@@ -1,17 +1,21 @@
+using FrameShelf.App.Helpers;
+
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// Presentation rules shared by every folder tree of the app: sibling folders are always listed
-/// alphabetically by their folder name, and trees open collapsed except for the path to the current
-/// selection. Keeping the rules here guarantees that the tree of the main window and the trees of
-/// dialogs (such as "移动到") look and behave the same.
+/// Presentation rules shared by every folder tree of the app: sibling folders are always listed by
+/// name in natural order, and trees open collapsed except for the path to the current selection.
+/// Keeping the rules here guarantees that the tree of the main window and the trees of dialogs
+/// (such as "移动到") look and behave the same.
 /// </summary>
 internal static class FolderTreeRules
 {
-    /// <summary>Sibling folders are always listed alphabetically by their folder name.</summary>
+    /// <summary>
+    /// Sibling folders are always listed by name using the same natural order as Windows Explorer
+    /// ("2月" before "10月").
+    /// </summary>
     public static IEnumerable<FolderNodeViewModel> OrderByName(IEnumerable<FolderNodeViewModel> nodes) =>
-        nodes.OrderBy(node => node.Label, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(node => node.Label, StringComparer.Ordinal);
+        nodes.OrderBy(node => node.Label, NaturalStringComparer.Instance);
 
     /// <summary>Puts the children of <paramref name="parent"/> in name order.</summary>
     public static void SortChildren(FolderNodeViewModel parent)
