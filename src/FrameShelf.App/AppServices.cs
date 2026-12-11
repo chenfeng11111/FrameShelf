@@ -20,6 +20,8 @@ public sealed class AppServices : IDisposable
 
     public IImportService ImportService { get; }
 
+    public ILibraryOrganizer LibraryOrganizer { get; } = new LibraryOrganizer();
+
     public IAppSettingsService Settings { get; } = new AppSettingsService();
 
     public IThumbnailService ThumbnailService { get; }

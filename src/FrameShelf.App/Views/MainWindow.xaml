@@ -10,7 +10,7 @@
         Title="{Binding WindowTitle}"
         Width="1320"
         Height="840"
-        MinWidth="780"
+        MinWidth="900"
         MinHeight="480"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource AppBackgroundBrush}"
@@ -87,6 +87,10 @@
                   Command="{Binding RefreshCommand}"
                   Content="刷新"
                   ToolTip="重新读取文件夹、标签和媒体" />
+          <Button Margin="0,0,6,0"
+                  Command="{Binding MoveSelectedCommand}"
+                  Content="移动到…"
+                  ToolTip="将选中的库内文件移动到其他文件夹（Ctrl+M）" />
           <Button Command="{Binding RemoveSelectedCommand}"
                   Content="移出资源库"
                   Style="{StaticResource DangerButtonStyle}"
@@ -167,7 +171,7 @@
         <ColumnDefinition Width="5" />
         <ColumnDefinition Width="*" MinWidth="320" />
         <ColumnDefinition Width="5" />
-        <ColumnDefinition x:Name="RightColumn" Width="380" MinWidth="170" />
+        <ColumnDefinition x:Name="RightColumn" Width="380" MinWidth="300" />
       </Grid.ColumnDefinitions>
 
       <Border Grid.Column="0"

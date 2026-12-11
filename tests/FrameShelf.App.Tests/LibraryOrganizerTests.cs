@@ -1,0 +1,285 @@
+using System.IO;
+using FrameShelf.App.Models;
+using FrameShelf.App.Services;
+
+namespace FrameShelf.App.Tests;
+
+public sealed class LibraryOrganizerTests
+{
+    private readonly LibraryOrganizer _organizer = new();
+
+    [Fact]
+    public async Task GetFoldersListsNestedAndEmptyFoldersButNotTheDataDirectory()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+
+        Directory.CreateDirectory(Path.Combine(library.RootPath, "旅行", "2024"));
+        Directory.CreateDirectory(Path.Combine(library.RootPath, "空文件夹"));
+        Directory.CreateDirectory(Path.Combine(library.DataDirectory, "thumbnails"));
+
+        var folders = _organizer.GetFolders(library);
+
+        Assert.Equal(
+            new[] { Path.Combine("旅行", "2024"), "旅行", "空文件夹" }
+                .OrderBy(folder => folder, StringComparer.OrdinalIgnoreCase),
+            folders);
+    }
+
+    [Fact]
+    public async Task CreateFolderAtRootAndBelowAnotherFolder()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+
+        var root = await _organizer.CreateFolderAsync(library, null, "  旅行  ");
+        var nested = await _organizer.CreateFolderAsync(library, root, "2024");
+
+        Assert.Equal("旅行", root);
+        Assert.Equal(Path.Combine("旅行", "2024"), nested);
+        Assert.True(Directory.Exists(Path.Combine(library.RootPath, "旅行", "2024")));
+        Assert.Contains(nested, _organizer.GetFolders(library));
+    }
+
+    [Fact]
+    public async Task CreateFolderRejectsDuplicates()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+
+        await _organizer.CreateFolderAsync(library, null, "旅行");
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _organizer.CreateFolderAsync(library, null, "旅行"));
+
+        Assert.Equal("文件夹“旅行”已存在。", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("a\\b")]
+    [InlineData("a/b")]
+    [InlineData("a:b")]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("末尾.")]
+    public async Task CreateFolderRejectsInvalidNames(string name)
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => _organizer.CreateFolderAsync(library, null, name));
+
+        Assert.Empty(_organizer.GetFolders(library));
+    }
+
+    [Fact]
+    public async Task CreateFolderRejectsParentsOutsideTheLibrary()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _organizer.CreateFolderAsync(library, "..", "外部"));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _organizer.CreateFolderAsync(library, Library.DataDirectoryName, "内部"));
+    }
+
+    [Fact]
+    public async Task MoveMovesTheFileAndUpdatesTheRecord()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var source = workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "content");
+        var inserted = await store.AddMediaAsync([TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg")]);
+        Directory.CreateDirectory(Path.Combine(library.RootPath, "旅行"));
+
+        var result = await _organizer.MoveMediaAsync(library, store, inserted, "旅行");
+
+        Assert.Equal(1, result.MovedCount);
+        Assert.Equal(0, result.SkippedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.Empty(result.Errors);
+
+        Assert.False(File.Exists(source));
+        Assert.Equal("content", await File.ReadAllTextAsync(Path.Combine(library.RootPath, "旅行", "a.jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal(Path.Combine("旅行", "a.jpg"), record.StoredPath);
+        Assert.Equal("旅行", record.Folder);
+        Assert.Equal(record.Id, inserted[0].Id);
+    }
+
+    [Fact]
+    public async Task MoveToRootUsesTheLibraryRoot()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "content");
+        var inserted = await store.AddMediaAsync([TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg")]);
+
+        var result = await _organizer.MoveMediaAsync(library, store, inserted, null);
+
+        Assert.Equal(1, result.MovedCount);
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "a.jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal("a.jpg", record.StoredPath);
+        Assert.Equal(string.Empty, record.Folder);
+    }
+
+    [Fact]
+    public async Task MoveRenamesWhenTheTargetNameIsTaken()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "moving");
+        workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "existing");
+        var inserted = await store.AddMediaAsync([TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg")]);
+
+        var result = await _organizer.MoveMediaAsync(library, store, inserted, "旅行");
+
+        Assert.Equal(1, result.MovedCount);
+        Assert.Equal("existing", await File.ReadAllTextAsync(Path.Combine(library.RootPath, "旅行", "a.jpg")));
+        Assert.Equal("moving", await File.ReadAllTextAsync(Path.Combine(library.RootPath, "旅行", "a (1).jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery())).Single();
+        Assert.Equal(Path.Combine("旅行", "a (1).jpg"), record.StoredPath);
+    }
+
+    [Fact]
+    public async Task MoveSkipsReferencedFilesAndFilesAlreadyInTheTarget()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var referencedPath = workspace.CreateFile(Path.Combine("外部", "ref.jpg"), "referenced");
+        workspace.CreateFile(Path.Combine("Library", "旅行", "b.jpg"), "already there");
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Referenced(referencedPath),
+            TestRecords.Library(Path.Combine("旅行", "b.jpg"), "b.jpg")
+        ]);
+
+        var result = await _organizer.MoveMediaAsync(library, store, inserted, "旅行");
+
+        Assert.Equal(0, result.MovedCount);
+        Assert.Equal(2, result.SkippedCount);
+        Assert.True(File.Exists(referencedPath));
+
+        var records = await store.QueryMediaAsync(new MediaQuery());
+        Assert.Equal(referencedPath, records.Single(record => record.LocationKind == MediaLocationKind.Referenced).StoredPath);
+        Assert.Equal(Path.Combine("旅行", "b.jpg"), records.Single(record => record.LocationKind == MediaLocationKind.Library).StoredPath);
+    }
+
+    [Fact]
+    public async Task MoveReportsMissingFiles()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync([TestRecords.Library(Path.Combine("照片", "gone.jpg"), "gone.jpg")]);
+
+        var result = await _organizer.MoveMediaAsync(library, store, inserted, null);
+
+        Assert.Equal(0, result.MovedCount);
+        Assert.Equal(1, result.FailedCount);
+        Assert.Equal("gone.jpg：文件不存在。", Assert.Single(result.Errors));
+    }
+
+    [Fact]
+    public async Task MoveRollsTheFileBackWhenTheRecordCannotBeUpdated()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        // The second record already owns the target path, so the database update of the first one fails.
+        workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "moving");
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg"),
+            TestRecords.Library("a.jpg", "a.jpg")
+        ]);
+
+        var result = await _organizer.MoveMediaAsync(library, store, [inserted[0]], null);
+
+        Assert.Equal(0, result.MovedCount);
+        Assert.Equal(1, result.FailedCount);
+        Assert.Single(result.Errors);
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "照片", "a.jpg")));
+        Assert.False(File.Exists(Path.Combine(library.RootPath, "a.jpg")));
+
+        var record = (await store.QueryMediaAsync(new MediaQuery
+        {
+            LocationKind = MediaLocationKind.Library,
+            Folder = "照片"
+        })).Single();
+        Assert.Equal(Path.Combine("照片", "a.jpg"), record.StoredPath);
+    }
+
+    [Fact]
+    public async Task MoveRejectsTargetsOutsideTheLibraryOrMissingFolders()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _organizer.MoveMediaAsync(library, store, inserted, ".."));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _organizer.MoveMediaAsync(library, store, inserted, Library.DataDirectoryName));
+        await Assert.ThrowsAsync<DirectoryNotFoundException>(
+            () => _organizer.MoveMediaAsync(library, store, inserted, "不存在的文件夹"));
+    }
+
+    [Fact]
+    public async Task MoveCountsEveryRecordSeparately()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "照片", "b.jpg"), "b");
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("照片", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("照片", "gone.jpg"), "gone.jpg")
+        ]);
+
+        var result = await _organizer.MoveMediaAsync(library, store, inserted, null);
+
+        Assert.Equal(2, result.MovedCount);
+        Assert.Equal(1, result.FailedCount);
+        Assert.Equal(0, result.SkippedCount);
+        Assert.Equal(
+            2,
+            (await store.QueryMediaAsync(new MediaQuery
+            {
+                LocationKind = MediaLocationKind.Library,
+                Folder = string.Empty,
+                IncludeSubfolders = false
+            })).Count);
+        Assert.Single(await store.QueryMediaAsync(new MediaQuery
+        {
+            LocationKind = MediaLocationKind.Library,
+            Folder = "照片"
+        }));
+    }
+}

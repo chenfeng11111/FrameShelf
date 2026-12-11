@@ -157,10 +157,36 @@ public partial class PreviewView : UserControl
 
     private void SeekSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_viewModel is not null)
+        var viewModel = _viewModel;
+
+        if (viewModel is null)
         {
-            _viewModel.IsSeeking = true;
+            return;
         }
+
+        viewModel.IsSeeking = true;
+
+        if (SeekSlider.Template.FindName("PART_Track", SeekSlider) is not Track track
+            || track.Thumb is not Thumb thumb
+            || thumb.IsMouseOver)
+        {
+            // No track to measure, or the thumb itself was pressed: the default drag applies.
+            return;
+        }
+
+        // A click anywhere on the track jumps to that position; the thumb then keeps dragging from there.
+        var value = track.ValueFromPoint(e.GetPosition(track));
+
+        SeekSlider.Value = value;
+        viewModel.SeekTo(value / 1000.0);
+        e.Handled = true;
+
+        thumb.RaiseEvent(
+            new MouseButtonEventArgs(Mouse.PrimaryDevice, e.Timestamp, MouseButton.Left)
+            {
+                RoutedEvent = UIElement.MouseLeftButtonDownEvent,
+                Source = thumb
+            });
     }
 
     private void SeekSlider_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => EndSeek();

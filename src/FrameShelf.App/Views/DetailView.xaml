@@ -7,6 +7,14 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:DetailViewModel}"
              FontSize="12">
+  <UserControl.Resources>
+    <Style x:Key="CompactLabelStyle"
+           BasedOn="{StaticResource DetailLabelStyle}"
+           TargetType="TextBlock">
+      <Setter Property="Margin" Value="0,0,6,7" />
+    </Style>
+  </UserControl.Resources>
+
   <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="12,10,12,14">
       <TextBlock FontSize="12"
@@ -34,89 +42,103 @@
         </TextBlock.Style>
       </TextBlock>
 
-      <!-- File information -->
-      <StackPanel Margin="0,10,0,0"
-                  Visibility="{Binding HasSingleSelection, Converter={StaticResource BoolToVisibility}}">
-        <TextBlock Style="{StaticResource SectionLabelStyle}" Text="文件" />
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="64" />
-            <ColumnDefinition Width="*" />
-          </Grid.ColumnDefinitions>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-          </Grid.RowDefinitions>
+      <!-- File information and media information side by side -->
+      <Grid Margin="0,10,0,0"
+            Visibility="{Binding HasSingleSelection, Converter={StaticResource BoolToVisibility}}">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="13" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-          <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="文件名" />
-          <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding FileNameText}" />
+        <StackPanel Grid.Column="0">
+          <TextBlock Style="{StaticResource SectionLabelStyle}" Text="文件信息" />
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="56" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-          <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="类型" />
-          <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding KindText}" />
+            <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="文件名" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding FileNameText}" />
 
-          <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="大小" />
-          <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding SizeText}" />
+            <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="类型" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding KindText}" />
 
-          <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="修改时间" />
-          <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding LastWriteTimeText}" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="大小" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding SizeText}" />
 
-          <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="格式" />
-          <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding ExtensionText}" />
+            <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="修改时间" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding LastWriteTimeText}" />
 
-          <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="位置" />
-          <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding LocationText}" />
+            <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="格式" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding ExtensionText}" />
 
-          <TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="路径" />
-          <TextBlock Grid.Row="6"
-                     Grid.Column="1"
-                     Margin="0,0,0,7"
-                     FontSize="11"
-                     Foreground="{StaticResource TextSecondaryBrush}"
-                     Text="{Binding FilePathText}"
-                     TextWrapping="Wrap" />
-        </Grid>
+            <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="位置" />
+            <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding LocationText}" />
 
-        <Border Height="1" Margin="0,8,0,10" Background="{StaticResource BorderBrush}" />
+            <TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="路径" />
+            <TextBlock Grid.Row="6"
+                       Grid.Column="1"
+                       Margin="0,0,0,7"
+                       FontSize="11"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       Text="{Binding FilePathText}"
+                       TextWrapping="Wrap" />
+          </Grid>
+        </StackPanel>
 
-        <TextBlock Style="{StaticResource SectionLabelStyle}" Text="元数据" />
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="64" />
-            <ColumnDefinition Width="*" />
-          </Grid.ColumnDefinitions>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-          </Grid.RowDefinitions>
+        <Border Grid.Column="1"
+                Width="1"
+                Margin="0,2,0,6"
+                HorizontalAlignment="Center"
+                Background="{StaticResource BorderBrush}" />
 
-          <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="分辨率" />
-          <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding ResolutionText}" />
+        <StackPanel Grid.Column="2">
+          <TextBlock Style="{StaticResource SectionLabelStyle}" Text="{Binding MetadataTitle}" />
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="56" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-          <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="时长" />
-          <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding DurationText}" />
+            <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="分辨率" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding ResolutionText}" />
 
-          <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="视频编码" />
-          <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding VideoCodecText}" />
+            <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="时长" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding DurationText}" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
 
-          <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="音频编码" />
-          <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding AudioCodecText}" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="视频编码" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding VideoCodecText}" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
 
-          <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="码率" />
-          <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding BitrateText}" />
+            <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="音频编码" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding AudioCodecText}" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
 
-          <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource DetailLabelStyle}" Text="帧率" />
-          <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding FrameRateText}" />
-        </Grid>
-      </StackPanel>
+            <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="码率" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding BitrateText}" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
+
+            <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="帧率" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
+            <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding FrameRateText}" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
+          </Grid>
+        </StackPanel>
+      </Grid>
 
       <!-- Rating and tags -->
       <StackPanel Margin="0,14,0,0"

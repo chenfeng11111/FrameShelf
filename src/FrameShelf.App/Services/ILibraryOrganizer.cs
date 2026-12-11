@@ -1,0 +1,36 @@
+using FrameShelf.App.Models;
+
+namespace FrameShelf.App.Services;
+
+/// <summary>
+/// Folder-level organisation of a library: listing and creating folders and moving library files between them.
+/// </summary>
+public interface ILibraryOrganizer
+{
+    /// <summary>
+    /// Lists every folder inside the library folder as a library-relative path, including folders
+    /// without media. The data directory is never included.
+    /// </summary>
+    IReadOnlyList<string> GetFolders(Library library);
+
+    /// <summary>
+    /// Creates a folder under <paramref name="parentFolder"/> (null or empty means the library root)
+    /// and returns its library-relative path.
+    /// </summary>
+    Task<string> CreateFolderAsync(
+        Library library,
+        string? parentFolder,
+        string name,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Moves library files into <paramref name="targetFolder"/> (null or empty means the library root)
+    /// and updates their records. Referenced files are left alone and counted as skipped.
+    /// </summary>
+    Task<MoveResult> MoveMediaAsync(
+        Library library,
+        ILibraryStore store,
+        IReadOnlyList<MediaRecord> records,
+        string? targetFolder,
+        CancellationToken cancellationToken = default);
+}

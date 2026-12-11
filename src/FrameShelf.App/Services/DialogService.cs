@@ -113,6 +113,22 @@ public sealed class DialogService : IDialogService
         }
     }
 
+    /// <inheritdoc />
+    public MoveToRequest? PickLibraryFolder(string title, IReadOnlyList<string> folders, string? initialFolder)
+    {
+        ArgumentNullException.ThrowIfNull(folders);
+
+        var viewModel = new MoveToDialogViewModel(folders, initialFolder);
+        var dialog = new MoveToDialog
+        {
+            DataContext = viewModel,
+            Owner = MainWindow,
+            Title = title
+        };
+
+        return dialog.ShowDialog() == true ? viewModel.Result : null;
+    }
+
     private static Window? MainWindow => Application.Current?.MainWindow;
 
     private static MessageBoxResult ShowMessage(

@@ -94,6 +94,12 @@ public partial class DetailViewModel : ObservableObject
 
     public bool HasMultipleSelection => SelectionCount > 1;
 
+    /// <summary>True when the primary selection is a video; controls the video-only metadata rows.</summary>
+    public bool IsVideo => Primary?.Kind == MediaKind.Video;
+
+    /// <summary>Title of the metadata column: "视频信息" or "图片信息".</summary>
+    public string MetadataTitle => IsVideo ? "视频信息" : "图片信息";
+
     public string SelectionSummary => SelectionCount switch
     {
         0 => "未选择媒体",
@@ -204,6 +210,8 @@ public partial class DetailViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSelection));
         OnPropertyChanged(nameof(HasSingleSelection));
         OnPropertyChanged(nameof(HasMultipleSelection));
+        OnPropertyChanged(nameof(IsVideo));
+        OnPropertyChanged(nameof(MetadataTitle));
         OnPropertyChanged(nameof(SelectionSummary));
     }
 

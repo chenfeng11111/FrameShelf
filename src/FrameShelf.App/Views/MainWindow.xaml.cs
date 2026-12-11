@@ -9,7 +9,7 @@ namespace FrameShelf.App.Views;
 public partial class MainWindow : Window
 {
     private const double MinSideWidth = 140;
-    private const double RightMinSideWidth = 170;
+    private const double RightMinSideWidth = 300;
     private const double MinRatio = 0.15;
     private const double MaxRatio = 0.85;
 

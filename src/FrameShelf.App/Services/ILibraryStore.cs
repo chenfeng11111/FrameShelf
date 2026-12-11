@@ -31,6 +31,15 @@ public interface ILibraryStore : IDisposable
         DateTimeOffset lastWriteTime,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Updates the stored path and folder of a library file after it was moved inside the library.
+    /// </summary>
+    Task MoveMediaAsync(
+        long mediaId,
+        string storedPath,
+        string folder,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Returns the number of media items stored directly in each folder.</summary>
     Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default);
 

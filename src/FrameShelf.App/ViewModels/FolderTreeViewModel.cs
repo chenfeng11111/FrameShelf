@@ -34,8 +34,12 @@ public partial class FolderTreeViewModel : ObservableObject
         _onFolderSelected = onFolderSelected ?? throw new ArgumentNullException(nameof(onFolderSelected));
     }
 
-    /// <summary>Rebuilds the tree from the store folder counts and restores the previous selection.</summary>
-    public void Load(IReadOnlyList<FolderEntry> folders, int totalCount)
+    /// <summary>
+    /// Rebuilds the tree from the store folder counts and the folders found on disk, and restores
+    /// the previous selection. <paramref name="physicalFolders"/> lists every folder inside the
+    /// library folder, so folders without media are shown as well.
+    /// </summary>
+    public void Load(IReadOnlyList<FolderEntry> folders, int totalCount, IReadOnlyList<string>? physicalFolders = null)
     {
         ArgumentNullException.ThrowIfNull(folders);
 
@@ -69,7 +73,7 @@ public partial class FolderTreeViewModel : ObservableObject
                 .Where(entry => entry.LocationKind == MediaLocationKind.Referenced)
                 .ToList();
 
-            AddLibraryNodes(libraryFolders);
+            AddLibraryNodes(libraryFolders, physicalFolders);
             AddReferencedNodes(referencedFolders);
 
             foreach (var node in EnumerateNodes(Roots).Where(node => node.Children.Count > 0))
@@ -125,17 +129,28 @@ public partial class FolderTreeViewModel : ObservableObject
             return;
         }
 
+        SelectNode(_rootNode, notify);
+    }
+
+    /// <summary>
+    /// Selects the node of a library folder, or the root when the folder no longer exists.
+    /// </summary>
+    public void SelectLibraryFolder(string folder, bool notify = true) =>
+        SelectNode(FindNode(MediaLocationKind.Library, folder) ?? _rootNode!, notify);
+
+    private void SelectNode(FolderNodeViewModel node, bool notify)
+    {
         _suppressSelectionCallback = true;
 
         try
         {
-            foreach (var node in EnumerateNodes(Roots))
+            foreach (var candidate in EnumerateNodes(Roots))
             {
-                node.IsSelected = false;
+                candidate.IsSelected = false;
             }
 
-            SelectedNode = _rootNode;
-            _rootNode.IsSelected = true;
+            SelectedNode = node;
+            node.IsSelected = true;
         }
         finally
         {
@@ -144,7 +159,7 @@ public partial class FolderTreeViewModel : ObservableObject
 
         if (notify)
         {
-            _onFolderSelected?.Invoke(null, null);
+            _onFolderSelected?.Invoke(node.LocationKind, node.Folder);
         }
     }
 
@@ -159,13 +174,8 @@ public partial class FolderTreeViewModel : ObservableObject
         _onFolderSelected?.Invoke(node.LocationKind, node.Folder);
     }
 
-    private void AddLibraryNodes(IReadOnlyList<FolderEntry> entries)
+    private void AddLibraryNodes(IReadOnlyList<FolderEntry> entries, IReadOnlyList<string>? physicalFolders)
     {
-        if (entries.Count == 0)
-        {
-            return;
-        }
-
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entry in entries)
@@ -174,6 +184,23 @@ public partial class FolderTreeViewModel : ObservableObject
             {
                 counts[ancestor] = counts.GetValueOrDefault(ancestor) + entry.Count;
             }
+        }
+
+        if (physicalFolders is not null)
+        {
+            // Folders without media have no entries; they are shown with a count of zero.
+            foreach (var folder in physicalFolders)
+            {
+                foreach (var ancestor in GetRelativeAncestors(folder))
+                {
+                    counts.TryAdd(ancestor, 0);
+                }
+            }
+        }
+
+        if (counts.Count == 0)
+        {
+            return;
         }
 
         var nodes = CreateNodes(counts, path => path.Split('\\')[^1], MediaLocationKind.Library);

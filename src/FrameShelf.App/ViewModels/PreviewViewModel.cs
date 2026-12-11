@@ -35,6 +35,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     private double _viewportWidth;
     private double _viewportHeight;
+    private bool _pauseWhenStarted;
+    private bool _startupMuted;
     private bool _disposed;
 
     /// <summary>Creates the preview panel using the services from the composition root.</summary>
@@ -273,6 +275,21 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         try
         {
+            if (_pauseWhenStarted)
+            {
+                // The user starts playback before the first frame was paused.
+                _pauseWhenStarted = false;
+                RestoreMute();
+
+                if (!player.IsPlaying)
+                {
+                    player.Play();
+                }
+
+                IsPlaying = true;
+                return;
+            }
+
             if (player.IsPlaying)
             {
                 player.Pause();
@@ -320,6 +337,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         if (_player is not null)
         {
             _player.EncounteredError -= OnPlayerEncounteredError;
+            _player.Playing -= OnPlayerPlaying;
 
             try
             {
@@ -353,7 +371,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     partial void OnIsMutedChanged(bool value)
     {
-        if (_player is not null)
+        if (_player is not null && !_startupMuted)
         {
             _player.Mute = value;
         }
@@ -426,12 +444,20 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             EnsurePlayer();
 
             _media = new Media(_libVlc!, path, FromType.FromPath);
-            _player!.Play(_media);
+
+            // Videos are never started automatically: playback begins, silently, only to decode the
+            // first frame, and is paused again as soon as the player reports that it is playing.
+            _pauseWhenStarted = true;
+            _startupMuted = true;
+            _player!.Mute = true;
+            _player.Play(_media);
             _playbackTimer.Start();
-            IsPlaying = true;
+            IsPlaying = false;
         }
         catch (Exception exception)
         {
+            _pauseWhenStarted = false;
+            RestoreMute();
             Message = $"无法播放：{exception.Message}";
         }
     }
@@ -462,12 +488,15 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         };
 
         _player.EncounteredError += OnPlayerEncounteredError;
+        _player.Playing += OnPlayerPlaying;
         PlayerChanged?.Invoke();
     }
 
     private void StopPlayback()
     {
         _playbackTimer.Stop();
+        _pauseWhenStarted = false;
+        RestoreMute();
 
         var player = _player;
 
@@ -545,7 +574,19 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         try
         {
-            IsPlaying = player.IsPlaying;
+            if (_pauseWhenStarted && player.State == VLCState.Playing)
+            {
+                // Safety net in case the Playing event was missed.
+                _pauseWhenStarted = false;
+                player.Pause();
+            }
+
+            if (_startupMuted && !player.IsPlaying)
+            {
+                RestoreMute();
+            }
+
+            IsPlaying = player.IsPlaying && !_pauseWhenStarted;
 
             if (!IsSeeking)
             {
@@ -568,6 +609,41 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
                 Message = "播放出错，无法显示此视频。";
             }
         }));
+
+    private void OnPlayerPlaying(object? sender, EventArgs e)
+    {
+        if (!_pauseWhenStarted)
+        {
+            return;
+        }
+
+        _pauseWhenStarted = false;
+
+        try
+        {
+            _player?.Pause();
+        }
+        catch (Exception)
+        {
+            // The player is being released.
+        }
+    }
+
+    /// <summary>Applies the user's mute setting again once the silent first frame has been paused.</summary>
+    private void RestoreMute()
+    {
+        if (!_startupMuted)
+        {
+            return;
+        }
+
+        _startupMuted = false;
+
+        if (_player is not null)
+        {
+            _player.Mute = IsMuted;
+        }
+    }
 
     private int GetDecodeLimit()
     {

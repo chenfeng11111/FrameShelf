@@ -18,6 +18,7 @@ public partial class MainViewModel : ObservableObject
 {
     private readonly ILibraryService _libraryService;
     private readonly IImportService _importService;
+    private readonly ILibraryOrganizer _libraryOrganizer;
     private readonly IAppSettingsService _settings;
     private readonly IDialogService _dialogs;
     private readonly ThumbnailLoader _thumbnailLoader;
@@ -35,6 +36,7 @@ public partial class MainViewModel : ObservableObject
 
         _libraryService = services.LibraryService;
         _importService = services.ImportService;
+        _libraryOrganizer = services.LibraryOrganizer;
         _settings = services.Settings;
         _dialogs = new DialogService();
         _thumbnailLoader = new ThumbnailLoader(services.ThumbnailService);
@@ -50,6 +52,7 @@ public partial class MainViewModel : ObservableObject
         Browse.SelectionChanged += OnBrowseSelectionChanged;
         Browse.OpenRequested += OnBrowseOpenRequested;
         Browse.RemoveRequested += OnBrowseRemoveRequested;
+        Browse.MoveRequested += OnBrowseMoveRequested;
         Browse.FolderResetRequested += () => FolderTree.SelectRoot(notify: false);
         Browse.ErrorOccurred += message => StatusText = message;
 
@@ -107,7 +110,10 @@ public partial class MainViewModel : ObservableObject
 
     internal CancellationToken LibraryToken => _libraryToken;
 
-    /// <summary>Applies command line arguments. Never throws; failures are reported in the status bar.</summary>
+    /// <summary>
+    /// Applies command line arguments. Without <c>--library</c> the most recently used library is
+    /// opened. Never throws; failures are reported in the status bar.
+    /// </summary>
     public async Task InitializeAsync(string[] args)
     {
         try
@@ -115,6 +121,11 @@ public partial class MainViewModel : ObservableObject
             RefreshRecentLibraries();
 
             var libraryPath = GetLibraryArgument(args);
+
+            if (string.IsNullOrWhiteSpace(libraryPath))
+            {
+                libraryPath = GetMostRecentLibraryPath();
+            }
 
             if (!string.IsNullOrWhiteSpace(libraryPath))
             {
@@ -300,6 +311,137 @@ public partial class MainViewModel : ObservableObject
         SetStatus("已刷新。");
     }
 
+    /// <summary>Creates a subfolder under the selected library folder, or under the library root.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseLibrary))]
+    private async Task CreateFolderAsync()
+    {
+        var library = _currentLibrary;
+
+        if (library is null || IsBusy)
+        {
+            return;
+        }
+
+        var parent = FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library } node
+            ? node.Folder
+            : null;
+
+        var hint = parent is null
+            ? "将在资源库根目录下创建。"
+            : $"将在“{parent}”下创建。";
+
+        var name = _dialogs.PromptText("新建文件夹", hint);
+
+        if (name is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var created = await _libraryOrganizer.CreateFolderAsync(library, parent, name);
+            await ReloadAllAsync(preserveSelection: false);
+            FolderTree.SelectLibraryFolder(created);
+            SetStatus($"已创建文件夹“{created}”。");
+        }
+        catch (Exception exception) when (exception is ArgumentException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            SetStatus(exception.Message);
+            _dialogs.ShowError(exception.Message, "新建文件夹");
+        }
+    }
+
+    /// <summary>Moves the selected library files into another library folder.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseLibrary))]
+    private async Task MoveSelectedAsync()
+    {
+        var library = _currentLibrary;
+        var store = _store;
+
+        if (library is null || store is null || IsBusy)
+        {
+            return;
+        }
+
+        var items = Browse.SelectedItems;
+
+        if (items.Count == 0)
+        {
+            SetStatus("请先选择要移动的媒体。");
+            return;
+        }
+
+        var movable = items.Where(item => item.Record.LocationKind == MediaLocationKind.Library).ToList();
+
+        if (movable.Count == 0)
+        {
+            _dialogs.ShowError("外部引用的文件保留在原位置，不能移动到资源库文件夹。", "移动到");
+            return;
+        }
+
+        var initialFolder = FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library } node
+            ? node.Folder
+            : null;
+
+        var request = _dialogs.PickLibraryFolder("移动到", _libraryOrganizer.GetFolders(library), initialFolder);
+
+        if (request is null)
+        {
+            return;
+        }
+
+        var targetName = request.TargetFolder ?? "资源库根目录";
+
+        // The preview may hold the file open; stop it before the file is moved.
+        Preview.Stop();
+        IsBusy = true;
+        SetStatus($"正在移动到“{targetName}”…");
+
+        try
+        {
+            var result = await _libraryOrganizer.MoveMediaAsync(
+                library,
+                store,
+                movable.Select(item => item.Record).ToList(),
+                request.TargetFolder);
+
+            await ReloadAllAsync(preserveSelection: false);
+
+            var message = $"已移动 {result.MovedCount} 项到“{targetName}”。";
+
+            if (result.SkippedCount > 0)
+            {
+                message += $"跳过 {result.SkippedCount} 项。";
+            }
+
+            if (result.FailedCount > 0)
+            {
+                message += $"失败 {result.FailedCount} 项。";
+                _dialogs.ShowError(
+                    "以下文件未能移动：\n" + string.Join('\n', result.Errors),
+                    "移动到");
+            }
+
+            SetStatus(message);
+        }
+        catch (Exception exception) when (exception is ArgumentException
+            or DirectoryNotFoundException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetStatus($"移动失败：{exception.Message}");
+            _dialogs.ShowError($"移动失败：{exception.Message}", "移动到");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task RemoveSelectedAsync()
     {
@@ -412,7 +554,7 @@ public partial class MainViewModel : ObservableObject
             }
 
             TotalMediaCount = totalCount;
-            FolderTree.Load(folders, totalCount);
+            FolderTree.Load(folders, totalCount, _libraryOrganizer.GetFolders(store.Library));
 
             if (generation != _storeGeneration)
             {
@@ -634,6 +776,9 @@ public partial class MainViewModel : ObservableObject
     private void OnBrowseRemoveRequested(object? sender, EventArgs e) =>
         RemoveSelectedCommand.Execute(null);
 
+    private void OnBrowseMoveRequested(object? sender, EventArgs e) =>
+        MoveSelectedCommand.Execute(null);
+
     private void OnImportProgress(ImportProgress progress)
     {
         ImportStatusText = progress.TotalFiles > 0
@@ -722,6 +867,29 @@ public partial class MainViewModel : ObservableObject
         return null;
     }
 
+    /// <summary>
+    /// Returns the path of the most recently used library when it still exists; stale entries are forgotten.
+    /// </summary>
+    private string? GetMostRecentLibraryPath()
+    {
+        var recent = _settings.Current.RecentLibraries.FirstOrDefault();
+
+        if (recent is null || string.IsNullOrWhiteSpace(recent.Path))
+        {
+            return null;
+        }
+
+        if (_libraryService.IsLibrary(recent.Path))
+        {
+            return recent.Path;
+        }
+
+        _settings.RemoveRecentLibrary(recent.Path);
+        SaveSettingsSafely();
+        RefreshRecentLibraries();
+        return null;
+    }
+
     private bool CanUseLibrary() => HasLibrary;
 
     partial void OnHasLibraryChanged(bool value)
@@ -729,6 +897,8 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsLibraryEmpty));
         ImportCommand.NotifyCanExecuteChanged();
         RefreshCommand.NotifyCanExecuteChanged();
+        CreateFolderCommand.NotifyCanExecuteChanged();
+        MoveSelectedCommand.NotifyCanExecuteChanged();
         RemoveSelectedCommand.NotifyCanExecuteChanged();
     }
 

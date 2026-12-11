@@ -5,6 +5,9 @@ namespace FrameShelf.App.Services;
 /// <summary>Values collected by the new-library dialog.</summary>
 public sealed record NewLibraryRequest(string FolderPath, string Name);
 
+/// <summary>Target folder chosen in the move dialog; a null folder means the library root.</summary>
+public sealed record MoveToRequest(string? TargetFolder);
+
 /// <summary>
 /// Window and dialog interaction used by view models. Implementations create WPF dialogs so that
 /// view models never reference a window type directly.
@@ -34,4 +37,10 @@ public interface IDialogService
 
     /// <summary>Shows the import dialog modally. Returns true when the user closed it after starting an import.</summary>
     bool ShowImportDialog(ImportDialogViewModel viewModel);
+
+    /// <summary>
+    /// Shows the folder chooser of a library. <paramref name="folders"/> are library-relative paths;
+    /// <paramref name="initialFolder"/> is preselected when it exists. Returns null when cancelled.
+    /// </summary>
+    MoveToRequest? PickLibraryFolder(string title, IReadOnlyList<string> folders, string? initialFolder);
 }

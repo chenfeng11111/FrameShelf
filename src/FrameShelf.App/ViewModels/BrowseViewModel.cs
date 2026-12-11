@@ -89,6 +89,9 @@ public partial class BrowseViewModel : ObservableObject
     /// <summary>Raised when Delete asks to remove the selection from the library.</summary>
     public event EventHandler? RemoveRequested;
 
+    /// <summary>Raised when Ctrl+M asks to move the selection into another folder.</summary>
+    public event EventHandler? MoveRequested;
+
     /// <summary>Raised after a zoom change so the view scrolls the item that was at the top back into view.</summary>
     public event Action<MediaItemViewModel>? ScrollToItemRequested;
 
@@ -179,20 +182,23 @@ public partial class BrowseViewModel : ObservableObject
         ? "标签筛选"
         : $"标签筛选（{CheckedTagIds.Count}）";
 
-    public bool HasFilters =>
+    private bool HasQueryFilters =>
         !string.IsNullOrWhiteSpace(SearchText)
         || SelectedRating.Value != 0
-        || CheckedTagIds.Count > 0
-        || _folderKind is not null;
+        || CheckedTagIds.Count > 0;
+
+    public bool HasFilters => HasQueryFilters || _folderKind is not null;
 
     public bool IsEmptyResult => !IsLoading && ResultCount == 0;
 
     /// <summary>True when a library is open but the current query matches nothing.</summary>
     public bool IsEmptyLibrary => HasLibrary && IsEmptyResult;
 
-    public string EmptyMessage => HasFilters
+    public string EmptyMessage => HasQueryFilters
         ? "没有符合筛选条件的媒体"
-        : "资源库中还没有媒体，点击“导入…”添加。";
+        : _folderKind is not null
+            ? "这个文件夹还没有媒体。"
+            : "资源库中还没有媒体，点击“导入…”添加。";
 
     /// <summary>Selection slider value: 0 shows ten per row, 7 shows three per row.</summary>
     public double ZoomSliderValue
@@ -534,6 +540,17 @@ public partial class BrowseViewModel : ObservableObject
         {
             SelectAll();
             return true;
+        }
+
+        if (control && key == Key.M)
+        {
+            if (SelectedItems.Count > 0)
+            {
+                MoveRequested?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+
+            return false;
         }
 
         if (key == Key.Enter)

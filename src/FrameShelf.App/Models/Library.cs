@@ -48,6 +48,14 @@ public sealed class Library
         && !IsDataPath(relative);
 
     /// <summary>
+    /// Returns true when the path is the library folder itself or a folder inside it,
+    /// excluding the data directory.
+    /// </summary>
+    public bool ContainsFolder(string fullPath) =>
+        TryGetRelativePath(fullPath, out var relative)
+        && !IsDataPath(relative);
+
+    /// <summary>
     /// Gets the library-relative path of a file inside the library folder
     /// (for example <c>旅行\2024\a.jpg</c>). Returns false for paths outside the library.
     /// </summary>
