@@ -15,4 +15,13 @@ public interface IThumbnailService
         Library library,
         MediaRecord record,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes the least recently used cached thumbnails when the cache of the library is larger than
+    /// the configured limit. Called when a library is opened so that a cache left over from earlier
+    /// sessions is bounded as well.
+    /// </summary>
+    Task EnsureCacheWithinLimitAsync(
+        Library library,
+        CancellationToken cancellationToken = default);
 }

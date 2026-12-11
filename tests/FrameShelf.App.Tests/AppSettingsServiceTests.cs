@@ -19,6 +19,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(1320, service.Current.WindowWidth);
         Assert.Equal(840, service.Current.WindowHeight);
         Assert.Equal(BrowseZoom.DefaultItemsPerRow, service.Current.ItemsPerRow);
+        Assert.Equal(AppSettings.DefaultThumbnailCacheLimitBytes, service.Current.ThumbnailCacheLimitBytes);
         Assert.Empty(service.Current.RecentLibraries);
     }
 
@@ -39,6 +40,7 @@ public sealed class AppSettingsServiceTests
         first.Current.RightTopRatio = 0.4;
         first.Current.ItemsPerRow = 8;
         first.Current.FfmpegPath = @"C:\tools\ffmpeg.exe";
+        first.Current.ThumbnailCacheLimitBytes = 512L * 1024 * 1024;
         first.AddRecentLibrary(new Library(workspace.Combine("库一"), "库一"));
 
         first.Save();
@@ -55,6 +57,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(0.4, second.Current.RightTopRatio);
         Assert.Equal(8, second.Current.ItemsPerRow);
         Assert.Equal(@"C:\tools\ffmpeg.exe", second.Current.FfmpegPath);
+        Assert.Equal(512L * 1024 * 1024, second.Current.ThumbnailCacheLimitBytes);
 
         var recent = Assert.Single(second.Current.RecentLibraries);
         Assert.Equal("库一", recent.Name);
@@ -95,6 +98,7 @@ public sealed class AppSettingsServiceTests
               "rightTopRatio": 2,
               "itemsPerRow": 99,
               "ffmpegPath": "",
+              "thumbnailCacheLimitBytes": -5,
               "recentLibraries": [
                 { "path": "C:\\Library", "name": "Library", "lastOpened": "2024-01-01T00:00:00+00:00" },
                 { "path": "", "name": "ignored", "lastOpened": "2024-01-01T00:00:00+00:00" }
@@ -115,9 +119,23 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(0.85, service.Current.RightTopRatio);
         Assert.Equal(BrowseZoom.MaxItemsPerRow, service.Current.ItemsPerRow);
         Assert.Null(service.Current.FfmpegPath);
+        Assert.Equal(AppSettings.DefaultThumbnailCacheLimitBytes, service.Current.ThumbnailCacheLimitBytes);
 
         var recent = Assert.Single(service.Current.RecentLibraries);
         Assert.Equal(@"C:\Library", recent.Path);
+    }
+
+    [Fact]
+    public void ThumbnailCacheLimitOfZeroIsKeptAsUnlimited()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        File.WriteAllText(path, """{ "thumbnailCacheLimitBytes": 0 }""");
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        Assert.Equal(0, service.Current.ThumbnailCacheLimitBytes);
     }
 
     [Fact]

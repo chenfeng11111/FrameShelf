@@ -5,6 +5,9 @@ namespace FrameShelf.App.Models;
 /// </summary>
 public sealed class AppSettings
 {
+    /// <summary>Default disk space reserved for the thumbnails of one library: 1 GB.</summary>
+    public const long DefaultThumbnailCacheLimitBytes = 1024L * 1024 * 1024;
+
     public double WindowWidth { get; set; } = 1320;
 
     public double WindowHeight { get; set; } = 840;
@@ -28,6 +31,13 @@ public sealed class AppSettings
     public int ItemsPerRow { get; set; } = BrowseZoom.DefaultItemsPerRow;
 
     public string? FfmpegPath { get; set; }
+
+    /// <summary>
+    /// Maximum disk space used by the thumbnails cached inside one library, in bytes. The least
+    /// recently used thumbnails are deleted when the cache grows beyond it.
+    /// </summary>
+    /// <remarks>Zero disables the limit; a negative value falls back to the default.</remarks>
+    public long ThumbnailCacheLimitBytes { get; set; } = DefaultThumbnailCacheLimitBytes;
 
     public List<RecentLibrary> RecentLibraries { get; set; } = [];
 }

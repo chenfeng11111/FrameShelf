@@ -13,4 +13,10 @@ public sealed class NullThumbnailService : IThumbnailService
         MediaRecord record,
         CancellationToken cancellationToken = default) =>
         Task.FromResult<string?>(null);
+
+    /// <inheritdoc />
+    public Task EnsureCacheWithinLimitAsync(
+        Library library,
+        CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
 }

@@ -87,6 +87,93 @@ public sealed class ThumbnailServiceTests
     }
 
     [Fact]
+    public async Task CacheLimitDeletesTheLeastRecentlyUsedThumbnails()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        Directory.CreateDirectory(library.ThumbnailDirectory);
+
+        foreach (var (name, hoursAgo) in new[] { ("1.jpg", 3), ("2.jpg", 2), ("3.jpg", 1) })
+        {
+            var cached = Path.Combine(library.ThumbnailDirectory, name);
+            File.WriteAllBytes(cached, new byte[100]);
+            File.SetLastAccessTimeUtc(cached, DateTime.UtcNow.AddHours(-hoursAgo));
+        }
+
+        var record = CreateRecord(4, "a.jpg");
+        CreateMediaFile(library, record);
+
+        var settings = new FakeSettings();
+        settings.Current.ThumbnailCacheLimitBytes = 250;
+
+        var generator = new StubGenerator { PayloadSize = 100 };
+        var service = new ThumbnailService(settings, generator, generator, generator);
+
+        var result = await service.GetThumbnailAsync(library, record);
+
+        // 400 cached bytes crossed the 250 byte limit: the two oldest entries are deleted while the
+        // thumbnail that was just generated and the more recently used one stay.
+        Assert.NotNull(result);
+        Assert.True(File.Exists(result));
+        Assert.False(File.Exists(Path.Combine(library.ThumbnailDirectory, "1.jpg")));
+        Assert.False(File.Exists(Path.Combine(library.ThumbnailDirectory, "2.jpg")));
+        Assert.True(File.Exists(Path.Combine(library.ThumbnailDirectory, "3.jpg")));
+    }
+
+    [Fact]
+    public async Task ExistingCacheIsTrimmedWhenTheLibraryIsOpened()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        Directory.CreateDirectory(library.ThumbnailDirectory);
+
+        foreach (var (name, hoursAgo) in new[] { ("1.jpg", 3), ("2.jpg", 2) })
+        {
+            var cached = Path.Combine(library.ThumbnailDirectory, name);
+            File.WriteAllBytes(cached, new byte[100]);
+            File.SetLastAccessTimeUtc(cached, DateTime.UtcNow.AddHours(-hoursAgo));
+        }
+
+        var settings = new FakeSettings();
+        settings.Current.ThumbnailCacheLimitBytes = 150;
+
+        var generator = new StubGenerator();
+        var service = new ThumbnailService(settings, generator, generator, generator);
+
+        await service.EnsureCacheWithinLimitAsync(library);
+
+        Assert.False(File.Exists(Path.Combine(library.ThumbnailDirectory, "1.jpg")));
+        Assert.True(File.Exists(Path.Combine(library.ThumbnailDirectory, "2.jpg")));
+        Assert.Equal(0, generator.CallCount);
+    }
+
+    [Fact]
+    public async Task CacheLimitOfZeroKeepsEveryThumbnail()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        Directory.CreateDirectory(library.ThumbnailDirectory);
+
+        var cached = Path.Combine(library.ThumbnailDirectory, "1.jpg");
+        File.WriteAllBytes(cached, new byte[100]);
+
+        var record = CreateRecord(2, "a.jpg");
+        CreateMediaFile(library, record);
+
+        var settings = new FakeSettings();
+        settings.Current.ThumbnailCacheLimitBytes = 0;
+
+        var generator = new StubGenerator { PayloadSize = 100 };
+        var service = new ThumbnailService(settings, generator, generator, generator);
+
+        var result = await service.GetThumbnailAsync(library, record);
+
+        Assert.NotNull(result);
+        Assert.True(File.Exists(result));
+        Assert.True(File.Exists(cached));
+    }
+
+    [Fact]
     public async Task FailingGeneratorReturnsNullAndLeavesNoTemporaryFiles()
     {
         using var workspace = new TempDirectory();
@@ -261,6 +348,9 @@ public sealed class ThumbnailServiceTests
 
         public TimeSpan Delay { get; set; }
 
+        /// <summary>Size of the thumbnails written by the stub; a valid JPEG is written when unset.</summary>
+        public int? PayloadSize { get; set; }
+
         public Task<bool> TryGenerateAsync(ThumbnailRequest request, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _calls);
@@ -280,7 +370,9 @@ public sealed class ThumbnailServiceTests
                 await Task.Delay(Delay, cancellationToken);
             }
 
-            await File.WriteAllBytesAsync(request.DestinationPath, CreateJpegBytes(), cancellationToken);
+            var bytes = PayloadSize is { } size ? new byte[size] : CreateJpegBytes();
+
+            await File.WriteAllBytesAsync(request.DestinationPath, bytes, cancellationToken);
 
             return true;
         }

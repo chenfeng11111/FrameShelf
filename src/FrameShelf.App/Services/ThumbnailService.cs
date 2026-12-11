@@ -8,7 +8,8 @@ namespace FrameShelf.App.Services;
 /// <summary>
 /// Produces and caches the thumbnails of a library. The thumbnail of a record is stored as
 /// <c>&lt;library&gt;\.frameshelf\thumbnails\&lt;id&gt;.jpg</c> and is regenerated when the media
-/// file was changed after the thumbnail was made.
+/// file was changed after the thumbnail was made. The cache is kept within the configured size limit
+/// by deleting the least recently used thumbnails first.
 /// </summary>
 /// <remarks>
 /// The pipeline follows the architecture document: the Windows Shell is asked first, videos fall
@@ -29,6 +30,7 @@ public sealed class ThumbnailService : IThumbnailService
     private readonly IThumbnailGenerator _shellGenerator;
     private readonly IThumbnailGenerator _videoGenerator;
     private readonly IThumbnailGenerator _imageGenerator;
+    private readonly ThumbnailCache _cache;
 
     private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _inFlight =
         new(StringComparer.OrdinalIgnoreCase);
@@ -41,7 +43,8 @@ public sealed class ThumbnailService : IThumbnailService
             settings,
             new ShellThumbnailGenerator(),
             new FfmpegThumbnailGenerator(),
-            new SkiaImageThumbnailGenerator())
+            new SkiaImageThumbnailGenerator(),
+            new ThumbnailCache())
     {
     }
 
@@ -52,7 +55,8 @@ public sealed class ThumbnailService : IThumbnailService
         IAppSettingsService settings,
         IThumbnailGenerator shellGenerator,
         IThumbnailGenerator videoGenerator,
-        IThumbnailGenerator imageGenerator)
+        IThumbnailGenerator imageGenerator,
+        ThumbnailCache? cache = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(shellGenerator);
@@ -63,6 +67,7 @@ public sealed class ThumbnailService : IThumbnailService
         _shellGenerator = shellGenerator;
         _videoGenerator = videoGenerator;
         _imageGenerator = imageGenerator;
+        _cache = cache ?? new ThumbnailCache();
     }
 
     /// <inheritdoc />
@@ -87,6 +92,10 @@ public sealed class ThumbnailService : IThumbnailService
 
         if (IsFresh(thumbnailPath, mediaPath))
         {
+            // The thumbnail is in use, so it is not the next one the cache limit removes. The limit
+            // itself is checked in the background: showing a card never waits for a directory scan.
+            _cache.Touch(thumbnailPath);
+            _ = EnsureCacheWithinLimitAsync(library);
             return thumbnailPath;
         }
 
@@ -165,13 +174,19 @@ public sealed class ThumbnailService : IThumbnailService
 
             try
             {
+                var previousBytes = GetFileLength(thumbnailPath);
+
                 // The thumbnail appears at once; a half written file is never visible.
                 File.Move(tempPath, thumbnailPath, overwrite: true);
+
+                _cache.Track(directory, GetFileLength(thumbnailPath) - previousBytes);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 return File.Exists(thumbnailPath) ? thumbnailPath : null;
             }
+
+            await EnsureCacheWithinLimitAsync(library).ConfigureAwait(false);
 
             return thumbnailPath;
         }
@@ -211,6 +226,48 @@ public sealed class ThumbnailService : IThumbnailService
         var generator = kind == MediaKind.Video ? _videoGenerator : _imageGenerator;
 
         return await generator.TryGenerateAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task EnsureCacheWithinLimitAsync(
+        Library library,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(library);
+
+        try
+        {
+            var limit = _settings.Current.ThumbnailCacheLimitBytes;
+
+            if (limit <= 0)
+            {
+                return;
+            }
+
+            await _cache
+                .EnforceLimitAsync(library.ThumbnailDirectory, limit, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The cache stays as it is; the next request tries again.
+        }
+    }
+
+    private static long GetFileLength(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? new FileInfo(path).Length : 0;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
     }
 
     /// <summary>

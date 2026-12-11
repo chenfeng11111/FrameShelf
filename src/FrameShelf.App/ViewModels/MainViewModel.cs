@@ -21,6 +21,7 @@ public partial class MainViewModel : ObservableObject
     private readonly ILibraryOrganizer _libraryOrganizer;
     private readonly IAppSettingsService _settings;
     private readonly IDialogService _dialogs;
+    private readonly IThumbnailService _thumbnailService;
     private readonly ThumbnailLoader _thumbnailLoader;
 
     private ILibraryStore? _store;
@@ -39,7 +40,8 @@ public partial class MainViewModel : ObservableObject
         _libraryOrganizer = services.LibraryOrganizer;
         _settings = services.Settings;
         _dialogs = new DialogService();
-        _thumbnailLoader = new ThumbnailLoader(services.ThumbnailService);
+        _thumbnailService = services.ThumbnailService;
+        _thumbnailLoader = new ThumbnailLoader(_thumbnailService);
 
         Browse = new BrowseViewModel(_thumbnailLoader, _settings);
         FolderTree = new FolderTreeViewModel();
@@ -863,6 +865,10 @@ public partial class MainViewModel : ObservableObject
         _settings.AddRecentLibrary(library);
         SaveSettingsSafely();
         RefreshRecentLibraries();
+
+        // A cache left over from an earlier session may be larger than the current limit; trimming it
+        // runs in the background so that opening the library does not wait for the directory scan.
+        _ = _thumbnailService.EnsureCacheWithinLimitAsync(library);
 
         Browse.Attach(store, _libraryToken);
 
