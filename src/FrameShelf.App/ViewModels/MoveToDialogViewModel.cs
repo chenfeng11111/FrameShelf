@@ -7,6 +7,8 @@ namespace FrameShelf.App.ViewModels;
 
 /// <summary>
 /// State of the "move to" dialog: the library folders as a tree whose first node is the library root.
+/// The tree follows the same presentation rules as the folder tree of the main window: sibling
+/// folders are sorted by name and the tree opens collapsed down to the preselected folder.
 /// </summary>
 public sealed partial class MoveToDialogViewModel : ObservableObject
 {
@@ -27,7 +29,7 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
 
         var nodes = new Dictionary<string, FolderNodeViewModel>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var folder in folders.OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        foreach (var folder in folders)
         {
             var segments = folder.Split('\\', StringSplitOptions.RemoveEmptyEntries);
             var parent = root;
@@ -54,15 +56,21 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
             }
         }
 
-        // The dialog shows the whole hierarchy expanded, unlike the folder tree of the main window.
-        foreach (var node in EnumerateNodes(Roots))
-        {
-            node.IsExpanded = true;
-        }
+        // Same as the folder tree of the main window: siblings are sorted by name, not by path.
+        FolderTreeRules.SortAllChildren(Roots);
+
+        // The tree opens collapsed, showing the top-level folders like the library folder tree. The
+        // path to the preselected folder is opened so that the current selection stays visible.
+        root.IsExpanded = true;
 
         var selected = initialFolder is null ? root : nodes.GetValueOrDefault(initialFolder) ?? root;
         SelectedNode = selected;
         selected.IsSelected = true;
+
+        if (!ReferenceEquals(selected, root))
+        {
+            FolderTreeRules.ExpandAncestors(Roots, selected);
+        }
     }
 
     public ObservableCollection<FolderNodeViewModel> Roots { get; } = [];
@@ -96,19 +104,6 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
         if (node.IsSelected)
         {
             SelectedNode = node;
-        }
-    }
-
-    private static IEnumerable<FolderNodeViewModel> EnumerateNodes(IEnumerable<FolderNodeViewModel> nodes)
-    {
-        foreach (var node in nodes)
-        {
-            yield return node;
-
-            foreach (var child in EnumerateNodes(node.Children))
-            {
-                yield return child;
-            }
         }
     }
 }

@@ -46,7 +46,7 @@ public partial class FolderTreeViewModel : ObservableObject
         var previousKind = SelectedNode?.LocationKind;
         var previousFolder = SelectedNode?.Folder;
         var hadSelection = SelectedNode is not null;
-        var expandedNodes = EnumerateNodes(Roots)
+        var expandedNodes = FolderTreeRules.Enumerate(Roots)
             .Where(node => node.IsExpanded)
             .Select(node => (node.LocationKind, node.Folder))
             .ToHashSet();
@@ -82,7 +82,7 @@ public partial class FolderTreeViewModel : ObservableObject
 
             // Folders are collapsed by default; only nodes the user had opened before the reload
             // are expanded again. The path to the selection is opened below.
-            foreach (var node in EnumerateNodes(Roots).Where(node => node.Children.Count > 0))
+            foreach (var node in FolderTreeRules.Enumerate(Roots).Where(node => node.Children.Count > 0))
             {
                 if (expandedNodes.Contains((node.LocationKind, node.Folder)))
                 {
@@ -103,7 +103,7 @@ public partial class FolderTreeViewModel : ObservableObject
 
             SelectedNode = selected;
             selected.IsSelected = true;
-            ExpandAncestors(selected);
+            FolderTreeRules.ExpandAncestors(Roots, selected);
         }
         finally
         {
@@ -152,14 +152,14 @@ public partial class FolderTreeViewModel : ObservableObject
 
         try
         {
-            foreach (var candidate in EnumerateNodes(Roots))
+            foreach (var candidate in FolderTreeRules.Enumerate(Roots))
             {
                 candidate.IsSelected = false;
             }
 
             SelectedNode = node;
             node.IsSelected = true;
-            ExpandAncestors(node);
+            FolderTreeRules.ExpandAncestors(Roots, node);
         }
         finally
         {
@@ -218,7 +218,7 @@ public partial class FolderTreeViewModel : ObservableObject
 
         var nodes = CreateNodes(counts, path => path.Split('\\')[^1], MediaLocationKind.Library);
 
-        foreach (var node in SortByName(
+        foreach (var node in FolderTreeRules.OrderByName(
                      nodes.Where(node => node.ParentPath is null).Select(node => node.Node)))
         {
             Roots.Add(node);
@@ -308,7 +308,7 @@ public partial class FolderTreeViewModel : ObservableObject
 
         foreach (var parent in created.Values)
         {
-            SortChildren(parent);
+            FolderTreeRules.SortChildren(parent);
         }
 
         return result;
@@ -342,67 +342,10 @@ public partial class FolderTreeViewModel : ObservableObject
         path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar)
             .TrimEnd(Path.DirectorySeparatorChar);
 
-    private static void SortChildren(FolderNodeViewModel parent)
-    {
-        if (parent.Children.Count < 2)
-        {
-            return;
-        }
-
-        var sorted = SortByName(parent.Children).ToList();
-
-        parent.Children.Clear();
-
-        foreach (var child in sorted)
-        {
-            parent.Children.Add(child);
-        }
-    }
-
-    /// <summary>Sibling folders are always listed alphabetically by their folder name.</summary>
-    private static IEnumerable<FolderNodeViewModel> SortByName(IEnumerable<FolderNodeViewModel> nodes) =>
-        nodes.OrderBy(node => node.Label, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(node => node.Label, StringComparer.Ordinal);
-
-    /// <summary>Opens every ancestor of <paramref name="target"/> so that the node is visible.</summary>
-    private void ExpandAncestors(FolderNodeViewModel target) => ExpandAncestors(Roots, target);
-
-    private static bool ExpandAncestors(IEnumerable<FolderNodeViewModel> nodes, FolderNodeViewModel target)
-    {
-        foreach (var node in nodes)
-        {
-            if (ReferenceEquals(node, target))
-            {
-                return true;
-            }
-
-            if (node.Children.Count > 0 && ExpandAncestors(node.Children, target))
-            {
-                node.IsExpanded = true;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private FolderNodeViewModel? FindNode(MediaLocationKind? locationKind, string? folder)
     {
-        return EnumerateNodes(Roots).FirstOrDefault(node =>
+        return FolderTreeRules.Enumerate(Roots).FirstOrDefault(node =>
             node.LocationKind == locationKind
             && string.Equals(node.Folder, folder, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static IEnumerable<FolderNodeViewModel> EnumerateNodes(IEnumerable<FolderNodeViewModel> nodes)
-    {
-        foreach (var node in nodes)
-        {
-            yield return node;
-
-            foreach (var child in EnumerateNodes(node.Children))
-            {
-                yield return child;
-            }
-        }
     }
 }
