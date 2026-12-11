@@ -23,6 +23,14 @@
                  FontWeight="SemiBold"
                  Foreground="{StaticResource TextSecondaryBrush}"
                  Text="预览 / 播放" />
+      <Button DockPanel.Dock="Right"
+              Margin="8,0,0,0"
+              Padding="8,3"
+              Command="{Binding ToggleAnimationCommand}"
+              Content="{Binding AnimationButtonText}"
+              Style="{StaticResource ToolbarButtonStyle}"
+              ToolTip="播放 / 暂停动图"
+              Visibility="{Binding IsAnimatedImage, Converter={StaticResource BoolToVisibility}}" />
       <TextBlock Margin="10,0,0,0"
                  VerticalAlignment="Center"
                  FontSize="11"

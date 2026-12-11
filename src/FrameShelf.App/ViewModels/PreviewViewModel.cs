@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -13,8 +14,9 @@ using SkiaSharp;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// The right-top panel: shows the selected image or plays the selected video.
-/// The public surface below is the contract with <see cref="MainViewModel"/> and the views and must not change.
+/// The right-top panel: shows the selected image, plays its frames when the image is animated, or
+/// plays the selected video. The public surface below is the contract with <see cref="MainViewModel"/>
+/// and the views and must not change.
 /// </summary>
 public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 {
@@ -23,10 +25,18 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private const int MinDecodePixels = 512;
     private const int DefaultVolume = 80;
 
+    /// <summary>Shortest delay the animation timer schedules; frames shorter than this are shown at once.</summary>
+    private static readonly TimeSpan MinAnimationDelay = TimeSpan.FromMilliseconds(10);
+
+    /// <summary>Longest delay the animation timer schedules; longer frame delays keep the last frame.</summary>
+    private static readonly TimeSpan MaxAnimationDelay = TimeSpan.FromSeconds(1);
+
     /// <summary>How many seconds the left and right arrow keys move the playback position.</summary>
     public const int SeekStepSeconds = 5;
 
     private readonly DispatcherTimer _playbackTimer;
+    private readonly DispatcherTimer _animationTimer;
+    private readonly Stopwatch _animationClock = new();
     private readonly IThumbnailService _thumbnailService;
 
     private Library? _library;
@@ -35,6 +45,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     private SKBitmap? _image;
     private bool _imageIsThumbnail;
+    private AnimatedImage? _animation;
+    private int _animationFrame;
     private LibVLC? _libVlc;
     private MediaPlayer? _player;
     private Media? _media;
@@ -58,6 +70,13 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         };
 
         _playbackTimer.Tick += OnPlaybackTick;
+
+        _animationTimer = new DispatcherTimer(DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(AnimatedImage.ShortFrameMilliseconds)
+        };
+
+        _animationTimer.Tick += OnAnimationTick;
     }
 
     /// <summary>Raised when the image or its transform changed and the surface has to repaint.</summary>
@@ -84,9 +103,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     /// <summary>True while nothing is selected.</summary>
     public bool ShowHint => _record is null;
 
+    /// <summary>True while an animated image is shown and its frames can be played.</summary>
+    public bool IsAnimatedImage => _animation is not null;
+
     public string HintText => "在中间选择一个图片或视频以预览。";
 
-    /// <summary>The decoded image, owned by this view model.</summary>
+    /// <summary>The decoded image or the current frame of an animated image, owned by this view model.</summary>
     public SKBitmap? Image => _image;
 
     /// <summary>Width of the image after applying its encoded orientation.</summary>
@@ -113,6 +135,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     /// <summary>Label of the play / pause button.</summary>
     public string PlayButtonText => IsPlaying ? "暂停" : "播放";
 
+    /// <summary>Label of the button that plays or pauses an animated image.</summary>
+    public string AnimationButtonText => IsAnimationPlaying ? "暂停动图" : "播放动图";
+
     /// <summary>Set by the view while the user drags the seek slider.</summary>
     public bool IsSeeking { get; set; }
 
@@ -125,6 +150,10 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isPlaying;
+
+    /// <summary>True while the frames of an animated image are being played.</summary>
+    [ObservableProperty]
+    private bool _isAnimationPlaying;
 
     [ObservableProperty]
     private bool _isMuted;
@@ -172,6 +201,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         CancelLoad();
         StopPlayback();
+        StopAnimation();
         ClearImage();
         ShowVideo = false;
         Message = null;
@@ -396,6 +426,25 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleMute() => IsMuted = !IsMuted;
 
+    /// <summary>Pauses or resumes the animation of the shown image.</summary>
+    [RelayCommand]
+    private void ToggleAnimation()
+    {
+        if (_animation is null)
+        {
+            return;
+        }
+
+        if (IsAnimationPlaying)
+        {
+            PauseAnimation();
+        }
+        else
+        {
+            PlayAnimation(restart: false);
+        }
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
@@ -408,7 +457,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         CancelLoad();
         StopPlayback();
+        StopAnimation();
         _playbackTimer.Tick -= OnPlaybackTick;
+        _animationTimer.Tick -= OnAnimationTick;
 
         ClearImage();
 
@@ -447,6 +498,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     partial void OnIsPlayingChanged(bool value) =>
         OnPropertyChanged(nameof(PlayButtonText));
 
+    partial void OnIsAnimationPlayingChanged(bool value) =>
+        OnPropertyChanged(nameof(AnimationButtonText));
+
     partial void OnShowVideoChanged(bool value)
     {
         OnPropertyChanged(nameof(ShowImage));
@@ -478,11 +532,33 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         try
         {
             var maxPixels = GetDecodeLimit();
+
+            // Animated images are decoded into frames and played; the still image path below only
+            // sees files that turned out to have a single frame.
+            if (MediaFormats.SupportsAnimation(path))
+            {
+                var animation = await Task.Run(
+                    () => AnimatedImageLoader.Load(path, maxPixels, cancellation.Token),
+                    cancellation.Token);
+
+                if (!IsCurrentLoad(cancellation))
+                {
+                    animation?.Dispose();
+                    return;
+                }
+
+                if (animation is not null)
+                {
+                    ShowAnimation(animation);
+                    return;
+                }
+            }
+
             var (bitmap, origin) = await Task.Run(
                 () => SkiaImageLoader.Load(path, maxPixels),
                 cancellation.Token);
 
-            if (cancellation.IsCancellationRequested || _disposed || !ReferenceEquals(cancellation, _loadCancellation))
+            if (!IsCurrentLoad(cancellation))
             {
                 bitmap?.Dispose();
                 return;
@@ -519,6 +595,135 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
             cancellation.Dispose();
         }
+    }
+
+    /// <summary>Shows the first frame of an animated image and starts playing it.</summary>
+    private void ShowAnimation(AnimatedImage animation)
+    {
+        _animation = animation;
+        _animationFrame = 0;
+        _image = animation.Frames[0];
+        _imageIsThumbnail = false;
+        (DisplayWidth, DisplayHeight, Orientation) = GetOrientation(
+            _image.Width,
+            _image.Height,
+            animation.Origin);
+        Zoom = 1;
+        OffsetX = 0;
+        OffsetY = 0;
+
+        OnPropertyChanged(nameof(IsAnimatedImage));
+        ImageChanged?.Invoke();
+        PlayAnimation(restart: true);
+    }
+
+    /// <summary>Starts or resumes the frame timer; a restart begins at the first frame again.</summary>
+    private void PlayAnimation(bool restart)
+    {
+        var animation = _animation;
+
+        if (animation is null)
+        {
+            return;
+        }
+
+        if (restart || animation.GetFrameIndex(_animationClock.Elapsed) < 0)
+        {
+            // A finished animation starts over from its first frame.
+            _animationClock.Restart();
+            _animationFrame = 0;
+            _image = animation.Frames[0];
+            ImageChanged?.Invoke();
+        }
+        else
+        {
+            _animationClock.Start();
+        }
+
+        _animationTimer.Interval = GetAnimationDelay();
+        _animationTimer.Start();
+        IsAnimationPlaying = true;
+    }
+
+    private void PauseAnimation()
+    {
+        _animationTimer.Stop();
+        _animationClock.Stop();
+        IsAnimationPlaying = false;
+    }
+
+    /// <summary>Stops the animation timer and releases the decoded frames.</summary>
+    private void StopAnimation()
+    {
+        _animationTimer.Stop();
+        _animationClock.Reset();
+        IsAnimationPlaying = false;
+
+        var animation = _animation;
+
+        if (animation is null)
+        {
+            return;
+        }
+
+        _animation = null;
+        _animationFrame = 0;
+        _image = null;              // the shown frame belongs to the animation
+        animation.Dispose();
+        OnPropertyChanged(nameof(IsAnimatedImage));
+    }
+
+    private void OnAnimationTick(object? sender, EventArgs e)
+    {
+        var animation = _animation;
+
+        if (animation is null || _disposed)
+        {
+            _animationTimer.Stop();
+            return;
+        }
+
+        var elapsed = _animationClock.Elapsed;
+        var frame = animation.GetFrameIndex(elapsed);
+
+        if (frame < 0)
+        {
+            // The last frame stays visible once a finite animation has played all of its passes.
+            _animationTimer.Stop();
+            _animationClock.Stop();
+            IsAnimationPlaying = false;
+            return;
+        }
+
+        if (frame != _animationFrame)
+        {
+            _animationFrame = frame;
+            _image = animation.Frames[frame];
+            ImageChanged?.Invoke();
+        }
+
+        _animationTimer.Interval = GetAnimationDelay();
+    }
+
+    /// <summary>Time left until the shown frame ends, clamped to the timer limits.</summary>
+    private TimeSpan GetAnimationDelay()
+    {
+        var animation = _animation;
+
+        if (animation is null || animation.CycleDuration <= TimeSpan.Zero)
+        {
+            return MaxAnimationDelay;
+        }
+
+        var position = TimeSpan.FromTicks(_animationClock.Elapsed.Ticks % animation.CycleDuration.Ticks);
+        var delay = animation.GetFrameStart(_animationFrame + 1) - position;
+
+        if (delay < MinAnimationDelay)
+        {
+            return MinAnimationDelay;
+        }
+
+        return delay > MaxAnimationDelay ? MaxAnimationDelay : delay;
     }
 
     /// <summary>
@@ -704,13 +909,19 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         _image = null;
         _imageIsThumbnail = false;
 
-        if (image is not null)
+        // While an animation is shown the bitmap belongs to it and is released with its frames.
+        if (image is not null && _animation is null)
         {
             image.Dispose();
         }
 
         ImageChanged?.Invoke();
     }
+
+    private bool IsCurrentLoad(CancellationTokenSource cancellation) =>
+        !cancellation.IsCancellationRequested
+        && !_disposed
+        && ReferenceEquals(cancellation, _loadCancellation);
 
     private void CancelLoad()
     {

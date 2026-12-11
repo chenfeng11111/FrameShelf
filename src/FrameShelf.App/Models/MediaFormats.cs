@@ -19,6 +19,15 @@ public static class MediaFormats
         ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".ogv"
     };
 
+    /// <summary>
+    /// Image formats that can contain more than one frame. The preview plays them frame by frame
+    /// instead of showing only the first frame.
+    /// </summary>
+    public static IReadOnlySet<string> AnimatedImageExtensions { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".gif", ".webp", ".png", ".avif"
+    };
+
     /// <summary>Returns the media kind for a path, or null when the extension is not supported.</summary>
     public static MediaKind? GetKind(string filePath)
     {
@@ -31,6 +40,10 @@ public static class MediaFormats
 
         return VideoExtensions.Contains(extension) ? MediaKind.Video : null;
     }
+
+    /// <summary>Returns true when the file is an image format that may contain animation.</summary>
+    public static bool SupportsAnimation(string filePath) =>
+        AnimatedImageExtensions.Contains(Path.GetExtension(filePath));
 
     /// <summary>Builds the filter string for <c>Microsoft.Win32.OpenFileDialog</c>.</summary>
     public static string BuildOpenFileFilter()
