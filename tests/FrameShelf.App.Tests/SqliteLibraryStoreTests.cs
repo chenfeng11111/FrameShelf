@@ -352,6 +352,56 @@ public sealed class SqliteLibraryStoreTests
     }
 
     [Fact]
+    public async Task RemoveMediaInFolderDeletesTheFolderAndItsSubfoldersOnly()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var referencedPath = workspace.Combine("外部", "ref.jpg");
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library("root.jpg", "root.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "2024", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("旅行2", "c.jpg"), "c.jpg"),
+            TestRecords.Referenced(referencedPath)
+        ]);
+
+        var removedIds = await store.RemoveMediaInFolderAsync("旅行");
+
+        Assert.Equal([inserted[1].Id, inserted[2].Id], removedIds.Order());
+
+        var remaining = await store.QueryMediaAsync(new MediaQuery());
+        Assert.Equal(
+            new[] { "root.jpg", Path.Combine("旅行2", "c.jpg"), referencedPath }
+                .OrderBy(path => path, StringComparer.Ordinal),
+            remaining.Select(record => record.StoredPath).OrderBy(path => path, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task RemoveMediaInFolderTreatsWildcardCharactersLiterally()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("100%_a", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("100%_ab", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("100%_a", "子", "c.jpg"), "c.jpg")
+        ]);
+
+        var removedIds = await store.RemoveMediaInFolderAsync("100%_a");
+
+        Assert.Equal(2, removedIds.Count);
+        Assert.Equal(
+            [Path.Combine("100%_ab", "b.jpg")],
+            (await store.QueryMediaAsync(new MediaQuery())).Select(record => record.StoredPath));
+    }
+
+    [Fact]
     public async Task TagsCanBeCreatedRenamedAndDeleted()
     {
         using var workspace = new TempDirectory();

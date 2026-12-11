@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Data.Common;
 using System.Diagnostics;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -48,6 +49,13 @@ public partial class MainViewModel : ObservableObject
         Preview = new PreviewViewModel(services);
 
         FolderTree.Initialize(OnFolderSelected);
+        FolderTree.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FolderTreeViewModel.SelectedNode))
+            {
+                DeleteFolderCommand.NotifyCanExecuteChanged();
+            }
+        };
 
         Browse.SelectionChanged += OnBrowseSelectionChanged;
         Browse.OpenRequested += OnBrowseOpenRequested;
@@ -352,6 +360,65 @@ public partial class MainViewModel : ObservableObject
         {
             SetStatus(exception.Message);
             _dialogs.ShowError(exception.Message, "新建文件夹");
+        }
+    }
+
+    /// <summary>Deletes the selected library folder together with everything inside it.</summary>
+    [RelayCommand(CanExecute = nameof(CanDeleteFolder))]
+    private async Task DeleteFolderAsync()
+    {
+        var library = _currentLibrary;
+        var store = _store;
+        var node = FolderTree.SelectedNode;
+
+        if (library is null
+            || store is null
+            || IsBusy
+            || node is not { LocationKind: MediaLocationKind.Library, Folder.Length: > 0 })
+        {
+            return;
+        }
+
+        var folder = node.Folder;
+
+        var confirmed = _dialogs.Confirm(
+            $"确定要删除文件夹“{folder}”吗？\n其中的所有文件和子文件夹（共 {node.Count} 项媒体）都会被移入回收站。",
+            "删除文件夹");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        // The preview may hold a file open; stop it before the folder is deleted.
+        Preview.Stop();
+        IsBusy = true;
+        SetStatus($"正在删除文件夹“{folder}”…");
+
+        try
+        {
+            var removedCount = await _libraryOrganizer.DeleteFolderAsync(library, store, folder);
+
+            await ReloadAllAsync(preserveSelection: false);
+            SelectParentFolder(folder);
+            SetStatus($"已删除文件夹“{folder}”，同时移出 {removedCount} 项媒体。");
+        }
+        catch (Exception exception) when (exception is ArgumentException
+            or DirectoryNotFoundException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException
+            or NotSupportedException
+            or DbException)
+        {
+            // Files may already be gone even though the records could not be removed; refresh the views.
+            await ReloadAllAsync();
+            SetStatus($"删除文件夹失败：{exception.Message}");
+            _dialogs.ShowError($"删除文件夹失败：{exception.Message}", "删除文件夹");
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 
@@ -763,6 +830,21 @@ public partial class MainViewModel : ObservableObject
     private void OnFolderSelected(MediaLocationKind? locationKind, string? folder) =>
         Browse.SetFolderFilter(locationKind, folder);
 
+    /// <summary>Selects the folder that contained a deleted folder, or the root for a top-level folder.</summary>
+    private void SelectParentFolder(string folder)
+    {
+        var parent = Path.GetDirectoryName(folder);
+
+        if (string.IsNullOrEmpty(parent))
+        {
+            FolderTree.SelectRoot();
+        }
+        else
+        {
+            FolderTree.SelectLibraryFolder(parent);
+        }
+    }
+
     private void OnBrowseSelectionChanged(object? sender, EventArgs e)
     {
         var selected = Browse.SelectedItems;
@@ -892,12 +974,18 @@ public partial class MainViewModel : ObservableObject
 
     private bool CanUseLibrary() => HasLibrary;
 
+    /// <summary>Only a real folder inside the library can be deleted, not the root or "外部引用".</summary>
+    private bool CanDeleteFolder() =>
+        HasLibrary
+        && FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library, Folder.Length: > 0 };
+
     partial void OnHasLibraryChanged(bool value)
     {
         OnPropertyChanged(nameof(IsLibraryEmpty));
         ImportCommand.NotifyCanExecuteChanged();
         RefreshCommand.NotifyCanExecuteChanged();
         CreateFolderCommand.NotifyCanExecuteChanged();
+        DeleteFolderCommand.NotifyCanExecuteChanged();
         MoveSelectedCommand.NotifyCanExecuteChanged();
         RemoveSelectedCommand.NotifyCanExecuteChanged();
     }

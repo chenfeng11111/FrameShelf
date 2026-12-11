@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Globalization;
 using System.IO;
 using FrameShelf.App.Models;
+using Microsoft.VisualBasic.FileIO;
 
 namespace FrameShelf.App.Services;
 
@@ -12,6 +13,21 @@ namespace FrameShelf.App.Services;
 public sealed class LibraryOrganizer : ILibraryOrganizer
 {
     private const int MaxFolderNameLength = 100;
+
+    private readonly Action<string> _deleteDirectory;
+
+    /// <summary>Creates an organizer that sends deleted folders to the Recycle Bin.</summary>
+    public LibraryOrganizer()
+        : this(static path => FileSystem.DeleteDirectory(
+            path,
+            UIOption.OnlyErrorDialogs,
+            RecycleOption.SendToRecycleBin))
+    {
+    }
+
+    /// <summary>Creates an organizer that removes folders with <paramref name="deleteDirectory"/>. Intended for tests.</summary>
+    internal LibraryOrganizer(Action<string> deleteDirectory) =>
+        _deleteDirectory = deleteDirectory ?? throw new ArgumentNullException(nameof(deleteDirectory));
 
     /// <inheritdoc />
     public IReadOnlyList<string> GetFolders(Library library)
@@ -207,6 +223,83 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             FailedCount = failed,
             Errors = errors
         };
+    }
+
+    /// <inheritdoc />
+    public async Task<int> DeleteFolderAsync(
+        Library library,
+        ILibraryStore store,
+        string folder,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(library);
+        ArgumentNullException.ThrowIfNull(store);
+
+        var target = (folder ?? string.Empty).Trim();
+
+        if (target.Length == 0)
+        {
+            throw new ArgumentException("请选择要删除的文件夹。", nameof(folder));
+        }
+
+        var fullPath = Path.GetFullPath(Path.Combine(library.RootPath, target));
+
+        if (!library.TryGetRelativePath(fullPath, out var relative)
+            || relative == "."
+            || !library.ContainsFolder(fullPath))
+        {
+            throw new ArgumentException("目标文件夹不在资源库内。", nameof(folder));
+        }
+
+        if (!Directory.Exists(fullPath))
+        {
+            throw new DirectoryNotFoundException("文件夹不存在。");
+        }
+
+        // The folder goes first: records that cannot be removed afterwards stay visible as lost
+        // entries, while removing the records first would leave files on disk that are no longer
+        // part of the library.
+        await Task.Run(() => DeleteDirectory(fullPath), cancellationToken).ConfigureAwait(false);
+
+        var removedIds = await store.RemoveMediaInFolderAsync(relative, cancellationToken).ConfigureAwait(false);
+        DeleteThumbnails(library, removedIds);
+
+        return removedIds.Count;
+    }
+
+    private void DeleteDirectory(string fullPath)
+    {
+        try
+        {
+            _deleteDirectory(fullPath);
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            throw new InvalidOperationException(
+                $"无法删除文件夹“{Path.GetFileName(fullPath)}”：{exception.Message}。请确认其中的文件没有被其他程序占用。",
+                exception);
+        }
+    }
+
+    private static void DeleteThumbnails(Library library, IReadOnlyList<long> mediaIds)
+    {
+        foreach (var id in mediaIds)
+        {
+            var thumbnailPath = Path.Combine(
+                library.ThumbnailDirectory,
+                id.ToString(CultureInfo.InvariantCulture) + ".jpg");
+
+            try
+            {
+                File.Delete(thumbnailPath);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A thumbnail that stays behind is only unused cache.
+            }
+        }
     }
 
     private static void ValidateName(string name)

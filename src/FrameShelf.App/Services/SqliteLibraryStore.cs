@@ -326,6 +326,37 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<long>> RemoveMediaInFolderAsync(
+        string folder,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM media
+            WHERE location_kind = 0
+              AND (folder = @folder OR folder LIKE @folderPrefix ESCAPE '\')
+            RETURNING id;
+            """;
+        command.Parameters.AddWithValue("@folder", folder);
+        command.Parameters.AddWithValue("@folderPrefix", EscapeLike(folder + "\\") + "%");
+
+        var removedIds = new List<long>();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            removedIds.Add(reader.GetInt64(0));
+        }
+
+        return removedIds;
+    }
+
+    /// <inheritdoc />
     public async Task UpdateFileStateAsync(
         long mediaId,
         long sizeBytes,

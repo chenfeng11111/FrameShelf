@@ -14,23 +14,42 @@
     </Grid.RowDefinitions>
 
     <Grid Margin="12,10,12,8">
-      <TextBlock VerticalAlignment="Center"
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Grid.Column="0"
+                 VerticalAlignment="Center"
                  FontSize="12"
                  FontWeight="SemiBold"
                  Foreground="{StaticResource TextSecondaryBrush}"
-                 Text="资源库文件夹" />
-      <Button HorizontalAlignment="Right"
-              VerticalAlignment="Center"
-              Padding="8,3"
-              Command="{Binding DataContext.CreateFolderCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
-              Content="新建文件夹"
-              FontSize="11"
-              ToolTip="在选中的文件夹（或资源库根目录）下新建子文件夹" />
+                 Text="资源库文件夹"
+                 TextTrimming="CharacterEllipsis" />
+      <StackPanel Grid.Column="1"
+                  VerticalAlignment="Center"
+                  Orientation="Horizontal">
+        <Button Margin="0,0,6,0"
+                Padding="8,3"
+                Command="{Binding DataContext.CreateFolderCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                Content="新建文件夹"
+                FontSize="11"
+                ToolTip="在选中的文件夹（或资源库根目录）下新建子文件夹" />
+        <Button Padding="8,3"
+                Command="{Binding DataContext.DeleteFolderCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                Content="删除文件夹"
+                FontSize="11"
+                Style="{StaticResource DangerButtonStyle}"
+                ToolTip="删除选中的文件夹及其中的所有文件和子文件夹（Delete）" />
+      </StackPanel>
     </Grid>
 
     <TreeView Grid.Row="1"
               Margin="6,0,6,8"
               ItemsSource="{Binding Roots}">
+      <TreeView.InputBindings>
+        <KeyBinding Key="Delete"
+                    Command="{Binding DataContext.DeleteFolderCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
+      </TreeView.InputBindings>
       <TreeView.ItemTemplate>
         <HierarchicalDataTemplate DataType="{x:Type vm:FolderNodeViewModel}"
                                   ItemsSource="{Binding Children}">

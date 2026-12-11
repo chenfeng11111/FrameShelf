@@ -8,6 +8,19 @@ public sealed class LibraryOrganizerTests
 {
     private readonly LibraryOrganizer _organizer = new();
 
+    /// <summary>An organizer that deletes folders permanently and records the paths it was asked to delete.</summary>
+    private static (LibraryOrganizer Organizer, List<string> Deleted) CreateRecordingOrganizer()
+    {
+        var deleted = new List<string>();
+        var organizer = new LibraryOrganizer(path =>
+        {
+            deleted.Add(path);
+            Directory.Delete(path, recursive: true);
+        });
+
+        return (organizer, deleted);
+    }
+
     [Fact]
     public async Task GetFoldersListsNestedAndEmptyFoldersButNotTheDataDirectory()
     {
@@ -281,5 +294,99 @@ public sealed class LibraryOrganizerTests
             LocationKind = MediaLocationKind.Library,
             Folder = "照片"
         }));
+    }
+
+    [Fact]
+    public async Task DeleteFolderRemovesTheFolderItsContentsAndTheRecords()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "旅行", "2024", "b.jpg"), "b");
+        workspace.CreateFile(Path.Combine("Library", "旅行", "2024", "笔记.txt"), "not imported");
+        workspace.CreateFile(Path.Combine("Library", "旅行2", "c.jpg"), "c");
+        var referencedPath = workspace.CreateFile(Path.Combine("外部", "ref.jpg"), "referenced");
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "2024", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "2024", "gone.jpg"), "gone.jpg"),
+            TestRecords.Library(Path.Combine("旅行2", "c.jpg"), "c.jpg"),
+            TestRecords.Referenced(referencedPath)
+        ]);
+
+        var removedThumbnail = workspace.CreateFile(
+            Path.Combine("Library", Library.DataDirectoryName, Library.ThumbnailDirectoryName, inserted[0].Id + ".jpg"),
+            "thumbnail");
+        var keptThumbnail = workspace.CreateFile(
+            Path.Combine("Library", Library.DataDirectoryName, Library.ThumbnailDirectoryName, inserted[3].Id + ".jpg"),
+            "thumbnail");
+
+        var (organizer, deleted) = CreateRecordingOrganizer();
+
+        var removedCount = await organizer.DeleteFolderAsync(library, store, "旅行");
+
+        Assert.Equal(3, removedCount);
+        Assert.Equal(Path.Combine(library.RootPath, "旅行"), Assert.Single(deleted));
+
+        // The folder and everything inside it is gone, including files that were never imported.
+        Assert.False(Directory.Exists(Path.Combine(library.RootPath, "旅行")));
+        Assert.True(File.Exists(Path.Combine(library.RootPath, "旅行2", "c.jpg")));
+        Assert.True(File.Exists(referencedPath));
+        Assert.False(File.Exists(removedThumbnail));
+        Assert.True(File.Exists(keptThumbnail));
+
+        var remaining = await store.QueryMediaAsync(new MediaQuery());
+        var remainingPaths = remaining.Select(record => record.StoredPath).ToList();
+
+        Assert.Equal(2, remaining.Count);
+        Assert.Contains(Path.Combine("旅行2", "c.jpg"), remainingPaths);
+        Assert.Contains(referencedPath, remainingPaths);
+    }
+
+    [Fact]
+    public async Task DeleteFolderKeepsTheRecordsWhenTheFolderCannotBeDeleted()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "a");
+        await store.AddMediaAsync([TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg")]);
+
+        var organizer = new LibraryOrganizer(_ => throw new IOException("文件正被占用。"));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => organizer.DeleteFolderAsync(library, store, "旅行"));
+
+        Assert.Contains("文件正被占用。", exception.Message, StringComparison.Ordinal);
+        Assert.True(Directory.Exists(Path.Combine(library.RootPath, "旅行")));
+        Assert.Single(await store.QueryMediaAsync(new MediaQuery()));
+    }
+
+    [Fact]
+    public async Task DeleteFolderRejectsTheLibraryRootAndFoldersOutsideTheLibrary()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var (organizer, deleted) = CreateRecordingOrganizer();
+
+        foreach (var folder in new[] { string.Empty, "   ", ".", "..", Library.DataDirectoryName })
+        {
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => organizer.DeleteFolderAsync(library, store, folder));
+        }
+
+        await Assert.ThrowsAsync<DirectoryNotFoundException>(
+            () => organizer.DeleteFolderAsync(library, store, "不存在的文件夹"));
+
+        Assert.Empty(deleted);
+        Assert.True(Directory.Exists(library.RootPath));
+        Assert.True(Directory.Exists(library.DataDirectory));
     }
 }

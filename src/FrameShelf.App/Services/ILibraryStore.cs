@@ -24,6 +24,14 @@ public interface ILibraryStore : IDisposable
 
     Task RemoveMediaAsync(IReadOnlyList<long> mediaIds, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Deletes the records of every library file in <paramref name="folder"/> and in its subfolders
+    /// and returns the ids of the deleted records. Referenced files are never touched.
+    /// </summary>
+    Task<IReadOnlyList<long>> RemoveMediaInFolderAsync(
+        string folder,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Updates the recorded file size and last write time of a media item.</summary>
     Task UpdateFileStateAsync(
         long mediaId,

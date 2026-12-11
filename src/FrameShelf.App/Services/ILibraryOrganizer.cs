@@ -33,4 +33,15 @@ public interface ILibraryOrganizer
         IReadOnlyList<MediaRecord> records,
         string? targetFolder,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes a library folder with everything inside it — files and subfolders — and removes the
+    /// records of the media it contained. Referenced files are never touched. Returns the number of
+    /// removed records.
+    /// </summary>
+    Task<int> DeleteFolderAsync(
+        Library library,
+        ILibraryStore store,
+        string folder,
+        CancellationToken cancellationToken = default);
 }
