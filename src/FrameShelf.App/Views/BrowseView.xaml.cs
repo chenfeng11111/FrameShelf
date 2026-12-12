@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using FrameShelf.App.ViewModels;
 
@@ -8,7 +9,13 @@ namespace FrameShelf.App.Views;
 
 public partial class BrowseView : UserControl
 {
+    /// <summary>WPF reports one wheel notch as 120 units of <see cref="MouseWheelEventArgs.Delta"/>.</summary>
+    private const int WheelDeltaPerRow = 120;
+
     private BrowseViewModel? _browse;
+
+    /// <summary>Wheel delta that has not been turned into a row yet, between -119 and 119.</summary>
+    private int _wheelDelta;
 
     /// <summary>External paths of the drag that is currently over the list.</summary>
     private IReadOnlyList<string> _droppedPaths = [];
@@ -128,21 +135,93 @@ public partial class BrowseView : UserControl
 
     private void RowList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_browse is null || (Keyboard.Modifiers & ModifierKeys.Control) == 0)
+        if (_browse is null)
         {
             return;
         }
 
-        if (e.Delta > 0)
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
         {
-            _browse.ZoomIn();
-        }
-        else
-        {
-            _browse.ZoomOut();
+            if (e.Delta > 0)
+            {
+                _browse.ZoomIn();
+            }
+            else
+            {
+                _browse.ZoomOut();
+            }
+
+            e.Handled = true;
+            return;
         }
 
+        // The default list step is SystemParameters.WheelScrollLines, three rows on a default
+        // Windows install. The grid moves exactly one row per notch instead, so the wheel always
+        // lands on a row boundary.
+        ScrollRows(e.Delta);
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// Scrolls the row list by whole rows. One notch is 120 units, while precision touchpads send
+    /// smaller deltas in quick succession: the remainder is carried between events so a fast flick
+    /// still moves proportionally, and a direction change starts from zero rather than spending
+    /// the leftover delta the other way.
+    /// </summary>
+    private void ScrollRows(int delta)
+    {
+        if (Math.Sign(delta) != Math.Sign(_wheelDelta))
+        {
+            _wheelDelta = 0;
+        }
+
+        _wheelDelta += delta;
+
+        var rows = _wheelDelta / WheelDeltaPerRow;
+
+        if (rows == 0)
+        {
+            return;
+        }
+
+        _wheelDelta -= rows * WheelDeltaPerRow;
+
+        if (FindScrollViewer(RowList) is not { } scrollViewer)
+        {
+            return;
+        }
+
+        // CanContentScroll is on, so VerticalOffset counts rows and ScrollableHeight is the index of
+        // the last scrollable row.
+        var offset = Math.Clamp(
+            scrollViewer.VerticalOffset + rows,
+            0,
+            scrollViewer.ScrollableHeight);
+
+        if (offset != scrollViewer.VerticalOffset)
+        {
+            scrollViewer.ScrollToVerticalOffset(offset);
+        }
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+
+            if (child is ScrollViewer viewer)
+            {
+                return viewer;
+            }
+
+            if (FindScrollViewer(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     private void Card_Loaded(object sender, RoutedEventArgs e)
