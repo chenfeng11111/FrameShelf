@@ -35,6 +35,7 @@ public sealed class MetadataIndexRulesTests
     [InlineData(MediaSortField.LastWriteTime)]
     [InlineData(MediaSortField.Rating)]
     [InlineData(MediaSortField.ImportedAt)]
+    [InlineData(MediaSortField.Random)]
     public void OtherSortsReadNothing(MediaSortField sortField) =>
         Assert.Null(MetadataIndexRules.ResolveScope(sortField, MediaLocationKind.Library, "clips"));
 

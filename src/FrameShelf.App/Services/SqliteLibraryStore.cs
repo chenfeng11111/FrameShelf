@@ -241,13 +241,24 @@ public sealed class SqliteLibraryStore : ILibraryStore
         using var command = connection.CreateCommand();
 
         var where = BuildFilter(query, command);
-        var sortColumn = SortColumns[query.SortField];
-        var direction = query.SortDirection == SortDirection.Descending ? "DESC" : "ASC";
-        var join = query.SortField == MediaSortField.Duration ? MetadataJoin : string.Empty;
 
-        command.CommandText =
-            $"SELECT {MediaColumns} FROM media{join} {where} " +
-            $"ORDER BY {sortColumn} {direction}, file_name ASC, id ASC;";
+        if (query.SortField == MediaSortField.Random)
+        {
+            // The database cannot shuffle with a seed, so the rows come back in a stable order and
+            // the permutation is applied below: the same seed has to keep the cards in place when
+            // the list is reloaded for a reason other than a new shuffle.
+            command.CommandText = $"SELECT {MediaColumns} FROM media {where} ORDER BY media.id ASC;";
+        }
+        else
+        {
+            var sortColumn = SortColumns[query.SortField];
+            var direction = query.SortDirection == SortDirection.Descending ? "DESC" : "ASC";
+            var join = query.SortField == MediaSortField.Duration ? MetadataJoin : string.Empty;
+
+            command.CommandText =
+                $"SELECT {MediaColumns} FROM media{join} {where} " +
+                $"ORDER BY {sortColumn} {direction}, file_name ASC, id ASC;";
+        }
 
         var records = new List<MediaRecord>();
 
@@ -258,7 +269,25 @@ public sealed class SqliteLibraryStore : ILibraryStore
             records.Add(ReadMediaRecord(reader));
         }
 
+        if (query.SortField == MediaSortField.Random)
+        {
+            // Reversing a shuffle is another shuffle, so the direction does not apply here.
+            Shuffle(records, query.RandomSeed);
+        }
+
         return records;
+    }
+
+    /// <summary>Shuffles in place with Fisher-Yates; the same seed always gives the same order.</summary>
+    private static void Shuffle(IList<MediaRecord> records, int seed)
+    {
+        var random = new Random(seed);
+
+        for (var index = records.Count - 1; index > 0; index--)
+        {
+            var other = random.Next(index + 1);
+            (records[index], records[other]) = (records[other], records[index]);
+        }
     }
 
     /// <inheritdoc />

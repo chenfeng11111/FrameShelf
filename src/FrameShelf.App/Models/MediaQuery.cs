@@ -10,7 +10,13 @@ public enum MediaSortField
 
     LastWriteTime,
     Rating,
-    ImportedAt
+    ImportedAt,
+
+    /// <summary>
+    /// A shuffled order. <see cref="MediaQuery.RandomSeed"/> decides the permutation, so the list
+    /// only moves when a new seed asks for another shuffle.
+    /// </summary>
+    Random
 }
 
 public enum SortDirection
@@ -66,4 +72,12 @@ public sealed class MediaQuery
     public MediaSortField SortField { get; init; } = MediaSortField.FileName;
 
     public SortDirection SortDirection { get; init; } = SortDirection.Ascending;
+
+    /// <summary>
+    /// Seed of the shuffled order of <see cref="MediaSortField.Random"/>. The same seed always
+    /// produces the same order, so a reload that is not a new shuffle — a rename, a tag change, a
+    /// keystroke in the search box — leaves the cards where they are. Changing the seed asks for a
+    /// different shuffle.
+    /// </summary>
+    public int RandomSeed { get; init; }
 }

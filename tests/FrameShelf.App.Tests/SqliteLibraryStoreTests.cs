@@ -314,6 +314,51 @@ public sealed class SqliteLibraryStoreTests
     }
 
     [Fact]
+    public async Task RandomSortRepeatsTheOrderOfTheSameSeedAndMovesForAnotherSeed()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+            Enumerable.Range(1, 40)
+                .Select(index => TestRecords.Library($"file{index:D2}.jpg", $"file{index:D2}.jpg"))
+                .ToList());
+
+        var first = await NamesAsync(seed: 7);
+        var second = await NamesAsync(seed: 7);
+        var other = await NamesAsync(seed: 8);
+
+        // The same seed has to reproduce the order exactly: a reload that was not asked for as a
+        // new shuffle must not move the cards around.
+        Assert.Equal(first, second);
+        Assert.NotEqual(first, other);
+        Assert.Equal(first.Order(), other.Order());
+        Assert.NotEqual(Enumerable.Range(1, 40).Select(index => $"file{index:D2}.jpg"), first);
+
+        // Reversing a shuffle would still be a shuffle, so the direction is not part of the query.
+        var descending = await store.QueryMediaAsync(new MediaQuery
+        {
+            SortField = MediaSortField.Random,
+            SortDirection = SortDirection.Descending,
+            RandomSeed = 7
+        });
+
+        Assert.Equal(first, descending.Select(record => record.FileName));
+
+        async Task<string[]> NamesAsync(int seed)
+        {
+            var records = await store.QueryMediaAsync(new MediaQuery
+            {
+                SortField = MediaSortField.Random,
+                RandomSeed = seed
+            });
+
+            return records.Select(record => record.FileName).ToArray();
+        }
+    }
+
+    [Fact]
     public async Task DurationSortTreatsNonVideoFilesAsZero()
     {
         using var workspace = new TempDirectory();

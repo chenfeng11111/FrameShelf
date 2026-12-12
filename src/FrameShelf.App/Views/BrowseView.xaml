@@ -90,11 +90,19 @@
                     SelectedItem="{Binding SelectedSort, Mode=TwoWay}"
                     ToolTip="排序方式" />
 
-          <CheckBox Margin="0,0,10,0"
+          <CheckBox Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Content="降序"
                     IsChecked="{Binding IsDescending, Mode=TwoWay}"
-                    ToolTip="按所选字段降序排列" />
+                    IsEnabled="{Binding IsRandomSort, Converter={StaticResource InverseBool}}"
+                    ToolTip="按所选字段降序排列（随机排序不使用方向）" />
+
+          <Button AutomationProperties.AutomationId="ShuffleButton"
+                  AutomationProperties.Name="随机排序"
+                  Margin="0,0,10,0"
+                  Command="{Binding ShuffleCommand}"
+                  Content="随机"
+                  ToolTip="随机排序：每点一次换一种顺序" />
 
           <ComboBox AutomationProperties.AutomationId="RatingBox"
                     Width="116"

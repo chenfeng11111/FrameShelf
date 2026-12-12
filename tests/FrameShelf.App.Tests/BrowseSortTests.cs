@@ -47,6 +47,107 @@ public sealed class BrowseSortTests
         Assert.Equal(["c.mp4", "b.mp4", "a.jpg"], browse.Items.Select(item => item.FileName));
     }
 
+    [Fact]
+    public async Task EveryShuffleGivesAnotherRandomOrder()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+            Enumerable.Range(1, 40)
+                .Select(index => TestRecords.Library($"file{index:D2}.jpg", $"file{index:D2}.jpg"))
+                .ToList());
+
+        using var thumbnailLoader = new ThumbnailLoader(new NullThumbnailService());
+        var browse = new BrowseViewModel(thumbnailLoader, new FakeSettings());
+        browse.Attach(store, CancellationToken.None);
+
+        // The toolbar button is bound to this command, so exercise the same entry point.
+        browse.ShuffleCommand.Execute(null);
+        await browse.ReloadAsync(preserveSelection: false);
+
+        Assert.True(browse.IsRandomSort);
+        var first = browse.Items.Select(item => item.Id).ToArray();
+
+        browse.Shuffle();
+        await browse.ReloadAsync(preserveSelection: true);
+
+        var second = browse.Items.Select(item => item.Id).ToArray();
+
+        browse.Shuffle();
+        await browse.ReloadAsync(preserveSelection: true);
+
+        var third = browse.Items.Select(item => item.Id).ToArray();
+
+        // Every card is still shown exactly once; only the order changed.
+        Assert.Equal(first.Order(), second.Order());
+        Assert.Equal(first.Order(), third.Order());
+        Assert.NotEqual(first, second);
+        Assert.NotEqual(second, third);
+        Assert.NotEqual(first, third);
+    }
+
+    [Fact]
+    public async Task AReloadKeepsTheRandomOrderOfTheLastShuffle()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+            Enumerable.Range(1, 40)
+                .Select(index => TestRecords.Library($"file{index:D2}.jpg", $"file{index:D2}.jpg"))
+                .ToList());
+
+        using var thumbnailLoader = new ThumbnailLoader(new NullThumbnailService());
+        var browse = new BrowseViewModel(thumbnailLoader, new FakeSettings());
+        browse.Attach(store, CancellationToken.None);
+
+        browse.Shuffle();
+        await browse.ReloadAsync(preserveSelection: false);
+        var shuffled = browse.Items.Select(item => item.Id).ToArray();
+
+        // Deleting, renaming, assigning a tag or a background refresh reloads the query without
+        // asking for a new shuffle; the cards have to stay where the user last saw them.
+        await browse.ReloadAsync(preserveSelection: true);
+
+        Assert.Equal(shuffled, browse.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task PickingRandomAgainInTheSortListAlsoReshuffles()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.AddMediaAsync(
+            Enumerable.Range(1, 40)
+                .Select(index => TestRecords.Library($"file{index:D2}.jpg", $"file{index:D2}.jpg"))
+                .ToList());
+
+        using var thumbnailLoader = new ThumbnailLoader(new NullThumbnailService());
+        var browse = new BrowseViewModel(thumbnailLoader, new FakeSettings());
+        browse.Attach(store, CancellationToken.None);
+
+        var randomSort = browse.SortOptions.Single(option => option.Field == MediaSortField.Random);
+        var fileNameSort = browse.SortOptions.Single(option => option.Field == MediaSortField.FileName);
+
+        browse.SelectedSort = randomSort;
+        await browse.ReloadAsync(preserveSelection: true);
+        var first = browse.Items.Select(item => item.Id).ToArray();
+
+        // Leave random sorting and come back: that is another explicit choice of a random order.
+        browse.SelectedSort = fileNameSort;
+        await browse.ReloadAsync(preserveSelection: true);
+
+        browse.SelectedSort = randomSort;
+        await browse.ReloadAsync(preserveSelection: true);
+
+        Assert.NotEqual(first, browse.Items.Select(item => item.Id).ToArray());
+    }
+
     private sealed class FakeSettings : IAppSettingsService
     {
         public AppSettings Current { get; } = new();

@@ -37,6 +37,9 @@ public partial class BrowseViewModel : ObservableObject
     private int _generation;
     private int _itemsPerRow;
 
+    /// <summary>Seed of the shuffled order while <see cref="MediaSortField.Random"/> is selected.</summary>
+    private int _randomSeed = Random.Shared.Next();
+
     /// <summary>First row of the viewport, as reported by the view; the anchor for every rebuild.</summary>
     private int _topRow;
     private double _viewportWidth;
@@ -57,7 +60,8 @@ public partial class BrowseViewModel : ObservableObject
             new SortOption(MediaSortField.Duration, "时长"),
             new SortOption(MediaSortField.LastWriteTime, "修改时间"),
             new SortOption(MediaSortField.Rating, "评分"),
-            new SortOption(MediaSortField.ImportedAt, "导入时间")
+            new SortOption(MediaSortField.ImportedAt, "导入时间"),
+            new SortOption(MediaSortField.Random, "随机")
         ];
 
         RatingOptions =
@@ -130,6 +134,9 @@ public partial class BrowseViewModel : ObservableObject
     public IReadOnlyList<RatingFilterOption> RatingOptions { get; }
 
     public IReadOnlyList<TagMatchOption> TagMatchOptions { get; }
+
+    /// <summary>True while the cards are shuffled; the ascending/descending choice does not apply then.</summary>
+    public bool IsRandomSort => SelectedSort.Field == MediaSortField.Random;
 
     [ObservableProperty]
     private SortOption _selectedSort;
@@ -461,6 +468,39 @@ public partial class BrowseViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Puts the cards in a new random order. Every click reshuffles, also once the browser is already
+    /// sorted randomly: re-picking the same entry of the sort combo box does not change its
+    /// selection, so the toolbar needs its own button for "another order, please".
+    /// </summary>
+    [RelayCommand]
+    public void Shuffle()
+    {
+        if (IsRandomSort)
+        {
+            _randomSeed = NewRandomSeed();
+            OnFilterChanged(debounce: false);
+            return;
+        }
+
+        // Selecting 随机 also draws its first seed; see OnSelectedSortChanged.
+        SelectedSort = SortOptions.First(option => option.Field == MediaSortField.Random);
+    }
+
+    /// <summary>Returns a seed that differs from the current one, so every click changes the order.</summary>
+    private int NewRandomSeed()
+    {
+        int seed;
+
+        do
+        {
+            seed = Random.Shared.Next();
+        }
+        while (seed == _randomSeed);
+
+        return seed;
+    }
+
     /// <summary>Clears the search, rating, tag and folder filters in one step.</summary>
     [RelayCommand]
     public void ClearFilters()
@@ -761,7 +801,18 @@ public partial class BrowseViewModel : ObservableObject
 
     partial void OnSelectedRatingChanged(RatingFilterOption value) => OnFilterChanged(debounce: false);
 
-    partial void OnSelectedSortChanged(SortOption value) => OnFilterChanged(debounce: false);
+    partial void OnSelectedSortChanged(SortOption value)
+    {
+        if (value.Field == MediaSortField.Random)
+        {
+            // Choosing 随机 in the list asks for a fresh order; the toolbar button covers the case
+            // where 随机 is already the selected entry and the list reports no change at all.
+            _randomSeed = NewRandomSeed();
+        }
+
+        OnPropertyChanged(nameof(IsRandomSort));
+        OnFilterChanged(debounce: false);
+    }
 
     partial void OnSelectedTagMatchChanged(TagMatchOption value) => OnFilterChanged(debounce: false);
 
@@ -1050,7 +1101,8 @@ public partial class BrowseViewModel : ObservableObject
         TagMatch = SelectedTagMatch.Mode,
         SearchText = string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim(),
         SortField = SelectedSort.Field,
-        SortDirection = IsDescending ? SortDirection.Descending : SortDirection.Ascending
+        SortDirection = IsDescending ? SortDirection.Descending : SortDirection.Ascending,
+        RandomSeed = _randomSeed
     };
 
     private async Task LoadThumbnailAsync(MediaItemViewModel item, CancellationTokenSource cancellation)
