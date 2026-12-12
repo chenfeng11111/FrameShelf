@@ -277,18 +277,22 @@
           <StackPanel Margin="0,0,14,0"
                       VerticalAlignment="Center"
                       Orientation="Horizontal"
-                      ToolTip="按视频时长排序时，时长在后台逐个读取；当前文件夹读取完成后才按完整时长重新排序"
-                      Visibility="{Binding MetadataIndexText, Converter={StaticResource StringToVisibility}}">
+                      ToolTip="后台进度：读取视频时长、移动或移出文件、删除文件夹、读取资源库，都显示在同一处；正在执行的操作优先于后台读取"
+                      Visibility="{Binding HasStatusProgress, Converter={StaticResource BoolToVisibility}}">
             <ProgressBar Width="96"
                          Height="5"
                          Margin="0,0,7,0"
                          VerticalAlignment="Center"
+                         IsIndeterminate="{Binding StatusProgressIsIndeterminate, Mode=OneWay}"
                          Maximum="100"
-                         Value="{Binding MetadataIndexPercent, Mode=OneWay}" />
-            <TextBlock FontSize="11"
+                         Value="{Binding StatusProgressPercent, Mode=OneWay}" />
+            <TextBlock MaxWidth="280"
+                       FontSize="11"
                        VerticalAlignment="Center"
                        Foreground="{StaticResource TextMutedBrush}"
-                       Text="{Binding MetadataIndexText}" />
+                       Text="{Binding StatusProgressText}"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip="{Binding StatusProgressText}" />
           </StackPanel>
           <TextBlock FontSize="11"
                      Foreground="{StaticResource TextMutedBrush}"

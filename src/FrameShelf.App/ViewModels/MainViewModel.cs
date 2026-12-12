@@ -139,19 +139,38 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string _importStatusText = string.Empty;
 
+    /// <summary>
+    /// Progress of the explicit operation in flight — moving, removing, deleting a folder or reading
+    /// the library — or null when none runs. It takes precedence over the duration walk in the status
+    /// bar: while the user is waiting for a command to finish, that is the progress they asked for.
+    /// </summary>
+    private StatusProgress? _operationProgress;
+
     /// <summary>Progress of the background duration extraction, empty when nothing runs.</summary>
     [ObservableProperty]
     private string _metadataIndexText = string.Empty;
 
     /// <summary>
-    /// Progress of the background duration extraction in percent, bound to the progress bar in the
-    /// status bar. It only describes the walk; the browser is re-sorted once, after it is over.
+    /// Progress of the background duration extraction in percent. It only describes the walk; the
+    /// browser is re-sorted once, after it is over.
     /// </summary>
     [ObservableProperty]
     private double _metadataIndexPercent;
 
     [ObservableProperty]
     private bool _hasRecentLibraries;
+
+    /// <summary>Text of the progress shown in the status bar, empty when nothing runs.</summary>
+    public string StatusProgressText => _operationProgress?.Text ?? MetadataIndexText;
+
+    /// <summary>Percent of the progress shown in the status bar.</summary>
+    public double StatusProgressPercent => _operationProgress?.Percent ?? MetadataIndexPercent;
+
+    /// <summary>True while the progress in the status bar has no end to advance towards.</summary>
+    public bool StatusProgressIsIndeterminate => _operationProgress?.IsIndeterminate ?? false;
+
+    /// <summary>True when the status bar shows a progress bar and its text.</summary>
+    public bool HasStatusProgress => StatusProgressText.Length > 0;
 
     public string? CurrentLibraryPath => _currentLibrary?.RootPath;
 
@@ -375,9 +394,16 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task RefreshAsync()
     {
+        // A move, removal or folder deletion in flight is already rewriting the library; reloading
+        // underneath it would show a half-moved state and fight over the status bar progress.
+        if (IsBusy)
+        {
+            return;
+        }
+
         // An explicit refresh is the moment to ask the disk again whether the files are still there.
         Browse.ClearFileVerification();
-        await ReloadAllAsync();
+        await ReloadAllAsync(reportProgress: true);
         ApplyMetadataIndexingScope();
         SetStatus("已刷新。");
     }
@@ -535,6 +561,10 @@ public partial class MainViewModel : ObservableObject
         IsBusy = true;
         SetStatus($"正在删除文件夹“{folder}”…");
 
+        // The whole directory goes to the Recycle Bin in one call, so there is no per-file step to
+        // advance the bar; the number of media it holds is what can be said about its size.
+        ShowIndeterminateProgress($"正在删除文件夹“{folder}”（{node.RecursiveCount} 项媒体）…");
+
         try
         {
             var removedCount = await _libraryOrganizer.DeleteFolderAsync(library, store, folder);
@@ -563,6 +593,7 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
+            ClearOperationProgress();
             IsBusy = false;
         }
     }
@@ -642,19 +673,28 @@ public partial class MainViewModel : ObservableObject
         }
 
         var targetName = request.TargetFolder ?? "资源库根目录";
+        var records = movable.Select(item => item.Record).ToList();
 
         // The preview may hold the file open; stop it before the file is moved.
         Preview.Stop();
         IsBusy = true;
         SetStatus($"正在移动到“{targetName}”…");
+        ShowOperationProgress($"正在移动 0/{records.Count}", 0, records.Count);
 
         try
         {
+            var progress = new DispatcherProgress<MediaOperationProgress>(
+                update => ShowOperationProgress(
+                    $"正在移动 {update.Completed}/{update.Total}",
+                    update.Completed,
+                    update.Total));
+
             var result = await _libraryOrganizer.MoveMediaAsync(
                 library,
                 store,
-                movable.Select(item => item.Record).ToList(),
-                request.TargetFolder);
+                records,
+                request.TargetFolder,
+                progress);
 
             await ReloadAllAsync(preserveSelection: false);
 
@@ -685,6 +725,7 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
+            ClearOperationProgress();
             IsBusy = false;
         }
     }
@@ -778,7 +819,7 @@ public partial class MainViewModel : ObservableObject
         var library = _currentLibrary;
         var store = _store;
 
-        if (library is null || store is null)
+        if (library is null || store is null || IsBusy)
         {
             return;
         }
@@ -800,37 +841,54 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var removal = await _libraryOrganizer.DeleteMediaFilesAsync(
-            library,
-            items.Select(item => item.Record).ToList());
+        var records = items.Select(item => item.Record).ToList();
 
-        var failures = removal.Failures;
+        IsBusy = true;
+        SetStatus($"正在移出 {records.Count} 项…");
+        ShowOperationProgress($"正在移出 0/{records.Count}", 0, records.Count);
 
         try
         {
-            if (removal.RemovableIds.Count > 0)
+            var progress = new DispatcherProgress<MediaOperationProgress>(
+                update => ShowOperationProgress(
+                    $"正在移出 {update.Completed}/{update.Total}",
+                    update.Completed,
+                    update.Total));
+
+            var removal = await _libraryOrganizer.DeleteMediaFilesAsync(library, records, progress);
+            var failures = removal.Failures;
+
+            try
             {
-                await store.RemoveMediaAsync(removal.RemovableIds);
+                if (removal.RemovableIds.Count > 0)
+                {
+                    await store.RemoveMediaAsync(removal.RemovableIds);
+                }
+            }
+            catch (Exception exception)
+            {
+                _dialogs.ShowError($"删除媒体记录失败：{exception.Message}", "移出资源库");
+                return;
+            }
+
+            await ReloadAllAsync();
+
+            if (failures.Count > 0)
+            {
+                _dialogs.ShowError(
+                    "以下文件无法删除，已保留在资源库中：\n" + string.Join('\n', failures),
+                    "移出资源库");
+                SetStatus($"已移出 {removal.RemovableIds.Count} 项，{failures.Count} 项未能删除。");
+            }
+            else
+            {
+                SetStatus($"已移出 {removal.RemovableIds.Count} 项。");
             }
         }
-        catch (Exception exception)
+        finally
         {
-            _dialogs.ShowError($"删除媒体记录失败：{exception.Message}", "移出资源库");
-            return;
-        }
-
-        await ReloadAllAsync();
-
-        if (failures.Count > 0)
-        {
-            _dialogs.ShowError(
-                "以下文件无法删除，已保留在资源库中：\n" + string.Join('\n', failures),
-                "移出资源库");
-            SetStatus($"已移出 {removal.RemovableIds.Count} 项，{failures.Count} 项未能删除。");
-        }
-        else
-        {
-            SetStatus($"已移出 {removal.RemovableIds.Count} 项。");
+            ClearOperationProgress();
+            IsBusy = false;
         }
     }
 
@@ -864,8 +922,12 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Reloads the folder tree, tag list and browser of the current library.</summary>
-    internal async Task ReloadAllAsync(bool preserveSelection = true)
+    /// <summary>
+    /// Reloads the folder tree, tag list and browser of the current library. With
+    /// <paramref name="reportProgress"/> the status bar follows the parts that can take a while on a
+    /// large library: the folder walk, the media query and the missing-file check.
+    /// </summary>
+    internal async Task ReloadAllAsync(bool preserveSelection = true, bool reportProgress = false)
     {
         var store = _store;
 
@@ -876,6 +938,11 @@ public partial class MainViewModel : ObservableObject
 
         var generation = _storeGeneration;
         var token = _libraryToken;
+
+        if (reportProgress)
+        {
+            ShowIndeterminateProgress("正在读取资源库文件夹…");
+        }
 
         try
         {
@@ -906,6 +973,12 @@ public partial class MainViewModel : ObservableObject
 
             Browse.SetFolderFilter(FolderTree.SelectedKind, FolderTree.SelectedFolder);
 
+            if (reportProgress)
+            {
+                // The file check below replaces this with a number as soon as it knows one.
+                ShowIndeterminateProgress("正在读取媒体…");
+            }
+
             var tags = await store.GetTagsAsync(token);
             var tagGroups = await store.GetTagGroupsAsync(token);
 
@@ -918,7 +991,9 @@ public partial class MainViewModel : ObservableObject
             Browse.SetFilterTags(tags);
             Detail.SetLibraryTags(tags, tagGroups);
 
-            await Browse.ReloadAsync(preserveSelection);
+            await Browse.ReloadAsync(
+                preserveSelection,
+                missingProgress: reportProgress ? OnMissingFilesProgress : null);
 
             if (generation != _storeGeneration)
             {
@@ -938,6 +1013,13 @@ public partial class MainViewModel : ObservableObject
         catch (Exception exception)
         {
             StatusText = $"刷新失败：{exception.Message}";
+        }
+        finally
+        {
+            if (reportProgress)
+            {
+                ClearOperationProgress();
+            }
         }
     }
 
@@ -1069,7 +1151,7 @@ public partial class MainViewModel : ObservableObject
 
         try
         {
-            await ReloadAllAsync(preserveSelection: false);
+            await ReloadAllAsync(preserveSelection: false, reportProgress: true);
         }
         catch (Exception exception)
         {
@@ -1134,6 +1216,7 @@ public partial class MainViewModel : ObservableObject
         WindowTitle = "FrameShelf";
         TotalMediaCount = 0;
         ImportStatusText = string.Empty;
+        ClearOperationProgress();
     }
 
     private void OnFolderSelected(MediaLocationKind? locationKind, string? folder)
@@ -1347,6 +1430,54 @@ public partial class MainViewModel : ObservableObject
         MetadataIndexPercent = 0;
     }
 
+    /// <summary>Shows a progress with a known end in the status bar for the running operation.</summary>
+    private void ShowOperationProgress(string text, int completed, int total)
+    {
+        _operationProgress = new StatusProgress(text, Percent(completed, total));
+        NotifyStatusProgressChanged();
+    }
+
+    /// <summary>Shows a progress without a known end, e.g. while a folder tree is walked.</summary>
+    private void ShowIndeterminateProgress(string text)
+    {
+        _operationProgress = new StatusProgress(text, 0, IsIndeterminate: true);
+        NotifyStatusProgressChanged();
+    }
+
+    /// <summary>Hides the operation progress; a duration walk that was hidden by it shows again.</summary>
+    private void ClearOperationProgress()
+    {
+        if (_operationProgress is null)
+        {
+            return;
+        }
+
+        _operationProgress = null;
+        NotifyStatusProgressChanged();
+    }
+
+    private void NotifyStatusProgressChanged()
+    {
+        OnPropertyChanged(nameof(StatusProgressText));
+        OnPropertyChanged(nameof(StatusProgressPercent));
+        OnPropertyChanged(nameof(StatusProgressIsIndeterminate));
+        OnPropertyChanged(nameof(HasStatusProgress));
+    }
+
+    private static double Percent(int completed, int total) =>
+        total > 0 ? Math.Clamp(completed * 100d / total, 0, 100) : 0;
+
+    /// <summary>Progress of the files the browser is still asking about, reported while it checks them.</summary>
+    private void OnMissingFilesProgress(int completed, int total)
+    {
+        if (total <= 0)
+        {
+            return;
+        }
+
+        ShowOperationProgress($"正在检查文件 {completed}/{total}", completed, total);
+    }
+
     private void RefreshRecentLibraries()
     {
         RecentLibraries.Clear();
@@ -1517,4 +1648,11 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnTotalMediaCountChanged(int value) =>
         OnPropertyChanged(nameof(IsLibraryEmpty));
+
+    partial void OnMetadataIndexTextChanged(string value) => NotifyStatusProgressChanged();
+
+    partial void OnMetadataIndexPercentChanged(double value) => NotifyStatusProgressChanged();
+
+    /// <summary>One progress report shown in the status bar.</summary>
+    private readonly record struct StatusProgress(string Text, double Percent, bool IsIndeterminate = false);
 }

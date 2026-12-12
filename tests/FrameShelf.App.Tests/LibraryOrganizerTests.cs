@@ -305,6 +305,38 @@ public sealed class LibraryOrganizerTests
     }
 
     [Fact]
+    public async Task MoveReportsProgressForEveryFileIncludingSkippedOnes()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "a");
+        var referencedPath = workspace.CreateFile(Path.Combine("外部", "ref.jpg"), "referenced");
+        Directory.CreateDirectory(Path.Combine(library.RootPath, "旅行"));
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg"),
+            TestRecords.Referenced(referencedPath)
+        ]);
+
+        var progress = new InlineProgress<MediaOperationProgress>();
+
+        await _organizer.MoveMediaAsync(library, store, inserted, "旅行", progress);
+
+        // The referenced file is skipped, but it still counts as handled: the number describes how
+        // much of the list is behind the operation, not how much of it was moved.
+        Assert.Equal(
+            [
+                new MediaOperationProgress(2, 0),
+                new MediaOperationProgress(2, 1),
+                new MediaOperationProgress(2, 2)
+            ],
+            progress.Values);
+    }
+
+    [Fact]
     public async Task RenameRenamesTheFileAndUpdatesTheRecord()
     {
         using var workspace = new TempDirectory();
@@ -872,5 +904,41 @@ public sealed class LibraryOrganizerTests
 
         Assert.Single(result.RemovableIds);
         Assert.Empty(result.Failures);
+    }
+
+    [Fact]
+    public async Task DeleteMediaFilesReportsProgressForEveryRecord()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "旅行", "gone.jpg"), "gone");
+
+        var referencedPath = workspace.CreateFile(Path.Combine("外部", "ref.jpg"), "referenced");
+
+        var records = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("旅行", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("旅行", "missing.jpg"), "missing.jpg"),
+            TestRecords.Referenced(referencedPath)
+        ]);
+
+        var (organizer, _, _) = CreateRecordingOrganizer();
+        var progress = new InlineProgress<MediaOperationProgress>();
+
+        await organizer.DeleteMediaFilesAsync(library, records, progress);
+
+        // One report before the first file and one after each record, including the missing library
+        // file and the referenced file that is never touched.
+        Assert.Equal(
+            [
+                new MediaOperationProgress(3, 0),
+                new MediaOperationProgress(3, 1),
+                new MediaOperationProgress(3, 2),
+                new MediaOperationProgress(3, 3)
+            ],
+            progress.Values);
     }
 }

@@ -254,6 +254,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         ILibraryStore store,
         IReadOnlyList<MediaRecord> records,
         string? targetFolder,
+        IProgress<MediaOperationProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(library);
@@ -276,70 +277,82 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         var moved = 0;
         var skipped = 0;
         var failed = 0;
+        var completed = 0;
         var errors = new List<string>();
+
+        progress?.Report(new MediaOperationProgress(records.Count, 0));
 
         foreach (var record in records)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (record.LocationKind != MediaLocationKind.Library)
-            {
-                skipped++;
-                continue;
-            }
-
-            var sourcePath = Path.GetFullPath(record.ResolvePath(library.RootPath));
-            var targetPath = Path.GetFullPath(Path.Combine(targetDirectory, record.FileName));
-
-            if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase))
-            {
-                skipped++;
-                continue;
-            }
-
-            if (!File.Exists(sourcePath))
-            {
-                failed++;
-                errors.Add($"{record.FileName}：文件不存在。");
-                continue;
-            }
-
             try
             {
-                if (File.Exists(targetPath))
+                if (record.LocationKind != MediaLocationKind.Library)
                 {
-                    targetPath = FindFreeTargetPath(targetPath);
+                    skipped++;
+                    continue;
                 }
 
-                File.Move(sourcePath, targetPath);
+                var sourcePath = Path.GetFullPath(record.ResolvePath(library.RootPath));
+                var targetPath = Path.GetFullPath(Path.Combine(targetDirectory, record.FileName));
+
+                if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                if (!File.Exists(sourcePath))
+                {
+                    failed++;
+                    errors.Add($"{record.FileName}：文件不存在。");
+                    continue;
+                }
 
                 try
                 {
-                    library.TryGetRelativePath(targetPath, out var storedPath);
-                    await store
-                        .MoveMediaAsync(record.Id, storedPath, Path.GetDirectoryName(storedPath) ?? string.Empty, cancellationToken)
-                        .ConfigureAwait(false);
+                    if (File.Exists(targetPath))
+                    {
+                        targetPath = FindFreeTargetPath(targetPath);
+                    }
+
+                    File.Move(sourcePath, targetPath);
+
+                    try
+                    {
+                        library.TryGetRelativePath(targetPath, out var storedPath);
+                        await store
+                            .MoveMediaAsync(record.Id, storedPath, Path.GetDirectoryName(storedPath) ?? string.Empty, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        TryMoveBack(targetPath, sourcePath);
+                        throw;
+                    }
+
+                    moved++;
                 }
-                catch (Exception)
+                catch (OperationCanceledException)
                 {
-                    TryMoveBack(targetPath, sourcePath);
                     throw;
                 }
-
-                moved++;
+                catch (Exception exception) when (exception is IOException
+                    or UnauthorizedAccessException
+                    or NotSupportedException
+                    or InvalidOperationException
+                    or DbException)
+                {
+                    failed++;
+                    errors.Add($"{record.FileName}：{exception.Message}");
+                }
             }
-            catch (OperationCanceledException)
+            finally
             {
-                throw;
-            }
-            catch (Exception exception) when (exception is IOException
-                or UnauthorizedAccessException
-                or NotSupportedException
-                or InvalidOperationException
-                or DbException)
-            {
-                failed++;
-                errors.Add($"{record.FileName}：{exception.Message}");
+                // A skipped or failed file counts as handled too: the number only says how much of
+                // the list is behind the operation, not how much of it succeeded.
+                ReportProgress(progress, records.Count, ++completed);
             }
         }
 
@@ -504,6 +517,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
     public Task<MediaRemovalResult> DeleteMediaFilesAsync(
         Library library,
         IReadOnlyList<MediaRecord> records,
+        IProgress<MediaOperationProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(library);
@@ -514,39 +528,49 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             {
                 var removableIds = new List<long>(records.Count);
                 var failures = new List<string>();
+                var completed = 0;
+
+                progress?.Report(new MediaOperationProgress(records.Count, 0));
 
                 foreach (var record in records)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    if (record.LocationKind == MediaLocationKind.Library)
+                    try
                     {
-                        var path = record.ResolvePath(library.RootPath);
-
-                        try
+                        if (record.LocationKind == MediaLocationKind.Library)
                         {
-                            // A library file that is no longer on disk was moved or deleted outside
-                            // the app; only its record is left, so it is removable like a deleted one.
-                            if (File.Exists(path))
+                            var path = record.ResolvePath(library.RootPath);
+
+                            try
                             {
-                                _deleteFile(path);
+                                // A library file that is no longer on disk was moved or deleted outside
+                                // the app; only its record is left, so it is removable like a deleted one.
+                                if (File.Exists(path))
+                                {
+                                    _deleteFile(path);
+                                }
+                            }
+                            catch (Exception exception) when (exception is FileNotFoundException
+                                or DirectoryNotFoundException)
+                            {
+                                // The file disappeared between the existence check and the deletion.
+                            }
+                            catch (Exception exception) when (exception is IOException
+                                or UnauthorizedAccessException
+                                or NotSupportedException)
+                            {
+                                failures.Add($"{record.FileName}：{exception.Message}");
+                                continue;
                             }
                         }
-                        catch (Exception exception) when (exception is FileNotFoundException
-                            or DirectoryNotFoundException)
-                        {
-                            // The file disappeared between the existence check and the deletion.
-                        }
-                        catch (Exception exception) when (exception is IOException
-                            or UnauthorizedAccessException
-                            or NotSupportedException)
-                        {
-                            failures.Add($"{record.FileName}：{exception.Message}");
-                            continue;
-                        }
-                    }
 
-                    removableIds.Add(record.Id);
+                        removableIds.Add(record.Id);
+                    }
+                    finally
+                    {
+                        ReportProgress(progress, records.Count, ++completed);
+                    }
                 }
 
                 return new MediaRemovalResult
@@ -557,6 +581,13 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             },
             cancellationToken);
     }
+
+    /// <summary>Reports how much of a media list a batch operation has handled so far.</summary>
+    private static void ReportProgress(
+        IProgress<MediaOperationProgress>? progress,
+        int total,
+        int completed) =>
+        progress?.Report(new MediaOperationProgress(total, completed));
 
     private void DeleteDirectory(string fullPath)
     {

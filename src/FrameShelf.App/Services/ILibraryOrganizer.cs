@@ -39,12 +39,15 @@ public interface ILibraryOrganizer
     /// <summary>
     /// Moves library files into <paramref name="targetFolder"/> (null or empty means the library root)
     /// and updates their records. Referenced files are left alone and counted as skipped.
+    /// <paramref name="progress"/> receives the number of files handled, including skipped and failed
+    /// ones, so a batch of hundreds of files can show how far it got.
     /// </summary>
     Task<MoveResult> MoveMediaAsync(
         Library library,
         ILibraryStore store,
         IReadOnlyList<MediaRecord> records,
         string? targetFolder,
+        IProgress<MediaOperationProgress>? progress = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -76,9 +79,12 @@ public interface ILibraryOrganizer
     /// records can be removed. Files that are already gone from disk, and referenced files that are
     /// never touched, are treated as removable too; a file that exists but cannot be deleted is
     /// reported as a failure and keeps its record.
+    /// <paramref name="progress"/> receives the number of records handled so far, including failed
+    /// ones, because sending a large selection to the Recycle Bin takes a while per file.
     /// </summary>
     Task<MediaRemovalResult> DeleteMediaFilesAsync(
         Library library,
         IReadOnlyList<MediaRecord> records,
+        IProgress<MediaOperationProgress>? progress = null,
         CancellationToken cancellationToken = default);
 }

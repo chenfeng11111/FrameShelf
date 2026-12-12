@@ -395,7 +395,15 @@ public partial class BrowseViewModel : ObservableObject
     /// the viewport follows that media instead of the row number. Used when the list is rebuilt in
     /// the background, so that the view does not jump while the user is reading it.
     /// </param>
-    public async Task ReloadAsync(bool preserveSelection, bool keepScrollPosition = false)
+    /// <param name="missingProgress">
+    /// Called with the number of files checked so far and the number that had to be checked, while
+    /// the files of the new result are asked about. Null when the caller does not want to show it;
+    /// typing in the search box must not paint a progress bar for every keystroke.
+    /// </param>
+    public async Task ReloadAsync(
+        bool preserveSelection,
+        bool keepScrollPosition = false,
+        Action<int, int>? missingProgress = null)
     {
         var store = _store;
 
@@ -445,7 +453,7 @@ public partial class BrowseViewModel : ObservableObject
             IsLoading = false;
             RequestScrollToRow(scrollRow, scrollAnchorId);
 
-            await MarkMissingAsync(newItems, token);
+            await MarkMissingAsync(newItems, token, missingProgress);
         }
         catch (OperationCanceledException)
         {
@@ -1138,7 +1146,10 @@ public partial class BrowseViewModel : ObservableObject
         }
     }
 
-    private async Task MarkMissingAsync(IReadOnlyList<MediaItemViewModel> items, CancellationToken token)
+    private async Task MarkMissingAsync(
+        IReadOnlyList<MediaItemViewModel> items,
+        CancellationToken token,
+        Action<int, int>? missingProgress = null)
     {
         // Each file is asked about once per session. The answer only changes when the file is modified,
         // moved or deleted, and every reload — a keystroke in the search box, a new sort order — would
@@ -1159,6 +1170,8 @@ public partial class BrowseViewModel : ObservableObject
         }
 
         var verified = new List<string>(pending.Count);
+
+        missingProgress?.Invoke(0, pending.Count);
 
         try
         {
@@ -1189,6 +1202,8 @@ public partial class BrowseViewModel : ObservableObject
                     item.IsMissing = !exists;
                     verified.Add(VerificationKey(item));
                 }
+
+                missingProgress?.Invoke(offset + chunk.Count, pending.Count);
             }
         }
         catch (OperationCanceledException)
