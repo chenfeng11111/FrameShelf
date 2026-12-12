@@ -45,7 +45,7 @@
             BorderBrush="{StaticResource BorderBrush}"
             BorderThickness="1"
             CornerRadius="8">
-      <TreeView ItemsSource="{Binding Roots}">
+      <TreeView x:Name="FolderTree" ItemsSource="{Binding Roots}">
         <TreeView.ItemTemplate>
           <HierarchicalDataTemplate DataType="{x:Type vm:FolderNodeViewModel}" ItemsSource="{Binding Children}">
             <TextBlock Margin="0,1"

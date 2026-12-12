@@ -8,8 +8,9 @@ namespace FrameShelf.App.ViewModels;
 /// <summary>
 /// State of the "move to" dialog: the library folders as a tree whose first node is the library root.
 /// The tree follows the presentation rules of the folder tree of the main window: sibling folders are
-/// sorted by name and the tree opens collapsed down to the preselected folder. The manual order that
-/// "置顶" records for the top-level folders of the main window does not apply here, so a folder is
+/// sorted by name and the tree opens collapsed down to the folder that holds the files being moved, so
+/// that the user starts where those files are instead of at the top of the library. The manual order
+/// that "置顶" records for the top-level folders of the main window does not apply here, so a folder is
 /// always found at the same place in this picker.
 /// </summary>
 public sealed partial class MoveToDialogViewModel : ObservableObject
@@ -73,6 +74,24 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
         {
             FolderTreeRules.ExpandAncestors(Roots, selected);
         }
+    }
+
+    /// <summary>
+    /// The folder the picker starts at for the files being moved: the folder of the primary selection
+    /// when it is one of those files, otherwise the folder of the first one. Files can be selected from
+    /// several folders while "全部媒体" or a search shows them together; the primary selection is the
+    /// file the user started with, so its folder is the one the picker shows.
+    /// </summary>
+    public static string? SourceFolder(IReadOnlyList<MediaRecord> files, MediaRecord? primary)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
+        if (files.Count == 0)
+        {
+            return null;
+        }
+
+        return (primary is not null && files.Contains(primary) ? primary : files[0]).Folder;
     }
 
     public ObservableCollection<FolderNodeViewModel> Roots { get; } = [];

@@ -624,9 +624,12 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var initialFolder = FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library } node
-            ? node.Folder
-            : null;
+        // The picker opens at the folder the files come from, so that the user starts where the files
+        // are instead of at the top of the tree. The tree selection is not used for this: while
+        // "全部媒体" or a search mixes folders it would open at the library root.
+        var initialFolder = MoveToDialogViewModel.SourceFolder(
+            movable.Select(item => item.Record).ToList(),
+            Browse.PrimarySelected?.Record);
 
         var request = _dialogs.PickLibraryFolder(
             "移动到",

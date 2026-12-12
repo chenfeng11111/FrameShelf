@@ -104,6 +104,43 @@ public sealed class MoveToDialogViewModelTests
     }
 
     [Fact]
+    public void FilesAtTheLibraryRootPreselectTheRootNode()
+    {
+        // Files stored directly in the library have an empty folder; the picker opens at the root.
+        var dialog = new MoveToDialogViewModel(["a"], string.Empty);
+
+        var root = Assert.Single(dialog.Roots);
+
+        Assert.Same(root, dialog.SelectedNode);
+    }
+
+    [Fact]
+    public void SourceFolderIsTheFolderOfTheFiles()
+    {
+        var first = TestRecords.Library(Path.Combine("a", "one.jpg"), "one.jpg");
+        var second = TestRecords.Library(Path.Combine("b", "two.jpg"), "two.jpg");
+
+        Assert.Equal("a", MoveToDialogViewModel.SourceFolder([first, second], primary: null));
+        Assert.Equal("b", MoveToDialogViewModel.SourceFolder([first, second], second));
+    }
+
+    [Fact]
+    public void SourceFolderIgnoresAPrimaryThatIsNotPartOfTheMovedFiles()
+    {
+        // The primary selection can be an external reference, which is skipped by the move.
+        var moved = TestRecords.Library(Path.Combine("a", "one.jpg"), "one.jpg");
+        var referenced = TestRecords.Referenced(@"C:\Elsewhere\two.jpg");
+
+        Assert.Equal("a", MoveToDialogViewModel.SourceFolder([moved], referenced));
+    }
+
+    [Fact]
+    public void SourceFolderOfAnEmptySelectionIsUnknown()
+    {
+        Assert.Null(MoveToDialogViewModel.SourceFolder([], primary: null));
+    }
+
+    [Fact]
     public void AcceptReturnsTheFolderTheUserSelected()
     {
         var dialog = new MoveToDialogViewModel(["a", Path.Combine("a", "b")], initialFolder: null);
