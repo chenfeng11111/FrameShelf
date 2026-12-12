@@ -191,10 +191,11 @@ public partial class BrowseView : UserControl
             return;
         }
 
-        // CanContentScroll is on, so VerticalOffset counts rows and ScrollableHeight is the index of
-        // the last scrollable row.
+        // A positive delta means the wheel turned up, which moves toward the start of the list, the
+        // same direction as the default ListBox. CanContentScroll is on, so VerticalOffset counts
+        // rows and ScrollableHeight is the index of the last scrollable row.
         var offset = Math.Clamp(
-            scrollViewer.VerticalOffset + rows,
+            scrollViewer.VerticalOffset - rows,
             0,
             scrollViewer.ScrollableHeight);
 
