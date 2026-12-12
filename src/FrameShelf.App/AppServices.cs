@@ -28,6 +28,8 @@ public sealed class AppServices : IDisposable
 
     public IMetadataService MetadataService { get; } = new MediaInfoMetadataService();
 
+    public IDialogService Dialogs { get; } = new DialogService();
+
     public void Dispose()
     {
         // Every service above is stateless or opens connections per call, so there is nothing to release yet.

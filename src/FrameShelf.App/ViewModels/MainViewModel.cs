@@ -39,7 +39,7 @@ public partial class MainViewModel : ObservableObject
         _importService = services.ImportService;
         _libraryOrganizer = services.LibraryOrganizer;
         _settings = services.Settings;
-        _dialogs = new DialogService();
+        _dialogs = services.Dialogs;
         _thumbnailService = services.ThumbnailService;
         _thumbnailLoader = new ThumbnailLoader(_thumbnailService);
 
@@ -48,6 +48,7 @@ public partial class MainViewModel : ObservableObject
         TagManager = new TagManagerViewModel(this);
         Detail = new DetailViewModel(this, services.MetadataService);
         Preview = new PreviewViewModel(services);
+        Preview.StatusRequested += message => SetStatus(message);
 
         FolderTree.Initialize(OnFolderSelected);
         FolderTree.PropertyChanged += (_, e) =>
@@ -923,6 +924,9 @@ public partial class MainViewModel : ObservableObject
         _libraryCancellation = new CancellationTokenSource();
         _libraryToken = _libraryCancellation.Token;
 
+        // Progress markers of the selected video are stored in the database of the open library.
+        Preview.AttachStore(store);
+
         HasLibrary = true;
         LibraryDisplayName = library.Name;
         WindowTitle = $"FrameShelf — {library.Name}";
@@ -968,6 +972,7 @@ public partial class MainViewModel : ObservableObject
         FolderTree.Reset();
         TagManager.Reset();
         Detail.Reset();
+        Preview.AttachStore(null);
         Preview.Stop();
         _thumbnailLoader.Reset();
 

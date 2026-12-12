@@ -1,5 +1,5 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
@@ -41,10 +41,16 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private readonly DispatcherTimer _animationTimer;
     private readonly Stopwatch _animationClock = new();
     private readonly IThumbnailService _thumbnailService;
+    private readonly IDialogService? _dialogs;
 
     private Library? _library;
     private MediaRecord? _record;
+    private ILibraryStore? _store;
     private CancellationTokenSource? _loadCancellation;
+    private long _markerMediaId;
+    private long _markerDurationMs;
+    private int _markerVersion;
+    private long _pendingSeekMs = -1;
 
     private SKBitmap? _image;
     private bool _imageIsThumbnail;
@@ -62,16 +68,19 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     /// <summary>Creates the preview panel using the services from the composition root.</summary>
     public PreviewViewModel(AppServices services)
-        : this(services?.ThumbnailService ?? throw new ArgumentNullException(nameof(services)))
+        : this(
+            (services ?? throw new ArgumentNullException(nameof(services))).ThumbnailService,
+            services.Dialogs)
     {
     }
 
-    /// <summary>Creates the preview panel with an explicit thumbnail source. Intended for tests.</summary>
-    internal PreviewViewModel(IThumbnailService thumbnailService)
+    /// <summary>Creates the preview panel with explicit dependencies. Intended for tests.</summary>
+    internal PreviewViewModel(IThumbnailService thumbnailService, IDialogService? dialogs = null)
     {
         ArgumentNullException.ThrowIfNull(thumbnailService);
 
         _thumbnailService = thumbnailService;
+        _dialogs = dialogs;
 
         _playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -93,6 +102,28 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     /// <summary>Raised when the media player was created and has to be attached to the video view.</summary>
     public event Action? PlayerChanged;
+
+    /// <summary>Raised when the panel wants a message in the status bar, for example after a marker was added.</summary>
+    public event Action<string>? StatusRequested;
+
+    /// <summary>Progress markers of the shown video, ordered by position.</summary>
+    public ObservableCollection<MediaMarkerViewModel> Markers { get; } = [];
+
+    /// <summary>True when a video is selected; the marker strip is only shown for videos.</summary>
+    public bool ShowMarkers => IsVideo;
+
+    /// <summary>True when the shown video has at least one progress marker.</summary>
+    public bool HasMarkers => Markers.Count > 0;
+
+    /// <summary>True when a marker can be added, that is when the video player is prepared.</summary>
+    public bool CanAddMarker => IsVideo && _media is not null;
+
+    /// <summary>Hint shown while the shown video has no markers yet.</summary>
+    public string MarkerHintText =>
+        "播放或点击进度条定位到需要的位置，再点「＋ 添加标记」记录当前进度并填写备注；点击标记即可跳转。";
+
+    /// <summary>Connects the store of the open library so that markers can be read and written.</summary>
+    public void AttachStore(ILibraryStore? store) => _store = store;
 
     /// <summary>File name of the shown media, or a hint when nothing is selected.</summary>
     public string Title => _record?.FileName ?? "未选择媒体";
@@ -207,6 +238,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowHint));
         OnPropertyChanged(nameof(ShowImage));
         OnPropertyChanged(nameof(ShowVideoView));
+        OnPropertyChanged(nameof(ShowMarkers));
 
         CancelLoad();
         StopPlayback();
@@ -214,10 +246,20 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         ClearImage();
         ShowVideo = false;
         Message = null;
+        _pendingSeekMs = -1;
+        ResetMarkers();
+        OnPropertyChanged(nameof(CanAddMarker));
 
         if (library is null || record is null)
         {
             return;
+        }
+
+        if (record.Kind == MediaKind.Video)
+        {
+            // Markers are library data, so they are listed even while the file itself is missing.
+            _markerMediaId = record.Id;
+            _ = LoadMarkersAsync(record.Id);
         }
 
         var path = record.ResolvePath(library.RootPath);
@@ -239,10 +281,88 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             StartPlayback(path);
             _ = LoadThumbnailAsync(library, record);
         }
+
+        OnPropertyChanged(nameof(CanAddMarker));
     }
 
     /// <summary>Stops playback and clears the panel when the library closes.</summary>
     public void Stop() => Show(null, null);
+
+    /// <summary>
+    /// Loads the progress markers of a video from the library database into <see cref="Markers"/>.
+    /// Results for a media item that is no longer shown are dropped.
+    /// </summary>
+    internal async Task LoadMarkersAsync(long mediaId)
+    {
+        var store = _store;
+
+        if (store is null)
+        {
+            return;
+        }
+
+        var version = _markerVersion;
+
+        try
+        {
+            var markers = await store.GetMarkersAsync(mediaId);
+
+            if (_disposed || _markerMediaId != mediaId || version != _markerVersion)
+            {
+                // Another media item is shown now, or a marker was added or removed meanwhile.
+                return;
+            }
+
+            Markers.Clear();
+
+            foreach (var marker in markers.OrderBy(marker => marker.PositionMs).ThenBy(marker => marker.Id))
+            {
+                Markers.Add(new MediaMarkerViewModel(marker, _markerDurationMs));
+            }
+
+            NotifyMarkersChanged();
+        }
+        catch (OperationCanceledException)
+        {
+            // The library was closed while the markers were loading.
+        }
+        catch (Exception)
+        {
+            // Markers are an extra: a database that cannot be read still lets the video play.
+        }
+    }
+
+    /// <summary>Clears the marker list when another media item or no media item is shown.</summary>
+    private void ResetMarkers()
+    {
+        _markerMediaId = 0;
+        _markerDurationMs = 0;
+        _markerVersion++;
+
+        if (Markers.Count == 0)
+        {
+            return;
+        }
+
+        Markers.Clear();
+        NotifyMarkersChanged();
+    }
+
+    /// <summary>Inserts a marker so that the list stays ordered by position.</summary>
+    private void InsertMarker(MediaMarkerViewModel marker)
+    {
+        var index = Markers.Count;
+
+        while (index > 0 && Markers[index - 1].PositionMs > marker.PositionMs)
+        {
+            index--;
+        }
+
+        Markers.Insert(index, marker);
+    }
+
+    private void NotifyMarkersChanged() =>
+        OnPropertyChanged(nameof(HasMarkers));
 
     /// <summary>Reports the size of the image surface so that fit, zoom and pan can be computed.</summary>
     public void SetViewportSize(double width, double height)
@@ -319,6 +439,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // An explicit seek wins over a pending marker jump that could not be applied yet.
+        _pendingSeekMs = -1;
+
         try
         {
             player.Position = (float)Math.Clamp(fraction, 0, 1);
@@ -339,6 +462,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // An explicit seek wins over a pending marker jump that could not be applied yet.
+        _pendingSeekMs = -1;
+
         try
         {
             var length = player.Length;
@@ -348,16 +474,72 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var target = GetSeekTarget(player.Time, length, seconds);
-            player.Time = target;
-
-            // Publish the new position immediately; the playback timer only refreshes it every 250 ms.
-            SeekValue = target / (double)length * 1000;
-            TimeText = $"{FormatTime(target)} / {FormatTime(length)}";
+            SeekToPosition(GetSeekTarget(player.Time, length, seconds));
         }
         catch (Exception)
         {
             // Seeking can fail while the player is still opening the media.
+        }
+    }
+
+    /// <summary>
+    /// Jumps to a position given in milliseconds, clamped to the media length. Returns false while
+    /// there is no player or its length is not known yet, so a marker can never crash the player.
+    /// </summary>
+    public bool SeekToPosition(long positionMs)
+    {
+        var player = _player;
+
+        if (player is null || _media is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var length = player.Length;
+
+            if (length <= 0)
+            {
+                return false;
+            }
+
+            var target = Math.Clamp(positionMs, 0, Math.Max(0, length - 1));
+            player.Time = target;
+
+            // Publish the new position immediately; the playback timer only refreshes it every 250 ms.
+            SeekValue = target / (double)length * 1000;
+            TimeText = $"{FormatHelpers.FormatTime(target)} / {FormatHelpers.FormatTime(length)}";
+            return true;
+        }
+        catch (Exception)
+        {
+            // Seeking can fail while the player is still opening the media.
+            return false;
+        }
+    }
+
+    /// <summary>Position of the player in milliseconds, or -1 while the video is not prepared.</summary>
+    private long GetCurrentPositionMs()
+    {
+        var player = _player;
+
+        if (player is null || _media is null)
+        {
+            return -1;
+        }
+
+        try
+        {
+            var length = player.Length;
+            var time = Math.Max(0, player.Time);
+
+            return length > 0 ? Math.Clamp(time, 0, Math.Max(0, length - 1)) : time;
+        }
+        catch (Exception)
+        {
+            // The player is still opening the media.
+            return -1;
         }
     }
 
@@ -408,11 +590,255 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             ClearImage();
         }
 
+        if (_pauseWhenStarted)
+        {
+            // The user starts playback before the first frame was paused.
+            EnsurePlaying();
+            return;
+        }
+
+        try
+        {
+            if (player.IsPlaying)
+            {
+                player.Pause();
+                IsPlaying = false;
+                return;
+            }
+        }
+        catch (Exception exception)
+        {
+            Message = $"无法播放：{exception.Message}";
+            return;
+        }
+
+        EnsurePlaying();
+    }
+
+    /// <summary>
+    /// Adds a marker at the current playback position. The note is optional: an empty note keeps the
+    /// time point only, and cancelling the prompt adds nothing.
+    /// </summary>
+    [RelayCommand]
+    private async Task AddMarkerAsync()
+    {
+        var record = _record;
+        var store = _store;
+        var dialogs = _dialogs;
+
+        if (record is null || record.Kind != MediaKind.Video)
+        {
+            return;
+        }
+
+        if (store is null)
+        {
+            RequestStatus("请先打开资源库后再添加进度标记。");
+            return;
+        }
+
+        if (dialogs is null)
+        {
+            return;
+        }
+
+        var position = GetCurrentPositionMs();
+
+        if (position < 0)
+        {
+            RequestStatus("播放器尚未准备好，暂时无法添加进度标记。");
+            return;
+        }
+
+        var timeText = FormatHelpers.FormatTime(position);
+
+        // The position is captured before the prompt, so a running video does not move the marker.
+        var note = dialogs.PromptText(
+            "添加进度标记",
+            $"当前进度 {timeText}。可以为这个标记添加备注（留空则只记录时间点）：");
+
+        if (note is null)
+        {
+            return;
+        }
+
+        await AddMarkerAtAsync(position, note);
+    }
+
+    /// <summary>Stores a marker for the shown video and inserts it into the marker list.</summary>
+    internal async Task<MediaMarkerViewModel?> AddMarkerAtAsync(long positionMs, string? note)
+    {
+        var record = _record;
+        var store = _store;
+
+        if (record is null || record.Kind != MediaKind.Video || store is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var marker = await store.AddMarkerAsync(record.Id, Math.Max(0, positionMs), note);
+
+            if (_disposed || !ReferenceEquals(_record, record))
+            {
+                return null;
+            }
+
+            var viewModel = new MediaMarkerViewModel(marker, _markerDurationMs);
+            InsertMarker(viewModel);
+            _markerVersion++;
+            NotifyMarkersChanged();
+            RequestStatus($"已在 {viewModel.TimeText} 添加进度标记。");
+            return viewModel;
+        }
+        catch (Exception exception)
+        {
+            _dialogs?.ShowError($"添加进度标记失败：{exception.Message}", "进度标记");
+            return null;
+        }
+    }
+
+    /// <summary>Jumps to a marker: reveals the video frame and plays on from the marker.</summary>
+    [RelayCommand]
+    private void JumpToMarker(MediaMarkerViewModel? marker)
+    {
+        if (marker is null)
+        {
+            return;
+        }
+
+        if (_player is null || _media is null)
+        {
+            RequestStatus("视频尚未准备好，无法跳转。");
+            return;
+        }
+
+        if (!ShowVideo)
+        {
+            ShowVideo = true;
+            ClearImage();
+        }
+
+        // Clicking a marker is a request to watch from there, so playback starts or continues.
+        EnsurePlaying();
+
+        // The player may still be opening the media: the jump is then applied once its length is known.
+        _pendingSeekMs = SeekToPosition(marker.PositionMs) ? -1 : marker.PositionMs;
+    }
+
+    /// <summary>Edits the note of an existing marker.</summary>
+    [RelayCommand]
+    private async Task EditMarkerNoteAsync(MediaMarkerViewModel? marker)
+    {
+        var store = _store;
+        var dialogs = _dialogs;
+
+        if (marker is null || store is null || dialogs is null)
+        {
+            return;
+        }
+
+        var note = dialogs.PromptText(
+            "编辑标记备注",
+            $"编辑 {marker.TimeText} 的标记备注（留空则只保留时间点）：",
+            marker.Note);
+
+        if (note is null)
+        {
+            return;
+        }
+
+        await UpdateMarkerNoteAsync(marker, note);
+    }
+
+    /// <summary>Stores a new note for a marker and refreshes its chip.</summary>
+    internal async Task<bool> UpdateMarkerNoteAsync(MediaMarkerViewModel marker, string? note)
+    {
+        var store = _store;
+
+        if (marker is null || store is null)
+        {
+            return false;
+        }
+
+        var normalized = MediaMarker.NormalizeNote(note);
+
+        try
+        {
+            await store.UpdateMarkerNoteAsync(marker.Id, normalized);
+        }
+        catch (Exception exception)
+        {
+            _dialogs?.ShowError($"保存标记备注失败：{exception.Message}", "进度标记");
+            return false;
+        }
+
+        if (!_disposed)
+        {
+            marker.Note = normalized;
+            RequestStatus($"已更新 {marker.TimeText} 的标记备注。");
+        }
+
+        return true;
+    }
+
+    /// <summary>Deletes a marker from the library database and the marker list.</summary>
+    [RelayCommand]
+    private Task RemoveMarkerAsync(MediaMarkerViewModel? marker) => DeleteMarkerAsync(marker);
+
+    /// <summary>Removes one marker; returns false when there is nothing to remove or the store failed.</summary>
+    internal async Task<bool> DeleteMarkerAsync(MediaMarkerViewModel? marker)
+    {
+        var store = _store;
+
+        if (marker is null || store is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            await store.RemoveMarkerAsync(marker.Id);
+        }
+        catch (Exception exception)
+        {
+            _dialogs?.ShowError($"删除进度标记失败：{exception.Message}", "进度标记");
+            return false;
+        }
+
+        if (_disposed)
+        {
+            return true;
+        }
+
+        Markers.Remove(marker);
+        _markerVersion++;
+        NotifyMarkersChanged();
+        RequestStatus($"已删除 {marker.TimeText} 的进度标记。");
+        return true;
+    }
+
+    private void RequestStatus(string message) => StatusRequested?.Invoke(message);
+
+    /// <summary>
+    /// Starts or resumes the shown video without toggling; the startup auto-pause is cancelled so
+    /// that playback really starts. Returns false when the player rejected the call.
+    /// </summary>
+    private bool EnsurePlaying()
+    {
+        var player = _player;
+        var media = _media;
+
+        if (player is null || media is null)
+        {
+            return false;
+        }
+
         try
         {
             if (_pauseWhenStarted)
             {
-                // The user starts playback before the first frame was paused.
                 _pauseWhenStarted = false;
                 RestoreMute();
 
@@ -420,33 +846,24 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
                 {
                     player.Play();
                 }
-
-                IsPlaying = true;
-                return;
             }
-
-            if (player.IsPlaying)
-            {
-                player.Pause();
-                IsPlaying = false;
-                return;
-            }
-
-            if (player.State is VLCState.Ended or VLCState.Stopped)
+            else if (player.State is VLCState.Ended or VLCState.Stopped)
             {
                 player.Stop();
-                player.Play(_media);
+                player.Play(media);
             }
-            else
+            else if (!player.IsPlaying)
             {
                 player.Play();
             }
 
             IsPlaying = true;
+            return true;
         }
         catch (Exception exception)
         {
             Message = $"无法播放：{exception.Message}";
+            return false;
         }
     }
 
@@ -891,6 +1308,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     {
         _playbackTimer.Stop();
         _pauseWhenStarted = false;
+        _pendingSeekMs = -1;
         RestoreMute();
 
         var player = _player;
@@ -995,11 +1413,37 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
                 SeekValue = Math.Clamp(player.Position, 0f, 1f) * 1000;
             }
 
-            TimeText = $"{FormatTime(player.Time)} / {FormatTime(player.Length)}";
+            UpdateMarkerDuration(player.Length);
+
+            if (_pendingSeekMs >= 0 && SeekToPosition(_pendingSeekMs))
+            {
+                _pendingSeekMs = -1;
+            }
+
+            TimeText = $"{FormatHelpers.FormatTime(player.Time)} / {FormatHelpers.FormatTime(player.Length)}";
         }
         catch (Exception)
         {
             // The player is being released.
+        }
+    }
+
+    /// <summary>
+    /// Places the marker dots on the seek bar once the player knows the length of the media; the
+    /// length is not available while the video is still being opened.
+    /// </summary>
+    private void UpdateMarkerDuration(long length)
+    {
+        if (length <= 0 || length == _markerDurationMs)
+        {
+            return;
+        }
+
+        _markerDurationMs = length;
+
+        foreach (var marker in Markers)
+        {
+            marker.UpdateDuration(length);
         }
     }
 
@@ -1129,18 +1573,4 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private static SKMatrix Scale(float x, float y) => SKMatrix.CreateScale(x, y);
 
     private static SKMatrix Rotate(float degrees) => SKMatrix.CreateRotationDegrees(degrees);
-
-    private static string FormatTime(long milliseconds)
-    {
-        if (milliseconds < 0)
-        {
-            return "00:00";
-        }
-
-        var span = TimeSpan.FromMilliseconds(milliseconds);
-
-        return span.TotalHours >= 1
-            ? span.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture)
-            : span.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
-    }
 }

@@ -54,10 +54,18 @@ public sealed class SqliteLibraryStore : ILibraryStore
             tag_id   INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
             PRIMARY KEY (media_id, tag_id)
         );
+        CREATE TABLE IF NOT EXISTS media_markers (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id    INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+            position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
+            note        TEXT NOT NULL DEFAULT '',
+            created_at  TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS ix_media_folder ON media(location_kind, folder);
         CREATE INDEX IF NOT EXISTS ix_media_rating ON media(rating);
         CREATE INDEX IF NOT EXISTS ix_media_kind ON media(kind);
         CREATE INDEX IF NOT EXISTS ix_media_tags_tag ON media_tags(tag_id);
+        CREATE INDEX IF NOT EXISTS ix_media_markers_media ON media_markers(media_id, position_ms);
         """;
 
     private static readonly IReadOnlyDictionary<MediaSortField, string> SortColumns =
@@ -826,6 +834,113 @@ public sealed class SqliteLibraryStore : ILibraryStore
         command.Parameters.AddWithValue("@frameRate", (object?)metadata.FrameRate ?? DBNull.Value);
         command.Parameters.AddWithValue("@extractedAt", FormatTimestamp(extractedAt));
 
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<MediaMarker>> GetMarkersAsync(
+        long mediaId,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, media_id, position_ms, note, created_at
+            FROM media_markers
+            WHERE media_id = @mediaId
+            ORDER BY position_ms, id;
+            """;
+        command.Parameters.AddWithValue("@mediaId", mediaId);
+
+        var markers = new List<MediaMarker>();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            markers.Add(new MediaMarker
+            {
+                Id = reader.GetInt64(0),
+                MediaId = reader.GetInt64(1),
+                PositionMs = reader.GetInt64(2),
+                Note = reader.GetString(3),
+                CreatedAt = ParseTimestamp(reader.GetString(4))
+            });
+        }
+
+        return markers;
+    }
+
+    /// <inheritdoc />
+    public async Task<MediaMarker> AddMarkerAsync(
+        long mediaId,
+        long positionMs,
+        string? note,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (positionMs < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(positionMs), positionMs, "标记位置不能为负数。");
+        }
+
+        var normalizedNote = MediaMarker.NormalizeNote(note);
+        var createdAt = DateTimeOffset.UtcNow;
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO media_markers (media_id, position_ms, note, created_at)
+            VALUES (@mediaId, @positionMs, @note, @createdAt)
+            RETURNING id;
+            """;
+        command.Parameters.AddWithValue("@mediaId", mediaId);
+        command.Parameters.AddWithValue("@positionMs", positionMs);
+        command.Parameters.AddWithValue("@note", normalizedNote);
+        command.Parameters.AddWithValue("@createdAt", FormatTimestamp(createdAt));
+
+        var id = Convert.ToInt64(
+            await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+            CultureInfo.InvariantCulture);
+
+        return new MediaMarker
+        {
+            Id = id,
+            MediaId = mediaId,
+            PositionMs = positionMs,
+            Note = normalizedNote,
+            CreatedAt = createdAt
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task UpdateMarkerNoteAsync(
+        long markerId,
+        string? note,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE media_markers SET note = @note WHERE id = @id;";
+        command.Parameters.AddWithValue("@note", MediaMarker.NormalizeNote(note));
+        command.Parameters.AddWithValue("@id", markerId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task RemoveMarkerAsync(long markerId, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM media_markers WHERE id = @id;";
+        command.Parameters.AddWithValue("@id", markerId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 

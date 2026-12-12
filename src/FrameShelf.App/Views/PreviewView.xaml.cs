@@ -1,7 +1,11 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using FrameShelf.App.ViewModels;
 using SkiaSharp;
 using SkiaSharp.Views.Desktop;
@@ -11,7 +15,13 @@ namespace FrameShelf.App.Views;
 
 public partial class PreviewView : UserControl
 {
+    private const double MarkerDotSize = 9;
+
     private static readonly SKColor TileColor = new(0x23, 0x28, 0x38);
+    private static readonly Brush MarkerDotFill = CreateFrozenBrush(0xE8, 0xB3, 0x4B);
+    private static readonly Brush MarkerDotStroke = CreateFrozenBrush(0x23, 0x28, 0x38);
+
+    private readonly List<MediaMarkerViewModel> _trackedMarkers = [];
 
     private PreviewViewModel? _viewModel;
     private bool _isPanning;
@@ -29,7 +39,15 @@ public partial class PreviewView : UserControl
         {
             _viewModel.ImageChanged -= OnImageChanged;
             _viewModel.PlayerChanged -= OnPlayerChanged;
+            _viewModel.Markers.CollectionChanged -= OnMarkersChanged;
         }
+
+        foreach (var marker in _trackedMarkers)
+        {
+            marker.PropertyChanged -= OnMarkerPropertyChanged;
+        }
+
+        _trackedMarkers.Clear();
 
         _viewModel = DataContext as PreviewViewModel;
 
@@ -37,14 +55,131 @@ public partial class PreviewView : UserControl
         {
             _viewModel.ImageChanged += OnImageChanged;
             _viewModel.PlayerChanged += OnPlayerChanged;
+            _viewModel.Markers.CollectionChanged += OnMarkersChanged;
         }
 
         VideoView.MediaPlayer = _viewModel?.Player;
+        RebuildMarkerLayer();
     }
 
     private void OnImageChanged() => ImageSurface.InvalidateVisual();
 
     private void OnPlayerChanged() => VideoView.MediaPlayer = _viewModel?.Player;
+
+    private void OnMarkersChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildMarkerLayer();
+
+    private void OnMarkerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MediaMarkerViewModel.Fraction) or nameof(MediaMarkerViewModel.ToolTip))
+        {
+            RebuildMarkerLayer();
+        }
+    }
+
+    /// <summary>Draws one dot per progress marker on top of the seek bar.</summary>
+    private void RebuildMarkerLayer()
+    {
+        MarkerLayer.Children.Clear();
+
+        foreach (var marker in _trackedMarkers)
+        {
+            marker.PropertyChanged -= OnMarkerPropertyChanged;
+        }
+
+        _trackedMarkers.Clear();
+
+        var viewModel = _viewModel;
+
+        if (viewModel is null || !viewModel.ShowMarkers || viewModel.Markers.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var marker in viewModel.Markers)
+        {
+            marker.PropertyChanged += OnMarkerPropertyChanged;
+            _trackedMarkers.Add(marker);
+        }
+
+        if (MarkerLayer.ActualWidth <= 0)
+        {
+            // The layer is only measured once the panel is laid out; SizeChanged rebuilds it then.
+            return;
+        }
+
+        var (start, width) = GetTrackRange();
+
+        if (width <= 0)
+        {
+            return;
+        }
+
+        foreach (var marker in viewModel.Markers)
+        {
+            var dot = new Ellipse
+            {
+                Width = MarkerDotSize,
+                Height = MarkerDotSize,
+                Fill = MarkerDotFill,
+                Stroke = MarkerDotStroke,
+                StrokeThickness = 1,
+                Cursor = Cursors.Hand,
+                ToolTip = marker.ToolTip,
+                Tag = marker
+            };
+
+            dot.MouseLeftButtonDown += OnMarkerDotMouseLeftButtonDown;
+            Canvas.SetLeft(dot, Math.Round(start + (marker.Fraction * width) - (MarkerDotSize / 2)));
+            Canvas.SetTop(dot, Math.Round((MarkerLayer.ActualHeight - MarkerDotSize) / 2));
+            MarkerLayer.Children.Add(dot);
+        }
+    }
+
+    /// <summary>Returns the horizontal range of the seek bar between the centres of both track ends.</summary>
+    private (double Start, double Width) GetTrackRange()
+    {
+        SeekSlider.ApplyTemplate();
+
+        if (SeekSlider.Template?.FindName("PART_Track", SeekSlider) is not Track track
+            || track.ActualWidth <= 0)
+        {
+            return (MarkerDotSize / 2, Math.Max(0, MarkerLayer.ActualWidth - MarkerDotSize));
+        }
+
+        var thumbWidth = track.Thumb?.ActualWidth > 0 ? track.Thumb.ActualWidth : 14;
+        var start = thumbWidth / 2;
+
+        try
+        {
+            start = track.TranslatePoint(new Point(thumbWidth / 2, 0), MarkerLayer).X;
+        }
+        catch (InvalidOperationException)
+        {
+            // The template is not in the visual tree yet; the track starts at the slider's left edge.
+        }
+
+        return (start, Math.Max(0, track.ActualWidth - thumbWidth));
+    }
+
+    private void OnMarkerDotMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: MediaMarkerViewModel marker })
+        {
+            _viewModel?.JumpToMarkerCommand.Execute(marker);
+            e.Handled = true;
+        }
+    }
+
+    private void SeekSlider_SizeChanged(object sender, SizeChangedEventArgs e) => RebuildMarkerLayer();
+
+    private void MarkerLayer_SizeChanged(object sender, SizeChangedEventArgs e) => RebuildMarkerLayer();
+
+    private static Brush CreateFrozenBrush(byte red, byte green, byte blue)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
+        brush.Freeze();
+        return brush;
+    }
 
     private void ImageSurface_PaintSurface(object? sender, SKPaintSurfaceEventArgs e)
     {

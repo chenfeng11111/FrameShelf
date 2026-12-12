@@ -14,6 +14,7 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
     <DockPanel Margin="12,10,12,8">
@@ -110,10 +111,20 @@
                 Minimum="0"
                 PreviewMouseLeftButtonDown="SeekSlider_PreviewMouseLeftButtonDown"
                 PreviewMouseLeftButtonUp="SeekSlider_PreviewMouseLeftButtonUp"
+                SizeChanged="SeekSlider_SizeChanged"
                 Thumb.DragCompleted="SeekSlider_DragCompleted"
                 Thumb.DragStarted="SeekSlider_DragStarted"
                 ToolTip="播放进度（← / → 快退 / 快进 5 秒）"
                 Value="{Binding SeekValue, Mode=TwoWay}" />
+
+        <!-- Dots for the progress markers; the canvas is transparent for clicks except on a dot. -->
+        <Canvas x:Name="MarkerLayer"
+                Grid.Column="1"
+                Height="20"
+                MinWidth="80"
+                VerticalAlignment="Center"
+                ClipToBounds="False"
+                SizeChanged="MarkerLayer_SizeChanged" />
 
         <TextBlock Grid.Column="2"
                    Margin="8,0,10,0"
@@ -140,6 +151,105 @@
                 ToolTip="音量（播放时 ↑ / ↓ 调节）"
                 Value="{Binding Volume, Mode=TwoWay}" />
       </Grid>
+    </Border>
+
+    <!-- Progress markers: add one at the current position, edit its note, click to jump. -->
+    <Border Grid.Row="3"
+            Margin="12,2,12,10"
+            Visibility="{Binding ShowMarkers, Converter={StaticResource BoolToVisibility}}">
+      <StackPanel>
+        <DockPanel LastChildFill="False">
+          <TextBlock VerticalAlignment="Center"
+                     DockPanel.Dock="Left"
+                     FontSize="11"
+                     FontWeight="SemiBold"
+                     Foreground="{StaticResource TextMutedBrush}"
+                     Text="进度标记" />
+          <Button DockPanel.Dock="Right"
+                  MinHeight="24"
+                  Padding="9,2"
+                  AutomationProperties.AutomationId="AddMarkerButton"
+                  Background="{StaticResource AccentSoftBrush}"
+                  BorderBrush="{StaticResource AccentBrush}"
+                  Command="{Binding AddMarkerCommand}"
+                  Content="＋ 添加标记"
+                  FontSize="11"
+                  Foreground="{StaticResource TextPrimaryBrush}"
+                  IsEnabled="{Binding CanAddMarker}"
+                  ToolTip="在当前播放进度添加标记，可填写备注；一个视频可以添加多个标记" />
+        </DockPanel>
+
+        <ScrollViewer MaxHeight="76"
+                      Margin="0,6,0,0"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto"
+                      Visibility="{Binding HasMarkers, Converter={StaticResource BoolToVisibility}}">
+          <ItemsControl ItemsSource="{Binding Markers}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Margin="0,0,6,6"
+                        Padding="1"
+                        Background="{StaticResource AccentSoftBrush}"
+                        BorderBrush="{StaticResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        ToolTip="{Binding ToolTip}">
+                  <StackPanel Orientation="Horizontal">
+                    <Button Padding="8,2"
+                            Command="{Binding DataContext.JumpToMarkerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            CommandParameter="{Binding}"
+                            Style="{StaticResource FlatButtonStyle}"
+                            ToolTip="点击跳转到该进度">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   Text="{Binding TimeText}" />
+                        <TextBlock Margin="6,0,0,0"
+                                   MaxWidth="150"
+                                   VerticalAlignment="Center"
+                                   FontSize="11"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Text="{Binding Note}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding HasNote, Converter={StaticResource BoolToVisibility}}" />
+                      </StackPanel>
+                    </Button>
+                    <Button Margin="0,0,1,0"
+                            Padding="5,1"
+                            AutomationProperties.Name="编辑标记备注"
+                            Command="{Binding DataContext.EditMarkerNoteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            CommandParameter="{Binding}"
+                            Content="✎"
+                            Style="{StaticResource FlatButtonStyle}"
+                            ToolTip="编辑这个标记的备注" />
+                    <Button Padding="5,1"
+                            AutomationProperties.Name="删除进度标记"
+                            Command="{Binding DataContext.RemoveMarkerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            CommandParameter="{Binding}"
+                            Content="×"
+                            Style="{StaticResource FlatButtonStyle}"
+                            ToolTip="删除这个标记" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+
+        <TextBlock Margin="0,4,0,0"
+                   FontSize="10"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   Text="{Binding MarkerHintText}"
+                   TextWrapping="Wrap"
+                   Visibility="{Binding HasMarkers, Converter={StaticResource InverseBoolToVisibility}}" />
+      </StackPanel>
     </Border>
   </Grid>
 </UserControl>

@@ -76,4 +76,26 @@ public static class FormatHelpers
     /// <summary>Formats a local timestamp used in cards and the detail panel.</summary>
     public static string FormatTimestamp(DateTimeOffset value) =>
         value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Formats a playback position given in milliseconds as <c>mm:ss</c>, or <c>h:mm:ss</c> for
+    /// media longer than an hour. Negative values (an unknown position) become <c>00:00</c>.
+    /// </summary>
+    public static string FormatTime(long milliseconds)
+    {
+        if (milliseconds < 0)
+        {
+            return "00:00";
+        }
+
+        var span = TimeSpan.FromMilliseconds(milliseconds);
+
+        return span.TotalHours >= 1
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}")
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"{span.Minutes:00}:{span.Seconds:00}");
+    }
 }

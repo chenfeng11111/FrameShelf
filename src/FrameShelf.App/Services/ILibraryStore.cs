@@ -99,4 +99,28 @@ public interface ILibraryStore : IDisposable
     Task<MediaMetadata?> GetMetadataAsync(long mediaId, CancellationToken cancellationToken = default);
 
     Task SaveMetadataAsync(long mediaId, MediaMetadata metadata, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the progress markers of a video, ordered by position.</summary>
+    Task<IReadOnlyList<MediaMarker>> GetMarkersAsync(
+        long mediaId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Adds a progress marker for <paramref name="mediaId"/> and returns it with its database id.
+    /// The note is trimmed and limited to <see cref="MediaMarker.MaxNoteLength"/> characters.
+    /// </summary>
+    Task<MediaMarker> AddMarkerAsync(
+        long mediaId,
+        long positionMs,
+        string? note,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Replaces the note of a marker; an empty note keeps only the time point.</summary>
+    Task UpdateMarkerNoteAsync(
+        long markerId,
+        string? note,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes a single progress marker.</summary>
+    Task RemoveMarkerAsync(long markerId, CancellationToken cancellationToken = default);
 }
