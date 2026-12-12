@@ -18,7 +18,6 @@ public partial class BrowseViewModel : ObservableObject
 {
     private const double CardGap = 12;
     private const double TextAreaHeight = 52;
-    private const int MaxCardWidth = 480;
     private const double MinCardWidth = 72;
     private const int SearchDebounceMilliseconds = 300;
 
@@ -908,11 +907,15 @@ public partial class BrowseViewModel : ObservableObject
 
     private void UpdateCardMetrics()
     {
+        // Every card carries a CardGap right margin, including the last one, so a full row is
+        // ItemsPerRow * (CardWidth + CardGap) wide; the cards have to fit that inside the viewport
+        // or the rightmost card is clipped. There is no upper bound on the card width: the row
+        // grows with the browser so that no empty space is left on the right.
         var width = _viewportWidth <= 0
             ? MinCardWidth
-            : (_viewportWidth - (CardGap * (_itemsPerRow - 1))) / _itemsPerRow;
+            : (_viewportWidth - (CardGap * _itemsPerRow)) / _itemsPerRow;
 
-        CardWidth = Math.Max(MinCardWidth, Math.Min(MaxCardWidth, Math.Floor(width)));
+        CardWidth = Math.Max(MinCardWidth, Math.Floor(width));
         ThumbnailHeight = Math.Round(CardWidth * 9 / 16);
         CardHeight = ThumbnailHeight + TextAreaHeight;
         RowHeight = CardHeight + CardGap;
