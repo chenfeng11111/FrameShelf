@@ -16,8 +16,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
     private const string MediaColumns =
         "id, location_kind, path, folder, file_name, kind, size_bytes, modified_at, imported_at, rating";
 
-    /// <summary>The metadata row is joined only when the query sorts by duration.</summary>
-    private const string DurationSortJoin =
+    /// <summary>The metadata row of a media item; joined when a query needs the duration.</summary>
+    private const string MetadataJoin =
         " LEFT JOIN media_metadata ON media_metadata.media_id = media.id";
 
     private const string CreateSchemaSql = """
@@ -87,6 +87,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
         };
 
     private readonly SemaphoreSlim _initializeLock = new(1, 1);
+    private readonly BackgroundWork _work = new();
     private bool _initialized;
     private bool _disposed;
 
@@ -112,58 +113,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
                 return;
             }
 
-            Directory.CreateDirectory(Library.DataDirectory);
-
-            await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-            using (var pragma = connection.CreateCommand())
-            {
-                pragma.CommandText = "PRAGMA journal_mode = WAL;";
-                await pragma.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            using (var schema = connection.CreateCommand())
-            {
-                schema.CommandText = CreateSchemaSql;
-                await schema.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            string? versionText;
-
-            using (var select = connection.CreateCommand())
-            {
-                select.CommandText = "SELECT value FROM library_info WHERE key = 'schema_version';";
-                versionText = await select.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
-            }
-
-            if (versionText is null)
-            {
-                using var insert = connection.CreateCommand();
-                insert.CommandText =
-                    "INSERT INTO library_info (key, value) VALUES ('schema_version', @version);";
-                insert.Parameters.AddWithValue(
-                    "@version",
-                    Library.CurrentFormatVersion.ToString(CultureInfo.InvariantCulture));
-                await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                if (!int.TryParse(versionText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version))
-                {
-                    throw new InvalidOperationException("该资源库的格式版本不受支持。");
-                }
-
-                if (version > Library.CurrentFormatVersion)
-                {
-                    throw new InvalidOperationException("该资源库由更新版本的 FrameShelf 创建，无法打开。");
-                }
-
-                if (version < Library.CurrentFormatVersion)
-                {
-                    throw new InvalidOperationException("该资源库的格式版本不受支持。");
-                }
-            }
-
+            await _work.RunAsync(InitializeCoreAsync, cancellationToken).ConfigureAwait(false);
             _initialized = true;
         }
         finally
@@ -172,10 +122,69 @@ public sealed class SqliteLibraryStore : ILibraryStore
         }
     }
 
+    private async Task InitializeCoreAsync(CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(Library.DataDirectory);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        using (var pragma = connection.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA journal_mode = WAL;";
+            await pragma.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        using (var schema = connection.CreateCommand())
+        {
+            schema.CommandText = CreateSchemaSql;
+            await schema.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        string? versionText;
+
+        using (var select = connection.CreateCommand())
+        {
+            select.CommandText = "SELECT value FROM library_info WHERE key = 'schema_version';";
+            versionText = await select.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        }
+
+        if (versionText is null)
+        {
+            using var insert = connection.CreateCommand();
+            insert.CommandText =
+                "INSERT INTO library_info (key, value) VALUES ('schema_version', @version);";
+            insert.Parameters.AddWithValue(
+                "@version",
+                Library.CurrentFormatVersion.ToString(CultureInfo.InvariantCulture));
+            await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (!int.TryParse(versionText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version))
+        {
+            throw new InvalidOperationException("该资源库的格式版本不受支持。");
+        }
+
+        if (version > Library.CurrentFormatVersion)
+        {
+            throw new InvalidOperationException("该资源库由更新版本的 FrameShelf 创建，无法打开。");
+        }
+
+        if (version < Library.CurrentFormatVersion)
+        {
+            throw new InvalidOperationException("该资源库的格式版本不受支持。");
+        }
+    }
+
     /// <inheritdoc />
-    public async Task<IReadOnlyList<MediaRecord>> QueryMediaAsync(
+    public Task<IReadOnlyList<MediaRecord>> QueryMediaAsync(
         MediaQuery query,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => QueryMediaCoreAsync(query, token), cancellationToken);
+
+    private async Task<IReadOnlyList<MediaRecord>> QueryMediaCoreAsync(
+        MediaQuery query,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -186,7 +195,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
         var where = BuildFilter(query, command);
         var sortColumn = SortColumns[query.SortField];
         var direction = query.SortDirection == SortDirection.Descending ? "DESC" : "ASC";
-        var join = query.SortField == MediaSortField.Duration ? DurationSortJoin : string.Empty;
+        var join = query.SortField == MediaSortField.Duration ? MetadataJoin : string.Empty;
 
         command.CommandText =
             $"SELECT {MediaColumns} FROM media{join} {where} " +
@@ -205,7 +214,86 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<int> CountMediaAsync(MediaQuery query, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<MediaRecord>> QueryVideosWithoutMetadataAsync(
+        MediaQuery scope,
+        long afterId,
+        int limit,
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(
+            token => QueryVideosWithoutMetadataCoreAsync(scope, afterId, limit, token),
+            cancellationToken);
+
+    private async Task<IReadOnlyList<MediaRecord>> QueryVideosWithoutMetadataCoreAsync(
+        MediaQuery scope,
+        long afterId,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+
+        var where = BuildFilter(scope, command);
+
+        // "Never analysed" is a missing row: the analysis writes a row even when MediaInfo found
+        // nothing usable, so a file is read at most once instead of on every start.
+        command.Parameters.AddWithValue("@videoKind", (int)MediaKind.Video);
+        command.Parameters.AddWithValue("@afterId", afterId);
+        command.Parameters.AddWithValue("@limit", limit);
+
+        command.CommandText =
+            $"SELECT {MediaColumns} FROM media{MetadataJoin} " +
+            (where.Length == 0 ? "WHERE " : where + " AND ") +
+            $"media.kind = @videoKind AND media_metadata.media_id IS NULL AND media.id > @afterId " +
+            "ORDER BY media.id ASC LIMIT @limit;";
+
+        var records = new List<MediaRecord>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            records.Add(ReadMediaRecord(reader));
+        }
+
+        return records;
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountVideosWithoutMetadataAsync(
+        MediaQuery scope,
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => CountVideosWithoutMetadataCoreAsync(scope, token), cancellationToken);
+
+    private async Task<int> CountVideosWithoutMetadataCoreAsync(
+        MediaQuery scope,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+
+        var where = BuildFilter(scope, command);
+        command.Parameters.AddWithValue("@videoKind", (int)MediaKind.Video);
+
+        command.CommandText =
+            $"SELECT COUNT(*) FROM media{MetadataJoin} " +
+            (where.Length == 0 ? "WHERE " : where + " AND ") +
+            "media.kind = @videoKind AND media_metadata.media_id IS NULL;";
+
+        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return Convert.ToInt32(result, CultureInfo.InvariantCulture);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountMediaAsync(MediaQuery query, CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => CountMediaCoreAsync(query, token), cancellationToken);
+
+    private async Task<int> CountMediaCoreAsync(MediaQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -221,9 +309,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<MediaRecord>> AddMediaAsync(
+    public Task<IReadOnlyList<MediaRecord>> AddMediaAsync(
         IReadOnlyList<MediaRecord> records,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => AddMediaCoreAsync(records, token), cancellationToken);
+
+    private async Task<IReadOnlyList<MediaRecord>> AddMediaCoreAsync(
+        IReadOnlyList<MediaRecord> records,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(records);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -307,9 +400,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task RemoveMediaAsync(
+    public Task RemoveMediaAsync(
         IReadOnlyList<long> mediaIds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => RemoveMediaCoreAsync(mediaIds, token), cancellationToken);
+
+    private async Task RemoveMediaCoreAsync(
+        IReadOnlyList<long> mediaIds,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mediaIds);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -343,9 +441,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<long>> RemoveMediaInFolderAsync(
+    public Task<IReadOnlyList<long>> RemoveMediaInFolderAsync(
         string folder,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => RemoveMediaInFolderCoreAsync(folder, token), cancellationToken);
+
+    private async Task<IReadOnlyList<long>> RemoveMediaInFolderCoreAsync(
+        string folder,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -374,11 +477,20 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task UpdateFileStateAsync(
+    public Task UpdateFileStateAsync(
         long mediaId,
         long sizeBytes,
         DateTimeOffset lastWriteTime,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(
+            token => UpdateFileStateCoreAsync(mediaId, sizeBytes, lastWriteTime, token),
+            cancellationToken);
+
+    private async Task UpdateFileStateCoreAsync(
+        long mediaId,
+        long sizeBytes,
+        DateTimeOffset lastWriteTime,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -393,11 +505,18 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task MoveMediaAsync(
+    public Task MoveMediaAsync(
         long mediaId,
         string storedPath,
         string folder,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => MoveMediaCoreAsync(mediaId, storedPath, folder, token), cancellationToken);
+
+    private async Task MoveMediaCoreAsync(
+        long mediaId,
+        string storedPath,
+        string folder,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -411,11 +530,18 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task RenameMediaAsync(
+    public Task RenameMediaAsync(
         long mediaId,
         string storedPath,
         string fileName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => RenameMediaCoreAsync(mediaId, storedPath, fileName, token), cancellationToken);
+
+    private async Task RenameMediaCoreAsync(
+        long mediaId,
+        string storedPath,
+        string fileName,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -430,10 +556,16 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<int> RenameFolderAsync(
+    public Task<int> RenameFolderAsync(
         string oldFolder,
         string newFolder,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => RenameFolderCoreAsync(oldFolder, newFolder, token), cancellationToken);
+
+    private async Task<int> RenameFolderCoreAsync(
+        string oldFolder,
+        string newFolder,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(oldFolder);
         ArgumentException.ThrowIfNullOrWhiteSpace(newFolder);
@@ -459,7 +591,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default) =>
+        _work.RunAsync(GetFoldersCoreAsync, cancellationToken);
+
+    private async Task<IReadOnlyList<FolderEntry>> GetFoldersCoreAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -488,10 +623,16 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task SetRatingAsync(
+    public Task SetRatingAsync(
         IReadOnlyList<long> mediaIds,
         int rating,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => SetRatingCoreAsync(mediaIds, rating, token), cancellationToken);
+
+    private async Task SetRatingCoreAsync(
+        IReadOnlyList<long> mediaIds,
+        int rating,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mediaIds);
 
@@ -532,7 +673,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<Tag>> GetTagsAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<Tag>> GetTagsAsync(CancellationToken cancellationToken = default) =>
+        _work.RunAsync(GetTagsCoreAsync, cancellationToken);
+
+    private async Task<IReadOnlyList<Tag>> GetTagsCoreAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -559,7 +703,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<Tag> CreateTagAsync(string name, CancellationToken cancellationToken = default)
+    public Task<Tag> CreateTagAsync(string name, CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => CreateTagCoreAsync(name, token), cancellationToken);
+
+    private async Task<Tag> CreateTagCoreAsync(string name, CancellationToken cancellationToken)
     {
         var normalizedName = NormalizeTagName(name);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -598,10 +745,16 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task RenameTagAsync(
+    public Task RenameTagAsync(
         long tagId,
         string name,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => RenameTagCoreAsync(tagId, name, token), cancellationToken);
+
+    private async Task RenameTagCoreAsync(
+        long tagId,
+        string name,
+        CancellationToken cancellationToken)
     {
         var normalizedName = NormalizeTagName(name);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -638,7 +791,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task DeleteTagAsync(long tagId, CancellationToken cancellationToken = default)
+    public Task DeleteTagAsync(long tagId, CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => DeleteTagCoreAsync(tagId, token), cancellationToken);
+
+    private async Task DeleteTagCoreAsync(long tagId, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -650,8 +806,12 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyDictionary<long, IReadOnlyList<Tag>>> GetAllMediaTagsAsync(
-        CancellationToken cancellationToken = default)
+    public Task<IReadOnlyDictionary<long, IReadOnlyList<Tag>>> GetAllMediaTagsAsync(
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(GetAllMediaTagsCoreAsync, cancellationToken);
+
+    private async Task<IReadOnlyDictionary<long, IReadOnlyList<Tag>>> GetAllMediaTagsCoreAsync(
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -688,10 +848,16 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task AddTagToMediaAsync(
+    public Task AddTagToMediaAsync(
         IReadOnlyList<long> mediaIds,
         long tagId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => AddTagToMediaCoreAsync(mediaIds, tagId, token), cancellationToken);
+
+    private async Task AddTagToMediaCoreAsync(
+        IReadOnlyList<long> mediaIds,
+        long tagId,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mediaIds);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -728,10 +894,16 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task RemoveTagFromMediaAsync(
+    public Task RemoveTagFromMediaAsync(
         IReadOnlyList<long> mediaIds,
         long tagId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => RemoveTagFromMediaCoreAsync(mediaIds, tagId, token), cancellationToken);
+
+    private async Task RemoveTagFromMediaCoreAsync(
+        IReadOnlyList<long> mediaIds,
+        long tagId,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mediaIds);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -767,9 +939,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<MediaMetadata?> GetMetadataAsync(
+    public Task<MediaMetadata?> GetMetadataAsync(
         long mediaId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => GetMetadataCoreAsync(mediaId, token), cancellationToken);
+
+    private async Task<MediaMetadata?> GetMetadataCoreAsync(
+        long mediaId,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -803,10 +980,16 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task SaveMetadataAsync(
+    public Task SaveMetadataAsync(
         long mediaId,
         MediaMetadata metadata,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => SaveMetadataCoreAsync(mediaId, metadata, token), cancellationToken);
+
+    private async Task SaveMetadataCoreAsync(
+        long mediaId,
+        MediaMetadata metadata,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -847,9 +1030,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<MediaMarker>> GetMarkersAsync(
+    public Task<IReadOnlyList<MediaMarker>> GetMarkersAsync(
         long mediaId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => GetMarkersCoreAsync(mediaId, token), cancellationToken);
+
+    private async Task<IReadOnlyList<MediaMarker>> GetMarkersCoreAsync(
+        long mediaId,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -883,11 +1071,18 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task<MediaMarker> AddMarkerAsync(
+    public Task<MediaMarker> AddMarkerAsync(
         long mediaId,
         long positionMs,
         string? note,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => AddMarkerCoreAsync(mediaId, positionMs, note, token), cancellationToken);
+
+    private async Task<MediaMarker> AddMarkerCoreAsync(
+        long mediaId,
+        long positionMs,
+        string? note,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -926,10 +1121,16 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task UpdateMarkerNoteAsync(
+    public Task UpdateMarkerNoteAsync(
         long markerId,
         string? note,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => UpdateMarkerNoteCoreAsync(markerId, note, token), cancellationToken);
+
+    private async Task UpdateMarkerNoteCoreAsync(
+        long markerId,
+        string? note,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -942,7 +1143,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
-    public async Task RemoveMarkerAsync(long markerId, CancellationToken cancellationToken = default)
+    public Task RemoveMarkerAsync(long markerId, CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => RemoveMarkerCoreAsync(markerId, token), cancellationToken);
+
+    private async Task RemoveMarkerCoreAsync(long markerId, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 

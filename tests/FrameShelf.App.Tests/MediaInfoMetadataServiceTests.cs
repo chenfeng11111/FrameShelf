@@ -95,7 +95,7 @@ public sealed class MediaInfoMetadataServiceTests
     /// A one second 64x64 H.264 clip with an AAC track, produced with
     /// <c>ffmpeg -f lavfi -i testsrc=duration=1:size=64x64:rate=10 ...</c>.
     /// </summary>
-    private const string TinyMp4Base64 =
+    internal const string TinyMp4Base64 =
         "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAFgttZGF03gIATGF2YzYyLjI4LjEwMgACOKVS00bu" +
         "s/aPt8SVdy0SJEiRJINq2natp2radq4ztXGdq2menbFO2Kw7VtO1cZ2rjOVZTlW05VtNixOOxOVZSECECECESUZKMqjKpTJW" +
         "lNdcrq7tzA3YpQJQMDAwMDGzcsssssspuWWWWWWU3LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL" +

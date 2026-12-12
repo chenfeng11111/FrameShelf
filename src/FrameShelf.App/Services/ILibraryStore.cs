@@ -15,6 +15,21 @@ public interface ILibraryStore : IDisposable
     Task<int> CountMediaAsync(MediaQuery query, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Returns up to <paramref name="limit"/> videos of <paramref name="scope"/> with an id greater
+    /// than <paramref name="afterId"/> that were never analysed, so that their duration (and the rest
+    /// of their technical metadata) can be read in the background. Iterating with the id of the last
+    /// record keeps the walk going even when a file has to be left for later.
+    /// </summary>
+    Task<IReadOnlyList<MediaRecord>> QueryVideosWithoutMetadataAsync(
+        MediaQuery scope,
+        long afterId,
+        int limit,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the number of videos of <paramref name="scope"/> that were never analysed.</summary>
+    Task<int> CountVideosWithoutMetadataAsync(MediaQuery scope, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Inserts the records and returns the ones actually inserted, with their ids.
     /// Records whose (location kind, stored path) already exists are skipped.
     /// </summary>

@@ -223,8 +223,11 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (ReferenceEquals(record, _record) && ReferenceEquals(library, _library))
+        if (IsSameMedia(library, record, _library, _record))
         {
+            // Reloading the browser hands over a new record object for the media that is already
+            // shown. Restarting the preview for it would cut playback on every filter or sort change.
+            _record = record;
             return;
         }
 
@@ -287,6 +290,31 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     /// <summary>Stops playback and clears the panel when the library closes.</summary>
     public void Stop() => Show(null, null);
+
+    /// <summary>
+    /// Returns true when both arguments describe the media that is already shown. Records are rebuilt
+    /// on every browser reload, so the identity of the shown media is its record id and stored path
+    /// inside the same library, not the object.
+    /// </summary>
+    internal static bool IsSameMedia(
+        Library? library,
+        MediaRecord? record,
+        Library? currentLibrary,
+        MediaRecord? currentRecord)
+    {
+        if (!ReferenceEquals(library, currentLibrary))
+        {
+            return false;
+        }
+
+        if (record is null || currentRecord is null)
+        {
+            return record is null && currentRecord is null;
+        }
+
+        return currentRecord.Id == record.Id
+            && string.Equals(currentRecord.StoredPath, record.StoredPath, StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// Loads the progress markers of a video from the library database into <see cref="Markers"/>.

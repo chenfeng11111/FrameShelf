@@ -82,19 +82,24 @@ public sealed class ThumbnailService : IThumbnailService
         cancellationToken.ThrowIfCancellationRequested();
 
         var mediaPath = record.ResolvePath(library.RootPath);
+        var thumbnailPath = GetThumbnailPath(library, record);
 
-        if (!File.Exists(mediaPath))
+        // Three file system queries decide whether a cached thumbnail can be reused; they are the
+        // whole cost of a cache hit and must not run on the thread that realizes cards. A re-sort
+        // realizes dozens of cards at once, and on a mechanical disk each query costs milliseconds.
+        var status = await Task.Run(() => CheckCache(thumbnailPath, mediaPath), cancellationToken)
+            .ConfigureAwait(false);
+
+        if (status == CacheStatus.MediaMissing)
         {
             return null;
         }
 
-        var thumbnailPath = GetThumbnailPath(library, record);
-
-        if (IsFresh(thumbnailPath, mediaPath))
+        if (status == CacheStatus.Fresh)
         {
             // The thumbnail is in use, so it is not the next one the cache limit removes. The limit
             // itself is checked in the background: showing a card never waits for a directory scan.
-            _cache.Touch(thumbnailPath);
+            _ = Task.Run(() => _cache.Touch(thumbnailPath));
             _ = EnsureCacheWithinLimitAsync(library);
             return thumbnailPath;
         }
@@ -268,6 +273,30 @@ public sealed class ThumbnailService : IThumbnailService
         {
             return 0;
         }
+    }
+
+    /// <summary>Reports whether the cached thumbnail of a media file can be used.</summary>
+    private enum CacheStatus
+    {
+        /// <summary>The media file itself is gone; no thumbnail can be shown.</summary>
+        MediaMissing,
+
+        /// <summary>The cached thumbnail is up to date.</summary>
+        Fresh,
+
+        /// <summary>The media file was changed after the thumbnail was made.</summary>
+        Stale
+    }
+
+    /// <summary>Checks the media file and its cached thumbnail; runs on a worker thread.</summary>
+    private static CacheStatus CheckCache(string thumbnailPath, string mediaPath)
+    {
+        if (!File.Exists(mediaPath))
+        {
+            return CacheStatus.MediaMissing;
+        }
+
+        return IsFresh(thumbnailPath, mediaPath) ? CacheStatus.Fresh : CacheStatus.Stale;
     }
 
     /// <summary>

@@ -785,4 +785,72 @@ public sealed class SqliteLibraryStoreTests
         await store.RemoveMediaAsync(ids);
         Assert.Equal(0, await store.CountMediaAsync(new MediaQuery()));
     }
+
+    [Fact]
+    public async Task VideosWithoutMetadataQueryReturnsPendingVideosInIdOrder()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("a", "known.mp4"), "known.mp4", kind: MediaKind.Video),
+            TestRecords.Library(Path.Combine("a", "pending.mp4"), "pending.mp4", kind: MediaKind.Video),
+            TestRecords.Library(Path.Combine("a", "photo.jpg"), "photo.jpg"),
+            TestRecords.Library(Path.Combine("b", "other.mp4"), "other.mp4", kind: MediaKind.Video)
+        ]);
+
+        var ids = inserted.ToDictionary(record => record.FileName, record => record.Id);
+
+        // An analysed video, even one that produced no usable value, is not pending any more.
+        await store.SaveMetadataAsync(
+            ids["known.mp4"],
+            new MediaMetadata { Duration = TimeSpan.FromSeconds(12) });
+        await store.SaveMetadataAsync(ids["pending.mp4"], new MediaMetadata());
+
+        var everything = new MediaQuery();
+        var folderA = new MediaQuery { LocationKind = MediaLocationKind.Library, Folder = "a" };
+
+        Assert.Equal(1, await store.CountVideosWithoutMetadataAsync(everything));
+        Assert.Equal(
+            ["other.mp4"],
+            (await store.QueryVideosWithoutMetadataAsync(everything, 0, 10)).Select(record => record.FileName));
+
+        // The scope limits the result to one folder, and the cursor advances by media id.
+        Assert.Empty(await store.QueryVideosWithoutMetadataAsync(folderA, 0, 10));
+        Assert.Equal(0, await store.CountVideosWithoutMetadataAsync(folderA));
+
+        Assert.Empty(await store.QueryVideosWithoutMetadataAsync(everything, ids["other.mp4"], 10));
+        Assert.Single(await store.QueryVideosWithoutMetadataAsync(everything, 0, 1));
+    }
+
+    [Fact]
+    public async Task QueryDoesNotRunOnTheCallingThread()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        // Enough rows that the query cannot possibly finish within the few microseconds before the
+        // assertion: the caller must get an unfinished task instead of a completed one.
+        var records = Enumerable.Range(0, 1500)
+            .Select(index =>
+            {
+                var name = $"video{index:D4}.mp4";
+                return TestRecords.Library(name, name, kind: MediaKind.Video);
+            })
+            .ToList();
+
+        await store.AddMediaAsync(records);
+
+        var task = store.QueryMediaAsync(new MediaQuery { SortField = MediaSortField.Duration });
+
+        // Microsoft.Data.Sqlite runs every command synchronously, so a query that is not moved to a
+        // worker thread would be finished here — and the whole read would have blocked this thread,
+        // which is the UI thread in the running application.
+        Assert.False(task.IsCompleted, "读取数据库必须离开调用线程，否则排序时会卡住界面");
+
+        Assert.Equal(1500, (await task).Count);
+    }
 }

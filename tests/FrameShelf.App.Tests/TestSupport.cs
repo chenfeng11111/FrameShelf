@@ -108,8 +108,10 @@ internal static class TestRecords
         DateTimeOffset? lastWriteTime = null,
         DateTimeOffset? importedAt = null,
         int rating = 0,
-        MediaKind kind = MediaKind.Image) => new()
+        MediaKind kind = MediaKind.Image,
+        long id = 0) => new()
     {
+        Id = id,
         LocationKind = MediaLocationKind.Library,
         StoredPath = storedPath,
         Folder = System.IO.Path.GetDirectoryName(storedPath) ?? string.Empty,

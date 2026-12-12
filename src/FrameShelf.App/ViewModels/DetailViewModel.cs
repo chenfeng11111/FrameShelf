@@ -127,6 +127,8 @@ public partial class DetailViewModel : ObservableObject
         IReadOnlyList<MediaItemViewModel> selected,
         MediaItemViewModel? primary)
     {
+        var previousId = Primary?.Id;
+
         _selected.Clear();
         _selected.AddRange(selected);
 
@@ -136,7 +138,10 @@ public partial class DetailViewModel : ObservableObject
         if (selected.Count == 1 && Primary is not null)
         {
             UpdateFileInfo(Primary);
-            _ = LoadMetadataAsync(Primary);
+
+            // The browser re-sorts in the background while durations are being read; the panel must
+            // not fall back to "读取中…" every time the same media is handed over again.
+            _ = LoadMetadataAsync(Primary, keepCurrentText: Primary.Id == previousId);
         }
         else
         {
@@ -248,7 +253,7 @@ public partial class DetailViewModel : ObservableObject
         LocationText = UnknownText;
     }
 
-    private async Task LoadMetadataAsync(MediaItemViewModel item)
+    private async Task LoadMetadataAsync(MediaItemViewModel item, bool keepCurrentText = false)
     {
         CancelMetadataLoad();
 
@@ -263,7 +268,11 @@ public partial class DetailViewModel : ObservableObject
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_owner.LibraryToken);
         _metadataCancellation = cancellation;
         IsMetadataLoading = true;
-        SetMetadataText(LoadingText);
+
+        if (!keepCurrentText)
+        {
+            SetMetadataText(LoadingText);
+        }
 
         try
         {

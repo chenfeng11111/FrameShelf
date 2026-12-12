@@ -20,10 +20,12 @@ public partial class BrowseViewModel : ObservableObject
     private const double TextAreaHeight = 52;
     private const double MinCardWidth = 72;
     private const int SearchDebounceMilliseconds = 300;
+    private const int MissingCheckChunkSize = 48;
 
     private readonly ThumbnailLoader _thumbnailLoader;
     private readonly IAppSettingsService _settings;
     private readonly Dictionary<MediaItemViewModel, CancellationTokenSource> _thumbnailRequests = [];
+    private readonly HashSet<string> _verifiedPaths = new(StringComparer.OrdinalIgnoreCase);
 
     private ILibraryStore? _store;
     private CancellationToken _libraryToken;
@@ -108,7 +110,7 @@ public partial class BrowseViewModel : ObservableObject
     public ObservableCollection<MediaItemViewModel> Items { get; } = [];
 
     /// <summary>Rows of up to <see cref="ItemsPerRow"/> cards, bound to the virtualized outer list.</summary>
-    public ObservableCollection<MediaRowViewModel> Rows { get; } = [];
+    public ObservableCollection<MediaRowViewModel> Rows { get; private set; } = [];
 
     /// <summary>Check boxes of the tag filter popup.</summary>
     public ObservableCollection<TagFilterItemViewModel> FilterTags { get; } = [];
@@ -225,6 +227,12 @@ public partial class BrowseViewModel : ObservableObject
     public IReadOnlyList<MediaItemViewModel> SelectedItems =>
         Items.Where(item => item.IsSelected).ToList();
 
+    /// <summary>
+    /// The filter and sort currently shown. Background work uses it to handle the media on screen
+    /// before the rest of the library.
+    /// </summary>
+    public MediaQuery CurrentQuery => BuildQuery();
+
     private IReadOnlyList<long> CheckedTagIds =>
         FilterTags.Where(tag => tag.IsChecked).Select(tag => tag.Id).ToList();
 
@@ -233,9 +241,13 @@ public partial class BrowseViewModel : ObservableObject
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _libraryToken = libraryToken;
+        _verifiedPaths.Clear();
         HasLibrary = true;
         ResetForLibrary();
     }
+
+    /// <summary>Forgets which files were already checked, so the next reload looks at the disk again.</summary>
+    public void ClearFileVerification() => _verifiedPaths.Clear();
 
     /// <summary>Cancels pending work and clears the browser when the library closes.</summary>
     public void Detach()
@@ -245,6 +257,7 @@ public partial class BrowseViewModel : ObservableObject
         CancelReloads();
         CancelThumbnailRequests();
         ClearItems();
+        _verifiedPaths.Clear();
         FilterTags.Clear();
         _folderKind = null;
         _folder = null;
@@ -345,7 +358,12 @@ public partial class BrowseViewModel : ObservableObject
     }
 
     /// <summary>Reloads the current query from the store.</summary>
-    public async Task ReloadAsync(bool preserveSelection)
+    /// <param name="preserveSelection">Keeps the selection of the items that are still shown.</param>
+    /// <param name="keepScrollPosition">
+    /// Scrolls back to the item that was at the top before the reload. Used when the list is rebuilt
+    /// in the background, so that the view does not jump to the top while the user is reading it.
+    /// </param>
+    public async Task ReloadAsync(bool preserveSelection, bool keepScrollPosition = false)
     {
         var store = _store;
 
@@ -358,6 +376,9 @@ public partial class BrowseViewModel : ObservableObject
             ? Items.Where(item => item.IsSelected).Select(item => item.Id).ToHashSet()
             : [];
         var primaryId = preserveSelection ? PrimarySelected?.Id : null;
+        var scrollAnchorId = keepScrollPosition && _topItemIndex >= 0 && _topItemIndex < Items.Count
+            ? Items[_topItemIndex].Id
+            : (long?)null;
 
         CancelReloads();
         var generation = ++_generation;
@@ -389,6 +410,17 @@ public partial class BrowseViewModel : ObservableObject
             ReplaceItems(newItems, selectedIds, primaryId);
             NotifyFilterState();
             IsLoading = false;
+
+            if (scrollAnchorId is { } anchorId)
+            {
+                // The items are new objects after a reload, so the anchor is looked up by id.
+                var anchor = Items.FirstOrDefault(item => item.Id == anchorId);
+
+                if (anchor is not null)
+                {
+                    ScrollToItemRequested?.Invoke(anchor);
+                }
+            }
 
             await MarkMissingAsync(newItems, token);
         }
@@ -814,7 +846,12 @@ public partial class BrowseViewModel : ObservableObject
     {
         UnsubscribeItems();
         Items.Clear();
-        Rows.Clear();
+
+        if (Rows.Count > 0)
+        {
+            Rows = [];
+            OnPropertyChanged(nameof(Rows));
+        }
     }
 
     private void UnsubscribeItems()
@@ -840,30 +877,33 @@ public partial class BrowseViewModel : ObservableObject
 
     private void RebuildRows()
     {
-        Rows.Clear();
+        // The row list is replaced in one step rather than filled item by item: every Add would
+        // otherwise notify the virtualizing panel, and a large library produces thousands of rows.
+        var rows = new ObservableCollection<MediaRowViewModel>();
 
-        if (Items.Count == 0)
+        if (Items.Count > 0)
         {
-            return;
-        }
+            var rowItems = new List<MediaItemViewModel>(_itemsPerRow);
 
-        var rowItems = new List<MediaItemViewModel>(_itemsPerRow);
-
-        foreach (var item in Items)
-        {
-            rowItems.Add(item);
-
-            if (rowItems.Count == _itemsPerRow)
+            foreach (var item in Items)
             {
-                Rows.Add(new MediaRowViewModel(rowItems.ToArray()));
-                rowItems.Clear();
+                rowItems.Add(item);
+
+                if (rowItems.Count == _itemsPerRow)
+                {
+                    rows.Add(new MediaRowViewModel(rowItems.ToArray()));
+                    rowItems.Clear();
+                }
+            }
+
+            if (rowItems.Count > 0)
+            {
+                rows.Add(new MediaRowViewModel(rowItems.ToArray()));
             }
         }
 
-        if (rowItems.Count > 0)
-        {
-            Rows.Add(new MediaRowViewModel(rowItems.ToArray()));
-        }
+        Rows = rows;
+        OnPropertyChanged(nameof(Rows));
     }
 
     private void SetItemsPerRow(int value, bool persist)
@@ -973,22 +1013,55 @@ public partial class BrowseViewModel : ObservableObject
 
     private async Task MarkMissingAsync(IReadOnlyList<MediaItemViewModel> items, CancellationToken token)
     {
+        // Each file is asked about once per session. The answer only changes when the file is modified,
+        // moved or deleted, and every reload — a keystroke in the search box, a new sort order — would
+        // otherwise queue thousands of metadata queries at the disk the cards also read from.
+        var pending = new List<MediaItemViewModel>();
+
+        foreach (var item in items)
+        {
+            if (!_verifiedPaths.Contains(VerificationKey(item)))
+            {
+                pending.Add(item);
+            }
+        }
+
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        var verified = new List<string>(pending.Count);
+
         try
         {
-            var results = await Task.Run(
-                () => items
-                    .Select(item => (Item: item, Exists: File.Exists(item.FilePath)))
-                    .ToList(),
-                token);
-
-            if (token.IsCancellationRequested)
+            // Small chunks keep the background sweep short: a new query or a closing library stops it
+            // between two chunks instead of waiting for a whole library of files.
+            for (var offset = 0; offset < pending.Count; offset += MissingCheckChunkSize)
             {
-                return;
-            }
+                token.ThrowIfCancellationRequested();
 
-            foreach (var (item, exists) in results)
-            {
-                item.IsMissing = !exists;
+                var chunk = pending.GetRange(
+                    offset,
+                    Math.Min(MissingCheckChunkSize, pending.Count - offset));
+
+                var results = await Task.Run(
+                        () => chunk
+                            .Select(item => (Item: item, Exists: File.Exists(item.FilePath)))
+                            .ToList(),
+                        token)
+                    .ConfigureAwait(true);
+
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                foreach (var (item, exists) in results)
+                {
+                    item.IsMissing = !exists;
+                    verified.Add(VerificationKey(item));
+                }
             }
         }
         catch (OperationCanceledException)
@@ -999,7 +1072,18 @@ public partial class BrowseViewModel : ObservableObject
         {
             // Missing-file detection is best effort; the records stay visible.
         }
+        finally
+        {
+            foreach (var key in verified)
+            {
+                _verifiedPaths.Add(key);
+            }
+        }
     }
+
+    /// <summary>Identifies the file of a record independently of the library it belongs to.</summary>
+    private static string VerificationKey(MediaItemViewModel item) =>
+        $"{(int)item.Record.LocationKind}:{item.Record.StoredPath}";
 
     private void ResetForLibrary()
     {

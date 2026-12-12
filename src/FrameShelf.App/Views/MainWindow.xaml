@@ -274,6 +274,12 @@
                      Foreground="{StaticResource AccentBrush}"
                      Text="{Binding ImportStatusText}"
                      Visibility="{Binding ImportStatusText, Converter={StaticResource StringToVisibility}}" />
+          <TextBlock Margin="0,0,14,0"
+                     FontSize="11"
+                     Foreground="{StaticResource TextMutedBrush}"
+                     Text="{Binding MetadataIndexText}"
+                     ToolTip="按视频时长排序时，时长在后台逐个读取，排序结果会随读取进度更新"
+                     Visibility="{Binding MetadataIndexText, Converter={StaticResource StringToVisibility}}" />
           <TextBlock FontSize="11"
                      Foreground="{StaticResource TextMutedBrush}"
                      Text="Ctrl+滚轮缩放 · F2 重命名 · Delete 移出 · Enter 打开 · 播放时 ←/→ 快退快进、↑/↓ 音量" />
