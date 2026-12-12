@@ -349,7 +349,8 @@ public partial class MainViewModel : ObservableObject
 
             await ReloadAllAsync();
 
-            // The imported videos have no duration yet; reading them keeps the duration sort honest.
+            // The imported videos have no duration yet; the duration sort, if it is the current one,
+            // picks them up here.
             ApplyMetadataIndexingScope();
         }
         catch (Exception exception)
@@ -1002,8 +1003,8 @@ public partial class MainViewModel : ObservableObject
 
         Browse.Attach(store, _libraryToken);
 
-        // Durations are read in the background for the videos of the selected folder, so that sorting
-        // by duration does not depend on which files happened to be selected before.
+        // The duration walk itself starts when the browser is sorted by duration; opening the
+        // library only makes the indexer ready, so browsing does not read video headers.
         StartMetadataIndexing(library, store);
         ApplyMetadataIndexingScope();
 
@@ -1137,8 +1138,9 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Points the background duration extraction at the folder selected in the tree. "全部媒体" and the
-    /// "外部引用" total are aggregates, not folders, so no file is read while one of them is shown.
+    /// Points the background duration extraction at the folder selected in the tree, but only while
+    /// the browser is sorted by duration. "全部媒体" and the "外部引用" total are aggregates, not
+    /// folders, so no file is read while one of them is shown either.
     /// </summary>
     private void ApplyMetadataIndexingScope()
     {
@@ -1149,38 +1151,58 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var locationKind = FolderTree.SelectedKind;
-        var folder = FolderTree.SelectedFolder;
+        // Choosing the duration sort is what starts (or resumes) the walk; opening a folder,
+        // importing or refreshing in any other order must not keep the disk busy, so leaving that
+        // sort stops whatever is left. An aggregate node has no folder to read either.
+        var scope = MetadataIndexRules.ResolveScope(
+            Browse.SelectedSort.Field,
+            FolderTree.SelectedKind,
+            FolderTree.SelectedFolder);
 
-        if (locationKind is not { } kind || folder is null)
+        if (scope is not { } target)
         {
-            // Nothing is selected to read: stop what an earlier folder started. Whatever was read so
-            // far stays in the database; switching back to the folder picks it up again.
-            indexer.Stop();
-            _metadataScope = null;
-            ResetMetadataIndexProgress();
+            StopMetadataWalk();
+
+            // Without a folder there is nothing to read, so the order stays the one built from the
+            // durations that happen to be known. Say so instead of leaving the list looking silently
+            // unsorted.
+            if (Browse.SelectedSort.Field == MediaSortField.Duration)
+            {
+                SetStatus("「全部媒体」这类汇总视图不读取时长：请在左侧选中一个文件夹，读完后按时长排序。");
+            }
+
             return;
         }
 
-        var scope = (Kind: kind, Folder: folder);
         var sameScope = _metadataScope is { } current
-            && current.Kind == scope.Kind
-            && string.Equals(current.Folder, scope.Folder, StringComparison.OrdinalIgnoreCase);
+            && current.Kind == target.Kind
+            && string.Equals(current.Folder, target.Folder, StringComparison.OrdinalIgnoreCase);
 
         if (!sameScope)
         {
             // The numbers of the previous folder describe media that is no longer on screen.
-            _metadataScope = scope;
+            _metadataScope = target;
             ResetMetadataIndexProgress();
         }
 
         indexer.Request(new MediaQuery
         {
-            LocationKind = kind,
-            Folder = folder,
+            LocationKind = target.Kind,
+            Folder = target.Folder,
             // The tree shows the media stored directly in the folder, not the subfolders.
             IncludeSubfolders = false
         });
+    }
+
+    /// <summary>
+    /// Stops the walk and forgets the folder it was reading. The durations that were found stay in
+    /// the database; a later duration sort picks the rest up again.
+    /// </summary>
+    private void StopMetadataWalk()
+    {
+        _metadataIndexer?.Stop();
+        _metadataScope = null;
+        ResetMetadataIndexProgress();
     }
 
     private void StopMetadataIndexing()
@@ -1204,13 +1226,20 @@ public partial class MainViewModel : ObservableObject
     {
         if (e.PropertyName == nameof(BrowseViewModel.SelectedSort))
         {
-            // The new order needs durations, so the folder on screen is measured before anything else.
+            // Choosing the duration sort starts measuring the folder on screen; any other sort stops it.
             ApplyMetadataIndexingScope();
         }
     }
 
     private void OnMetadataIndexProgress(object? sender, MetadataIndexProgress progress)
     {
+        // A progress event can still be in flight when the sort changed or the folder was left; the
+        // bar only ever describes the walk that the current view is waiting for.
+        if (_metadataScope is null || Browse.SelectedSort.Field != MediaSortField.Duration)
+        {
+            return;
+        }
+
         MetadataIndexText = $"正在读取视频时长 {progress.Completed}/{progress.Total}";
         MetadataIndexPercent = progress.Total > 0
             ? Math.Clamp(progress.Completed * 100d / progress.Total, 0, 100)

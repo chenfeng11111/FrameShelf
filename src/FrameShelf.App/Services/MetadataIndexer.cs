@@ -19,7 +19,8 @@ public readonly record struct MetadataIndexProgress(int Total, int Completed, in
 /// durations at all; sorting by duration would then fall back to the file name for every video. This
 /// indexer walks the videos of the folder the user selected, one file at a time, and stores the results
 /// in the library database. It never reads outside that folder: an aggregate view such as "全部媒体"
-/// has no folder of its own, so nothing is read for it.
+/// has no folder of its own, so nothing is read for it. The caller decides when it runs: the browser
+/// only asks for a folder while the list is sorted by duration.
 /// </para>
 /// <para>
 /// A single file at a time, plus a short pause between files, keeps the disk usable for everything else.

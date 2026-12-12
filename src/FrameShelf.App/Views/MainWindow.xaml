@@ -277,7 +277,7 @@
           <StackPanel Margin="0,0,14,0"
                       VerticalAlignment="Center"
                       Orientation="Horizontal"
-                      ToolTip="视频时长在后台逐个读取；当前文件夹的视频全部读取完成后，才会按时长重新排序"
+                      ToolTip="按视频时长排序时，时长在后台逐个读取；当前文件夹读取完成后才按完整时长重新排序"
                       Visibility="{Binding MetadataIndexText, Converter={StaticResource StringToVisibility}}">
             <ProgressBar Width="96"
                          Height="5"
