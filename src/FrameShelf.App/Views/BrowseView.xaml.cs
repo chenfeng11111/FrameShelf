@@ -43,7 +43,7 @@ public partial class BrowseView : UserControl
 
         if (_browse is not null)
         {
-            _browse.ScrollToItemRequested -= OnScrollToItemRequested;
+            _browse.ScrollToRowRequested -= OnScrollToRowRequested;
         }
     }
 
@@ -51,22 +51,28 @@ public partial class BrowseView : UserControl
     {
         if (_browse is not null)
         {
-            _browse.ScrollToItemRequested -= OnScrollToItemRequested;
+            _browse.ScrollToRowRequested -= OnScrollToRowRequested;
         }
 
         _browse = DataContext as BrowseViewModel;
 
         if (_browse is not null)
         {
-            _browse.ScrollToItemRequested += OnScrollToItemRequested;
+            _browse.ScrollToRowRequested += OnScrollToRowRequested;
         }
     }
 
-    private void OnScrollToItemRequested(MediaItemViewModel item)
+    /// <summary>
+    /// Puts the requested row back on top after the list was rebuilt. The rebuild drops every row
+    /// container, and while the new rows are measured WPF counts a viewport that is taller than the
+    /// real one, so it clamps the offset of a list scrolled near its end to a smaller maximum. That
+    /// clamp is not undone when the viewport grows back, which shows up as the scroll bar stepping
+    /// forward whenever a file is deleted or renamed; applying the row again after the layout pass
+    /// keeps the list where the user left it.
+    /// </summary>
+    private void OnScrollToRowRequested(int row)
     {
-        var browse = _browse;
-
-        if (browse is null)
+        if (_browse is null || row < 0)
         {
             return;
         }
@@ -74,18 +80,16 @@ public partial class BrowseView : UserControl
         Dispatcher.BeginInvoke(
             new Action(() =>
             {
-                var index = browse.Items.IndexOf(item);
-
-                if (index < 0)
+                if (FindScrollViewer(RowList) is not { } scrollViewer)
                 {
                     return;
                 }
 
-                var rowIndex = index / Math.Max(1, browse.ItemsPerRow);
-
-                if (rowIndex >= 0 && rowIndex < browse.Rows.Count)
+                // CanContentScroll is on, so the offset counts rows. The scroll viewer coerces the
+                // row to the last one that still fits when the new list is shorter than before.
+                if (Math.Abs(scrollViewer.VerticalOffset - row) > 0.01)
                 {
-                    RowList.ScrollIntoView(browse.Rows[rowIndex]);
+                    scrollViewer.ScrollToVerticalOffset(row);
                 }
             }),
             DispatcherPriority.Loaded);
@@ -114,7 +118,7 @@ public partial class BrowseView : UserControl
 
         // CanContentScroll is true, so VerticalOffset counts rows rather than pixels.
         var topRow = Math.Max(0, (int)Math.Round(e.VerticalOffset));
-        _browse.SetTopItemIndex(topRow * _browse.ItemsPerRow);
+        _browse.SetTopRow(topRow);
     }
 
     private void RowList_PreviewKeyDown(object sender, KeyEventArgs e)

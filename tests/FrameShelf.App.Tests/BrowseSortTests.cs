@@ -148,18 +148,19 @@ public sealed class BrowseSortTests
     }
 
     [Fact]
-    public async Task KeepingTheScrollPositionAnchorsTheListToTheTopItem()
+    public async Task KeepingTheScrollPositionFollowsTheCardThatWasOnTop()
     {
         using var workspace = new TempDirectory();
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
         await store.AddMediaAsync(
-        [
-            TestRecords.Library("a.jpg", "a.jpg", sizeBytes: 100),
-            TestRecords.Library("b.jpg", "b.jpg", sizeBytes: 300),
-            TestRecords.Library("c.jpg", "c.jpg", sizeBytes: 200)
-        ]);
+            Enumerable.Range(1, 12)
+                .Select(index => TestRecords.Library(
+                    $"file{index:D2}.jpg",
+                    $"file{index:D2}.jpg",
+                    sizeBytes: index * 100))
+                .ToList());
 
         using var thumbnailLoader = new ThumbnailLoader(new NullThumbnailService());
         var browse = new BrowseViewModel(thumbnailLoader, new FakeSettings());
@@ -169,24 +170,91 @@ public sealed class BrowseSortTests
         browse.SelectedSort = browse.SortOptions.Single(option => option.Field == MediaSortField.Size);
         await browse.ReloadAsync(preserveSelection: false);
 
-        // "a.jpg" is at the top of the viewport; sorting by size descending moves it to the end.
-        var anchor = browse.Items[0];
-        browse.SetTopItemIndex(0);
-
-        var scrolled = new List<MediaItemViewModel>();
-        browse.ScrollToItemRequested += item => scrolled.Add(item);
+        // "file11.jpg" is the first card of the last row here; sorting by size descending moves it
+        // up to the second card, which is in the first row.
+        browse.SetTopRow(2);
+        var rows = new List<int>();
+        browse.ScrollToRowRequested += row => rows.Add(row);
 
         browse.IsDescending = true;
         await browse.ReloadAsync(preserveSelection: true, keepScrollPosition: true);
 
-        Assert.Equal(["b.jpg", "c.jpg", "a.jpg"], browse.Items.Select(item => item.FileName));
-        Assert.Equal(anchor.Id, Assert.Single(scrolled).Id);
-        Assert.NotEqual(0, browse.Items.IndexOf(Assert.Single(scrolled)));
+        Assert.Equal(["file12.jpg", "file11.jpg", "file10.jpg"], browse.Items.Take(3).Select(item => item.FileName));
+        Assert.Equal(0, Assert.Single(rows));
+    }
 
-        // A reload that is not a background refresh leaves the scroll position alone.
-        scrolled.Clear();
+    [Fact]
+    public async Task AReloadThatOnlyRebuildsTheListKeepsTheTopRow()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        // Twelve cards in three rows of five, so the row of the viewport can be something else than
+        // the first one.
+        await store.AddMediaAsync(
+            Enumerable.Range(1, 12)
+                .Select(index => TestRecords.Library(
+                    $"file{index:D2}.jpg",
+                    $"file{index:D2}.jpg",
+                    sizeBytes: index * 100))
+                .ToList());
+
+        using var thumbnailLoader = new ThumbnailLoader(new NullThumbnailService());
+        var browse = new BrowseViewModel(thumbnailLoader, new FakeSettings());
+        browse.Attach(store, CancellationToken.None);
+        await browse.ReloadAsync(preserveSelection: false);
         await browse.ReloadAsync(preserveSelection: true);
-        Assert.Empty(scrolled);
+
+        Assert.Equal(BrowseZoom.DefaultItemsPerRow, browse.ItemsPerRow);
+        Assert.Equal(3, browse.Rows.Count);
+
+        browse.SetTopRow(2);
+
+        var rows = new List<int>();
+        browse.ScrollToRowRequested += row => rows.Add(row);
+
+        // Deleting or renaming a file ends in a reload like this one; the view has to put the same
+        // row back on top, otherwise the list steps forward when it is scrolled near its end.
+        await browse.ReloadAsync(preserveSelection: true);
+
+        Assert.Equal(2, Assert.Single(rows));
+    }
+
+    [Fact]
+    public async Task LosingTheCardOnTopKeepsTheRowOfTheViewport()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var inserted = await store.AddMediaAsync(
+            Enumerable.Range(1, 12)
+                .Select(index => TestRecords.Library(
+                    $"file{index:D2}.jpg",
+                    $"file{index:D2}.jpg",
+                    sizeBytes: index * 100))
+                .ToList());
+
+        using var thumbnailLoader = new ThumbnailLoader(new NullThumbnailService());
+        var browse = new BrowseViewModel(thumbnailLoader, new FakeSettings());
+        browse.Attach(store, CancellationToken.None);
+        await browse.ReloadAsync(preserveSelection: false);
+        await browse.ReloadAsync(preserveSelection: true);
+
+        browse.SetTopRow(2);
+        var removed = browse.Items[(2 * browse.ItemsPerRow)];
+        await store.RemoveMediaAsync([removed.Id]);
+
+        var rows = new List<int>();
+        browse.ScrollToRowRequested += row => rows.Add(row);
+
+        // The anchored card is gone, so the viewport stays on the row it was on instead of jumping.
+        await browse.ReloadAsync(preserveSelection: true, keepScrollPosition: true);
+
+        Assert.DoesNotContain(browse.Items, item => item.Id == removed.Id);
+        Assert.Equal(2, Assert.Single(rows));
+        Assert.Equal(inserted.Count - 1, browse.Items.Count);
     }
 
     private sealed class NameDurationMetadataService : IMetadataService

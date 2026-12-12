@@ -36,7 +36,9 @@ public partial class BrowseViewModel : ObservableObject
     private string? _folder;
     private int _generation;
     private int _itemsPerRow;
-    private int _topItemIndex;
+
+    /// <summary>First row of the viewport, as reported by the view; the anchor for every rebuild.</summary>
+    private int _topRow;
     private double _viewportWidth;
     private bool _suppressFilterEvents;
     private bool _suppressSelectionEvents;
@@ -100,8 +102,13 @@ public partial class BrowseViewModel : ObservableObject
     /// <summary>Raised when files or folders were dropped onto the browser and have to be imported.</summary>
     public event EventHandler<IReadOnlyList<string>>? ImportRequested;
 
-    /// <summary>Raised after a zoom change so the view scrolls the item that was at the top back into view.</summary>
-    public event Action<MediaItemViewModel>? ScrollToItemRequested;
+    /// <summary>
+    /// Raised after the row list was rebuilt, with the row that has to sit at the top of the viewport.
+    /// The rebuild drops every container, and while the new rows are measured WPF briefly counts a
+    /// taller viewport, so it clamps the offset to a smaller maximum; the scroll position has to be
+    /// applied again afterwards or a list scrolled near its end steps forward by a row or two.
+    /// </summary>
+    public event Action<int>? ScrollToRowRequested;
 
     /// <summary>Raised when "清除筛选" also needs the folder tree to return to its root.</summary>
     public event Action? FolderResetRequested;
@@ -377,8 +384,9 @@ public partial class BrowseViewModel : ObservableObject
     /// <summary>Reloads the current query from the store.</summary>
     /// <param name="preserveSelection">Keeps the selection of the items that are still shown.</param>
     /// <param name="keepScrollPosition">
-    /// Scrolls back to the item that was at the top before the reload. Used when the list is rebuilt
-    /// in the background, so that the view does not jump to the top while the user is reading it.
+    /// Keeps the row shown at the top on screen even when the new order moved the media it holds:
+    /// the viewport follows that media instead of the row number. Used when the list is rebuilt in
+    /// the background, so that the view does not jump while the user is reading it.
     /// </param>
     public async Task ReloadAsync(bool preserveSelection, bool keepScrollPosition = false)
     {
@@ -393,8 +401,9 @@ public partial class BrowseViewModel : ObservableObject
             ? Items.Where(item => item.IsSelected).Select(item => item.Id).ToHashSet()
             : [];
         var primaryId = preserveSelection ? PrimarySelected?.Id : null;
-        var scrollAnchorId = keepScrollPosition && _topItemIndex >= 0 && _topItemIndex < Items.Count
-            ? Items[_topItemIndex].Id
+        var scrollRow = _topRow;
+        var scrollAnchorId = keepScrollPosition && TopItemIndex >= 0 && TopItemIndex < Items.Count
+            ? Items[TopItemIndex].Id
             : (long?)null;
 
         CancelReloads();
@@ -427,17 +436,7 @@ public partial class BrowseViewModel : ObservableObject
             ReplaceItems(newItems, selectedIds, primaryId);
             NotifyFilterState();
             IsLoading = false;
-
-            if (scrollAnchorId is { } anchorId)
-            {
-                // The items are new objects after a reload, so the anchor is looked up by id.
-                var anchor = Items.FirstOrDefault(item => item.Id == anchorId);
-
-                if (anchor is not null)
-                {
-                    ScrollToItemRequested?.Invoke(anchor);
-                }
-            }
+            RequestScrollToRow(scrollRow, scrollAnchorId);
 
             await MarkMissingAsync(newItems, token);
         }
@@ -511,11 +510,11 @@ public partial class BrowseViewModel : ObservableObject
         UpdateCardMetrics();
     }
 
-    /// <summary>The view reports the item at the top of the viewport for zoom anchoring.</summary>
-    public void SetTopItemIndex(int index)
-    {
-        _topItemIndex = index;
-    }
+    /// <summary>The view reports the row at the top of the viewport, which is the anchor of a rebuild.</summary>
+    public void SetTopRow(int row) => _topRow = Math.Max(0, row);
+
+    /// <summary>Card index of the first card of the row shown at the top.</summary>
+    private int TopItemIndex => _topRow * _itemsPerRow;
 
     /// <summary>Makes the thumbnails larger (fewer cards per row).</summary>
     public void ZoomIn() => SetItemsPerRow(BrowseZoom.Clamp(_itemsPerRow - 1), persist: true);
@@ -954,7 +953,8 @@ public partial class BrowseViewModel : ObservableObject
             return;
         }
 
-        var topItem = _topItemIndex >= 0 && _topItemIndex < Items.Count ? Items[_topItemIndex] : null;
+        var topItemIndex = TopItemIndex;
+        var topItem = topItemIndex >= 0 && topItemIndex < Items.Count ? Items[topItemIndex] : null;
 
         _itemsPerRow = value;
 
@@ -981,8 +981,44 @@ public partial class BrowseViewModel : ObservableObject
 
         if (topItem is not null)
         {
-            ScrollToItemRequested?.Invoke(topItem);
+            // The number of cards per row changed, so the row of that card has to be computed again.
+            var row = Items.IndexOf(topItem);
+
+            if (row >= 0)
+            {
+                ScrollToRowRequested?.Invoke(row / _itemsPerRow);
+            }
         }
+    }
+
+    /// <summary>
+    /// Asks the view to put a row back on top after a rebuild. When the reload followed a card, the
+    /// row is the one that card ended up in, so a re-sorted list keeps showing that card; otherwise
+    /// the viewport stays on the row it was on, which is what a delete or a rename has to do.
+    /// </summary>
+    private void RequestScrollToRow(int scrollRow, long? scrollAnchorId)
+    {
+        if (Rows.Count == 0)
+        {
+            return;
+        }
+
+        var row = scrollRow;
+
+        if (scrollAnchorId is { } anchorId)
+        {
+            // The items are new objects after a reload, so the anchor is looked up by id.
+            for (var index = 0; index < Items.Count; index++)
+            {
+                if (Items[index].Id == anchorId)
+                {
+                    row = index / _itemsPerRow;
+                    break;
+                }
+            }
+        }
+
+        ScrollToRowRequested?.Invoke(Math.Max(0, row));
     }
 
     private void UpdateCardMetrics()
@@ -1158,7 +1194,7 @@ public partial class BrowseViewModel : ObservableObject
 
         PrimarySelected = null;
         ResultCount = 0;
-        _topItemIndex = 0;
+        _topRow = 0;
         NotifyFilterState();
     }
 
