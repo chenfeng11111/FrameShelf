@@ -17,9 +17,6 @@ namespace FrameShelf.App.ViewModels;
 /// </summary>
 public partial class MainViewModel : ObservableObject
 {
-    /// <summary>How often the browser re-sorts while background durations are still arriving.</summary>
-    private const int DurationRefreshDelayMilliseconds = 700;
-
     private readonly ILibraryService _libraryService;
     private readonly IImportService _importService;
     private readonly ILibraryOrganizer _libraryOrganizer;
@@ -32,7 +29,13 @@ public partial class MainViewModel : ObservableObject
     private ILibraryStore? _store;
     private Library? _currentLibrary;
     private MetadataIndexer? _metadataIndexer;
-    private CancellationTokenSource? _durationRefreshCancellation;
+
+    /// <summary>
+    /// The folder the running duration extraction was requested for, or null when nothing is being
+    /// read. The browser is re-sorted only when the walk for this folder is over.
+    /// </summary>
+    private (MediaLocationKind Kind, string Folder)? _metadataScope;
+
     private CancellationTokenSource? _libraryCancellation;
     private CancellationToken _libraryToken;
     private int _storeGeneration;
@@ -128,6 +131,13 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string _metadataIndexText = string.Empty;
 
+    /// <summary>
+    /// Progress of the background duration extraction in percent, bound to the progress bar in the
+    /// status bar. It only describes the walk; the browser is re-sorted once, after it is over.
+    /// </summary>
+    [ObservableProperty]
+    private double _metadataIndexPercent;
+
     [ObservableProperty]
     private bool _hasRecentLibraries;
 
@@ -184,7 +194,6 @@ public partial class MainViewModel : ObservableObject
             _libraryCancellation?.Dispose();
             _libraryCancellation = null;
             StopMetadataIndexing();
-            CancelDurationRefresh();
             Browse.Detach();
             _store?.Dispose();
             _store = null;
@@ -1025,7 +1034,6 @@ public partial class MainViewModel : ObservableObject
         _libraryToken = CancellationToken.None;
 
         StopMetadataIndexing();
-        CancelDurationRefresh();
         Browse.Detach();
         FolderTree.Reset();
         TagManager.Reset();
@@ -1146,10 +1154,24 @@ public partial class MainViewModel : ObservableObject
 
         if (locationKind is not { } kind || folder is null)
         {
-            // Nothing is selected to read: stop what an earlier folder started.
+            // Nothing is selected to read: stop what an earlier folder started. Whatever was read so
+            // far stays in the database; switching back to the folder picks it up again.
             indexer.Stop();
-            MetadataIndexText = string.Empty;
+            _metadataScope = null;
+            ResetMetadataIndexProgress();
             return;
+        }
+
+        var scope = (Kind: kind, Folder: folder);
+        var sameScope = _metadataScope is { } current
+            && current.Kind == scope.Kind
+            && string.Equals(current.Folder, scope.Folder, StringComparison.OrdinalIgnoreCase);
+
+        if (!sameScope)
+        {
+            // The numbers of the previous folder describe media that is no longer on screen.
+            _metadataScope = scope;
+            ResetMetadataIndexProgress();
         }
 
         indexer.Request(new MediaQuery
@@ -1165,7 +1187,8 @@ public partial class MainViewModel : ObservableObject
     {
         var indexer = _metadataIndexer;
         _metadataIndexer = null;
-        MetadataIndexText = string.Empty;
+        _metadataScope = null;
+        ResetMetadataIndexProgress();
 
         if (indexer is null)
         {
@@ -1188,82 +1211,39 @@ public partial class MainViewModel : ObservableObject
 
     private void OnMetadataIndexProgress(object? sender, MetadataIndexProgress progress)
     {
-        MetadataIndexText = progress.Completed < progress.Total
-            ? $"正在读取视频时长 {progress.Completed}/{progress.Total}"
-            : $"正在读取视频时长（已完成 {progress.Completed} 个）";
-
-        if (Browse.SelectedSort.Field == MediaSortField.Duration)
-        {
-            ScheduleDurationRefresh();
-        }
+        MetadataIndexText = $"正在读取视频时长 {progress.Completed}/{progress.Total}";
+        MetadataIndexPercent = progress.Total > 0
+            ? Math.Clamp(progress.Completed * 100d / progress.Total, 0, 100)
+            : 0;
     }
 
     private void OnMetadataIndexFinished(object? sender, MetadataIndexProgress progress)
     {
-        MetadataIndexText = string.Empty;
+        var measured = _metadataScope;
+        ResetMetadataIndexProgress();
 
-        // Nothing was measured, so the order on screen is already the final one.
-        if (progress.Indexed == 0 || Browse.SelectedSort.Field != MediaSortField.Duration)
+        // Only the folder that was just measured can change its order, and only when durations were
+        // actually found: a walk that measured nothing leaves the order on screen correct as it is.
+        if (measured is not { } scope
+            || progress.Indexed == 0
+            || Browse.SelectedSort.Field != MediaSortField.Duration
+            || FolderTree.SelectedKind != scope.Kind
+            || !string.Equals(FolderTree.SelectedFolder, scope.Folder, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        // The last durations can arrive after the pending refresh; re-sort once more so that the
-        // final order is the final data.
-        CancelDurationRefresh();
+        // Every video of the folder is measured, so this is the one and only re-sort that shows the
+        // final order. Re-sorting while the durations are still arriving would replace the whole
+        // list a dozen times and move items around underneath the user.
         _ = Browse.ReloadAsync(preserveSelection: true, keepScrollPosition: true);
+        SetStatus($"已读取 {progress.Indexed} 个视频的时长，并按完整时长重新排序。");
     }
 
-    /// <summary>Queues one re-sort of the browser once the durations of a window of videos arrived.</summary>
-    private void ScheduleDurationRefresh()
+    private void ResetMetadataIndexProgress()
     {
-        if (_durationRefreshCancellation is not null)
-        {
-            return;
-        }
-
-        var cancellation = new CancellationTokenSource();
-        _durationRefreshCancellation = cancellation;
-        _ = RefreshForDurationsAsync(cancellation);
-    }
-
-    private async Task RefreshForDurationsAsync(CancellationTokenSource cancellation)
-    {
-        try
-        {
-            // Durations arrive in a stream; re-sorting for every file would replace the whole list a
-            // dozen times per second. One refresh per window keeps the order correct without churn,
-            // and the list is anchored to what the user was looking at.
-            await Task.Delay(DurationRefreshDelayMilliseconds, cancellation.Token);
-            await Browse.ReloadAsync(preserveSelection: true, keepScrollPosition: true);
-        }
-        catch (OperationCanceledException)
-        {
-            // A newer refresh replaced this one, or the library was closed.
-        }
-        finally
-        {
-            if (ReferenceEquals(_durationRefreshCancellation, cancellation))
-            {
-                _durationRefreshCancellation = null;
-            }
-
-            cancellation.Dispose();
-        }
-    }
-
-    private void CancelDurationRefresh()
-    {
-        var cancellation = _durationRefreshCancellation;
-        _durationRefreshCancellation = null;
-
-        if (cancellation is null)
-        {
-            return;
-        }
-
-        cancellation.Cancel();
-        cancellation.Dispose();
+        MetadataIndexText = string.Empty;
+        MetadataIndexPercent = 0;
     }
 
     private void RefreshRecentLibraries()
