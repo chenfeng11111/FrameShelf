@@ -85,26 +85,53 @@
             CornerRadius="8">
       <Grid>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <ItemsControl ItemsSource="{Binding Items}">
+          <ItemsControl ItemsSource="{Binding Groups}">
             <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Grid Margin="2,1">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                  </Grid.ColumnDefinitions>
-                  <CheckBox VerticalAlignment="Center"
-                            Content="{Binding DisplayText}"
-                            IsChecked="{Binding IsChecked, Mode=TwoWay}"
-                            IsEnabled="{Binding IsSelectable}" />
-                  <TextBlock Grid.Column="1"
-                             Margin="8,0,2,0"
-                             VerticalAlignment="Center"
-                             FontSize="10"
-                             Foreground="{StaticResource TextMutedBrush}"
-                             Text="{Binding StateText}"
-                             Visibility="{Binding HasStateText, Converter={StaticResource BoolToVisibility}}" />
-                </Grid>
+              <DataTemplate DataType="{x:Type vm:TagPickerGroupViewModel}">
+                <StackPanel Margin="0,0,0,4">
+                  <!-- Tags are grouped like in the tag manager, so they are easier to find here -->
+                  <ToggleButton Margin="2,2,2,0"
+                                Content="{Binding HeaderText}"
+                                IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                                Style="{StaticResource GroupHeaderToggleStyle}"
+                                ToolTip="点击折叠或展开这个分组"
+                                Visibility="{Binding ShowHeader, Converter={StaticResource BoolToVisibility}}" />
+                  <ItemsControl ItemsSource="{Binding Items}"
+                                Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisibility}}">
+                    <ItemsControl.Style>
+                      <Style TargetType="ItemsControl">
+                        <!-- Tags are indented below a group header, and flush when the list is flat. -->
+                        <Setter Property="Margin" Value="0" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding ShowHeader}" Value="True">
+                            <Setter Property="Margin" Value="14,0,0,0" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </ItemsControl.Style>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="{x:Type vm:TagPickerItemViewModel}">
+                        <Grid Margin="2,1">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <CheckBox VerticalAlignment="Center"
+                                    Content="{Binding DisplayText}"
+                                    IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                    IsEnabled="{Binding IsSelectable}" />
+                          <TextBlock Grid.Column="1"
+                                     Margin="8,0,2,0"
+                                     VerticalAlignment="Center"
+                                     FontSize="10"
+                                     Foreground="{StaticResource TextMutedBrush}"
+                                     Text="{Binding StateText}"
+                                     Visibility="{Binding HasStateText, Converter={StaticResource BoolToVisibility}}" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>

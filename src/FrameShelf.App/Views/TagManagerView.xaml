@@ -7,20 +7,38 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:TagManagerViewModel}"
              FontSize="12">
-  <UserControl.InputBindings>
-    <KeyBinding Key="Enter" Command="{Binding AddTagCommand}" />
-  </UserControl.InputBindings>
-
   <Grid>
     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <TextBlock Style="{StaticResource PanelHeaderStyle}" Text="标签管理" />
+    <!-- Header: the group button only organizes the tag dictionary -->
+    <Grid Grid.Row="0" Margin="12,10,10,8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Grid.Column="0"
+                 VerticalAlignment="Center"
+                 FontSize="12"
+                 FontWeight="SemiBold"
+                 Foreground="{StaticResource TextSecondaryBrush}"
+                 Text="标签管理"
+                 TextTrimming="CharacterEllipsis"
+                 ToolTip="分组只用于整理标签：在这里和「添加标签」时按分组折叠、查找，不影响筛选" />
+      <Button Grid.Column="1"
+              Padding="6,2"
+              AutomationProperties.AutomationId="CreateTagGroupButton"
+              Command="{Binding CreateGroupCommand}"
+              Content="＋ 分组"
+              Style="{StaticResource FlatButtonStyle}"
+              ToolTip="新建标签分组，把标签归类，方便查找" />
+    </Grid>
 
-    <Grid Grid.Row="1" Margin="10,0,10,8">
+    <Grid Grid.Row="1" Margin="10,0,10,6">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="Auto" />
@@ -31,7 +49,11 @@
                MinHeight="28"
                Padding="7,3"
                Text="{Binding NewTagName, UpdateSourceTrigger=PropertyChanged}"
-               ToolTip="输入新标签名称" />
+               ToolTip="输入新标签名称，按 Enter 添加">
+        <TextBox.InputBindings>
+          <KeyBinding Key="Enter" Command="{Binding AddTagCommand}" />
+        </TextBox.InputBindings>
+      </TextBox>
       <Button Grid.Column="1"
               AutomationProperties.AutomationId="AddTagButton"
               Margin="6,0,0,0"
@@ -42,48 +64,163 @@
               Style="{StaticResource AccentButtonStyle}" />
     </Grid>
 
-    <Grid Grid.Row="2">
-      <ListBox Margin="6,0,6,8" ItemsSource="{Binding Tags}">
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <TextBlock VerticalAlignment="Center"
-                         FontSize="12"
-                         Text="{Binding Name}"
-                         TextTrimming="CharacterEllipsis"
-                         ToolTip="{Binding Name}" />
-              <Border Grid.Column="1"
-                      Margin="6,0,2,0"
-                      Padding="6,1"
-                      VerticalAlignment="Center"
-                      Background="{StaticResource SurfaceAltBrush}"
-                      CornerRadius="8">
-                <TextBlock FontSize="10"
-                           Foreground="{StaticResource TextMutedBrush}"
-                           Text="{Binding MediaCount}" />
-              </Border>
-              <StackPanel Grid.Column="2" Orientation="Horizontal">
-                <Button Command="{Binding DataContext.RenameTagCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                        CommandParameter="{Binding}"
-                        Content="重命名"
-                        Style="{StaticResource FlatButtonStyle}"
-                        ToolTip="重命名标签" />
-                <Button Command="{Binding DataContext.DeleteTagCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                        CommandParameter="{Binding}"
-                        Content="删除"
-                        Foreground="{StaticResource DangerBrush}"
-                        Style="{StaticResource FlatButtonStyle}"
-                        ToolTip="删除标签" />
-              </StackPanel>
-            </Grid>
+    <!-- New tags go into the selected group; hidden while the library has no groups yet -->
+    <Grid Grid.Row="2" Margin="10,0,10,8" Visibility="{Binding HasGroups, Converter={StaticResource BoolToVisibility}}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Grid.Column="0"
+                 Margin="0,0,6,0"
+                 VerticalAlignment="Center"
+                 FontSize="11"
+                 Foreground="{StaticResource TextMutedBrush}"
+                 Text="添加到" />
+      <ComboBox Grid.Column="1"
+                MinHeight="26"
+                Padding="7,2"
+                AutomationProperties.AutomationId="TagTargetGroupBox"
+                AutomationProperties.Name="新标签的分组"
+                FontSize="11"
+                ItemsSource="{Binding TargetGroups}"
+                SelectedItem="{Binding SelectedTargetGroup, Mode=TwoWay}"
+                ToolTip="新建的标签放入这个分组">
+        <ComboBox.ItemTemplate>
+          <DataTemplate DataType="{x:Type vm:TagGroupOptionViewModel}">
+            <TextBlock Text="{Binding Name}" />
           </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </Grid>
+
+    <Grid Grid.Row="3">
+      <ScrollViewer Margin="6,0,6,8" VerticalScrollBarVisibility="Auto">
+        <ItemsControl ItemsSource="{Binding Sections}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="{x:Type vm:TagGroupNodeViewModel}">
+              <StackPanel Margin="0,0,0,4">
+                <!-- Group header: click the name to collapse or expand -->
+                <Grid Margin="0,2,0,1"
+                      ContextMenuService.IsEnabled="{Binding CanManage}"
+                      Visibility="{Binding ShowHeader, Converter={StaticResource BoolToVisibility}}">
+                  <Grid.ContextMenu>
+                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                      <MenuItem Command="{Binding RenameCommand}"
+                                Header="重命名分组"
+                                Visibility="{Binding CanManage, Converter={StaticResource BoolToVisibility}}" />
+                      <MenuItem Command="{Binding DeleteCommand}"
+                                Header="删除分组"
+                                Visibility="{Binding CanManage, Converter={StaticResource BoolToVisibility}}" />
+                    </ContextMenu>
+                  </Grid.ContextMenu>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <ToggleButton Grid.Column="0"
+                                Content="{Binding HeaderText}"
+                                IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                                Style="{StaticResource GroupHeaderToggleStyle}"
+                                ToolTip="{Binding ToolTip}" />
+                  <StackPanel Grid.Column="1"
+                              Orientation="Horizontal"
+                              Visibility="{Binding CanManage, Converter={StaticResource BoolToVisibility}}">
+                    <Button Padding="4,1"
+                            Command="{Binding RenameCommand}"
+                            Content="重命名"
+                            FontSize="10"
+                            Style="{StaticResource FlatButtonStyle}"
+                            ToolTip="重命名分组" />
+                    <Button Padding="4,1"
+                            Command="{Binding DeleteCommand}"
+                            Content="删除"
+                            FontSize="10"
+                            Foreground="{StaticResource DangerBrush}"
+                            Style="{StaticResource FlatButtonStyle}"
+                            ToolTip="删除分组（标签会变为未分组）" />
+                  </StackPanel>
+                </Grid>
+
+                <ItemsControl ItemsSource="{Binding Tags}"
+                              Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisibility}}">
+                  <ItemsControl.Style>
+                    <Style TargetType="ItemsControl">
+                      <!-- Tags are indented below a group header, and flush when the list is flat. -->
+                      <Setter Property="Margin" Value="0" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowHeader}" Value="True">
+                          <Setter Property="Margin" Value="14,0,0,0" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </ItemsControl.Style>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:TagRowViewModel}">
+                      <Border Padding="2,1"
+                              Background="Transparent"
+                              ToolTip="右键可重命名、移动到分组或删除">
+                        <Border.ContextMenu>
+                          <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                            <MenuItem Command="{Binding RenameCommand}" Header="重命名标签" />
+                            <MenuItem Header="移到分组"
+                                      ItemsSource="{Binding MoveTargets}"
+                                      Visibility="{Binding HasMoveTargets, Converter={StaticResource BoolToVisibility}}">
+                              <MenuItem.ItemContainerStyle>
+                                <Style TargetType="MenuItem" BasedOn="{StaticResource MenuItemStyle}">
+                                  <Setter Property="Command" Value="{Binding Command}" />
+                                  <Setter Property="Header" Value="{Binding Name}" />
+                                </Style>
+                              </MenuItem.ItemContainerStyle>
+                            </MenuItem>
+                            <Separator />
+                            <MenuItem Command="{Binding DeleteCommand}" Header="删除标签" />
+                          </ContextMenu>
+                        </Border.ContextMenu>
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0"
+                                     VerticalAlignment="Center"
+                                     FontSize="12"
+                                     Text="{Binding Name}"
+                                     TextTrimming="CharacterEllipsis"
+                                     ToolTip="{Binding Name}" />
+                          <Border Grid.Column="1"
+                                  Margin="6,0,2,0"
+                                  Padding="6,1"
+                                  VerticalAlignment="Center"
+                                  Background="{StaticResource SurfaceAltBrush}"
+                                  CornerRadius="8">
+                            <TextBlock FontSize="10"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       Text="{Binding MediaCount}"
+                                       ToolTip="使用该标签的媒体数量" />
+                          </Border>
+                          <Button Grid.Column="2"
+                                  Command="{Binding RenameCommand}"
+                                  Content="重命名"
+                                  Style="{StaticResource FlatButtonStyle}"
+                                  ToolTip="重命名标签" />
+                          <Button Grid.Column="3"
+                                  Command="{Binding DeleteCommand}"
+                                  Content="删除"
+                                  Foreground="{StaticResource DangerBrush}"
+                                  Style="{StaticResource FlatButtonStyle}"
+                                  ToolTip="删除标签" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
 
       <TextBlock Margin="14,4"
                  HorizontalAlignment="Center"
@@ -92,18 +229,8 @@
                  Foreground="{StaticResource TextMutedBrush}"
                  Text="还没有标签，在上方输入名称后点击“添加”。"
                  TextAlignment="Center"
-                 TextWrapping="Wrap">
-        <TextBlock.Style>
-          <Style TargetType="TextBlock">
-            <Setter Property="Visibility" Value="Collapsed" />
-            <Style.Triggers>
-              <DataTrigger Binding="{Binding HasTags}" Value="False">
-                <Setter Property="Visibility" Value="Visible" />
-              </DataTrigger>
-            </Style.Triggers>
-          </Style>
-        </TextBlock.Style>
-      </TextBlock>
+                 TextWrapping="Wrap"
+                 Visibility="{Binding HasContent, Converter={StaticResource InverseBoolToVisibility}}" />
     </Grid>
   </Grid>
 </UserControl>

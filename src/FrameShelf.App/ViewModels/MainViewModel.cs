@@ -842,15 +842,16 @@ public partial class MainViewModel : ObservableObject
             Browse.SetFolderFilter(FolderTree.SelectedKind, FolderTree.SelectedFolder);
 
             var tags = await store.GetTagsAsync(token);
+            var tagGroups = await store.GetTagGroupsAsync(token);
 
             if (generation != _storeGeneration)
             {
                 return;
             }
 
-            TagManager.SetTags(tags);
+            TagManager.SetTags(tags, tagGroups);
             Browse.SetFilterTags(tags);
-            Detail.SetLibraryTags(tags);
+            Detail.SetLibraryTags(tags, tagGroups);
 
             await Browse.ReloadAsync(preserveSelection);
 
@@ -888,6 +889,7 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var tags = await store.GetTagsAsync(_libraryToken);
+            var tagGroups = await store.GetTagGroupsAsync(_libraryToken);
             var mediaTags = await store.GetAllMediaTagsAsync(_libraryToken);
 
             if (!ReferenceEquals(store, _store))
@@ -895,10 +897,10 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
-            TagManager.SetTags(tags);
+            TagManager.SetTags(tags, tagGroups);
             Browse.ApplyMediaTags(mediaTags);
             Browse.SetFilterTags(tags);
-            Detail.SetLibraryTags(tags);
+            Detail.SetLibraryTags(tags, tagGroups);
             OnPropertyChanged(nameof(IsLibraryEmpty));
         }
         catch (OperationCanceledException)

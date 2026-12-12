@@ -296,6 +296,7 @@ public sealed class ImportDialogViewModelTests
 
         public IReadOnlyList<Tag>? PickTagsToAdd(
             IReadOnlyList<Tag> libraryTags,
+            IReadOnlyList<TagGroup> tagGroups,
             IReadOnlyCollection<long> assignedTagIds,
             IReadOnlyCollection<long> partiallyAssignedTagIds,
             int mediaCount) => null;

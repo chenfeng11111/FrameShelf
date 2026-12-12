@@ -49,9 +49,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
             frame_rate   REAL,
             extracted_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS tag_groups (
+            id   INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE COLLATE NOCASE
+        );
         CREATE TABLE IF NOT EXISTS tags (
-            id    INTEGER PRIMARY KEY AUTOINCREMENT,
-            name  TEXT NOT NULL UNIQUE COLLATE NOCASE
+            id       INTEGER PRIMARY KEY AUTOINCREMENT,
+            name     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            group_id INTEGER REFERENCES tag_groups(id) ON DELETE SET NULL
         );
         CREATE TABLE IF NOT EXISTS media_tags (
             media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
@@ -140,6 +145,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
             await schema.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        await EnsureTagGroupColumnAsync(connection, cancellationToken).ConfigureAwait(false);
+
         string? versionText;
 
         using (var select = connection.CreateCommand())
@@ -174,6 +181,47 @@ public sealed class SqliteLibraryStore : ILibraryStore
         {
             throw new InvalidOperationException("该资源库的格式版本不受支持。");
         }
+    }
+
+    /// <summary>
+    /// Adds the <c>tags.group_id</c> column to libraries created before tag groups existed. The
+    /// tables themselves are created by <see cref="CreateSchemaSql"/>; only the new column has to be
+    /// added to an existing <c>tags</c> table, so the schema version is not raised and the library
+    /// stays readable by older builds (they simply ignore the column).
+    /// </summary>
+    private static async Task EnsureTagGroupColumnAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var hasColumn = false;
+
+        using (var info = connection.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(tags);";
+
+            await using var reader = await info.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (string.Equals(reader.GetString(1), "group_id", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasColumn = true;
+                    break;
+                }
+            }
+        }
+
+        if (hasColumn)
+        {
+            return;
+        }
+
+        // SQLite allows a REFERENCES clause on ADD COLUMN as long as the new column defaults to
+        // NULL, which it does here.
+        using var alter = connection.CreateCommand();
+        alter.CommandText =
+            "ALTER TABLE tags ADD COLUMN group_id INTEGER REFERENCES tag_groups(id) ON DELETE SET NULL;";
+        await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -683,10 +731,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT t.id, t.name, COUNT(mt.media_id)
+            SELECT t.id, t.name, COUNT(mt.media_id), t.group_id
             FROM tags AS t
             LEFT JOIN media_tags AS mt ON mt.tag_id = t.id
-            GROUP BY t.id, t.name
+            GROUP BY t.id, t.name, t.group_id
             ORDER BY t.name;
             """;
 
@@ -696,7 +744,11 @@ public sealed class SqliteLibraryStore : ILibraryStore
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            tags.Add(new Tag(reader.GetInt64(0), reader.GetString(1), reader.GetInt32(2)));
+            tags.Add(new Tag(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                reader.GetInt32(2),
+                reader.IsDBNull(3) ? null : reader.GetInt64(3)));
         }
 
         return tags;
@@ -704,14 +756,29 @@ public sealed class SqliteLibraryStore : ILibraryStore
 
     /// <inheritdoc />
     public Task<Tag> CreateTagAsync(string name, CancellationToken cancellationToken = default) =>
-        _work.RunAsync(token => CreateTagCoreAsync(name, token), cancellationToken);
+        _work.RunAsync(token => CreateTagCoreAsync(name, null, token), cancellationToken);
 
-    private async Task<Tag> CreateTagCoreAsync(string name, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public Task<Tag> CreateTagAsync(
+        string name,
+        long? groupId,
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => CreateTagCoreAsync(name, groupId, token), cancellationToken);
+
+    private async Task<Tag> CreateTagCoreAsync(
+        string name,
+        long? groupId,
+        CancellationToken cancellationToken)
     {
         var normalizedName = NormalizeTagName(name);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        if (groupId is { } group)
+        {
+            await EnsureTagGroupExistsAsync(connection, group, cancellationToken).ConfigureAwait(false);
+        }
 
         using (var existing = connection.CreateCommand())
         {
@@ -730,13 +797,15 @@ public sealed class SqliteLibraryStore : ILibraryStore
         try
         {
             using var insert = connection.CreateCommand();
-            insert.CommandText = "INSERT INTO tags (name) VALUES (@name); SELECT last_insert_rowid();";
+            insert.CommandText =
+                "INSERT INTO tags (name, group_id) VALUES (@name, @groupId); SELECT last_insert_rowid();";
             insert.Parameters.AddWithValue("@name", normalizedName);
+            insert.Parameters.AddWithValue("@groupId", (object?)groupId ?? DBNull.Value);
             var id = Convert.ToInt64(
                 await insert.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
                 CultureInfo.InvariantCulture);
 
-            return new Tag(id, normalizedName, 0);
+            return new Tag(id, normalizedName, 0, groupId);
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
         {
@@ -806,6 +875,198 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <inheritdoc />
+    public Task<IReadOnlyList<TagGroup>> GetTagGroupsAsync(CancellationToken cancellationToken = default) =>
+        _work.RunAsync(GetTagGroupsCoreAsync, cancellationToken);
+
+    private async Task<IReadOnlyList<TagGroup>> GetTagGroupsCoreAsync(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id, name FROM tag_groups ORDER BY name;";
+
+        var groups = new List<TagGroup>();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            groups.Add(new TagGroup(reader.GetInt64(0), reader.GetString(1)));
+        }
+
+        return groups;
+    }
+
+    /// <inheritdoc />
+    public Task<TagGroup> CreateTagGroupAsync(string name, CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => CreateTagGroupCoreAsync(name, token), cancellationToken);
+
+    private async Task<TagGroup> CreateTagGroupCoreAsync(string name, CancellationToken cancellationToken)
+    {
+        var normalizedName = NormalizeTagGroupName(name);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        using (var existing = connection.CreateCommand())
+        {
+            existing.CommandText = "SELECT COUNT(*) FROM tag_groups WHERE name = @name;";
+            existing.Parameters.AddWithValue("@name", normalizedName);
+            var count = Convert.ToInt32(
+                await existing.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+
+            if (count > 0)
+            {
+                throw new InvalidOperationException($"分组“{normalizedName}”已存在。");
+            }
+        }
+
+        try
+        {
+            using var insert = connection.CreateCommand();
+            insert.CommandText = "INSERT INTO tag_groups (name) VALUES (@name); SELECT last_insert_rowid();";
+            insert.Parameters.AddWithValue("@name", normalizedName);
+            var id = Convert.ToInt64(
+                await insert.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+
+            return new TagGroup(id, normalizedName);
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
+        {
+            throw new InvalidOperationException($"分组“{normalizedName}”已存在。", exception);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task RenameTagGroupAsync(
+        long groupId,
+        string name,
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => RenameTagGroupCoreAsync(groupId, name, token), cancellationToken);
+
+    private async Task RenameTagGroupCoreAsync(
+        long groupId,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        var normalizedName = NormalizeTagGroupName(name);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        using (var existing = connection.CreateCommand())
+        {
+            existing.CommandText = "SELECT COUNT(*) FROM tag_groups WHERE name = @name AND id <> @id;";
+            existing.Parameters.AddWithValue("@name", normalizedName);
+            existing.Parameters.AddWithValue("@id", groupId);
+            var count = Convert.ToInt32(
+                await existing.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+
+            if (count > 0)
+            {
+                throw new InvalidOperationException($"分组“{normalizedName}”已存在。");
+            }
+        }
+
+        try
+        {
+            using var update = connection.CreateCommand();
+            update.CommandText = "UPDATE tag_groups SET name = @name WHERE id = @id;";
+            update.Parameters.AddWithValue("@name", normalizedName);
+            update.Parameters.AddWithValue("@id", groupId);
+            await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
+        {
+            throw new InvalidOperationException($"分组“{normalizedName}”已存在。", exception);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task DeleteTagGroupAsync(long groupId, CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => DeleteTagGroupCoreAsync(groupId, token), cancellationToken);
+
+    private async Task DeleteTagGroupCoreAsync(long groupId, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+
+        // The tags of the group are kept and become ungrouped. The foreign key would do the same,
+        // but the update is explicit so the result does not depend on foreign key enforcement.
+        using (var detach = connection.CreateCommand())
+        {
+            detach.Transaction = transaction;
+            detach.CommandText = "UPDATE tags SET group_id = NULL WHERE group_id = @id;";
+            detach.Parameters.AddWithValue("@id", groupId);
+            await detach.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        using (var delete = connection.CreateCommand())
+        {
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM tag_groups WHERE id = @id;";
+            delete.Parameters.AddWithValue("@id", groupId);
+            await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        transaction.Commit();
+    }
+
+    /// <inheritdoc />
+    public Task SetTagGroupAsync(
+        long tagId,
+        long? groupId,
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => SetTagGroupCoreAsync(tagId, groupId, token), cancellationToken);
+
+    private async Task SetTagGroupCoreAsync(
+        long tagId,
+        long? groupId,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        if (groupId is { } group)
+        {
+            await EnsureTagGroupExistsAsync(connection, group, cancellationToken).ConfigureAwait(false);
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE tags SET group_id = @groupId WHERE id = @tagId;";
+        command.Parameters.AddWithValue("@groupId", (object?)groupId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@tagId", tagId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Throws when the group no longer exists, so a tag is never attached to a missing group.</summary>
+    private static async Task EnsureTagGroupExistsAsync(
+        SqliteConnection connection,
+        long groupId,
+        CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM tag_groups WHERE id = @id;";
+        command.Parameters.AddWithValue("@id", groupId);
+
+        var count = Convert.ToInt32(
+            await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+            CultureInfo.InvariantCulture);
+
+        if (count == 0)
+        {
+            throw new InvalidOperationException("分组不存在。");
+        }
+    }
+
+    /// <inheritdoc />
     public Task<IReadOnlyDictionary<long, IReadOnlyList<Tag>>> GetAllMediaTagsAsync(
         CancellationToken cancellationToken = default) =>
         _work.RunAsync(GetAllMediaTagsCoreAsync, cancellationToken);
@@ -819,7 +1080,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT mt.media_id, t.id, t.name,
-                   (SELECT COUNT(*) FROM media_tags AS c WHERE c.tag_id = t.id)
+                   (SELECT COUNT(*) FROM media_tags AS c WHERE c.tag_id = t.id),
+                   t.group_id
             FROM media_tags AS mt
             JOIN tags AS t ON t.id = mt.tag_id
             ORDER BY t.name, t.id;
@@ -841,7 +1103,11 @@ public sealed class SqliteLibraryStore : ILibraryStore
                 result.Add(mediaId, tags);
             }
 
-            tags.Add(new Tag(reader.GetInt64(1), reader.GetString(2), reader.GetInt32(3)));
+            tags.Add(new Tag(
+                reader.GetInt64(1),
+                reader.GetString(2),
+                reader.GetInt32(3),
+                reader.IsDBNull(4) ? null : reader.GetInt64(4)));
         }
 
         return result;
@@ -1318,6 +1584,23 @@ public sealed class SqliteLibraryStore : ILibraryStore
         if (normalized.Length > 50)
         {
             throw new ArgumentException("标签名称不能超过 50 个字符。", nameof(name));
+        }
+
+        return normalized;
+    }
+
+    private static string NormalizeTagGroupName(string name)
+    {
+        var normalized = (name ?? string.Empty).Trim();
+
+        if (normalized.Length == 0)
+        {
+            throw new ArgumentException("分组名称不能为空。", nameof(name));
+        }
+
+        if (normalized.Length > 50)
+        {
+            throw new ArgumentException("分组名称不能超过 50 个字符。", nameof(name));
         }
 
         return normalized;

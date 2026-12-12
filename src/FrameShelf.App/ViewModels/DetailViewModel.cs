@@ -22,6 +22,7 @@ public partial class DetailViewModel : ObservableObject
     private readonly IMetadataService _metadataService;
     private readonly List<MediaItemViewModel> _selected = [];
     private IReadOnlyList<Tag> _libraryTags = [];
+    private IReadOnlyList<TagGroup> _libraryTagGroups = [];
     private CancellationTokenSource? _metadataCancellation;
 
     /// <summary>Creates the detail panel.</summary>
@@ -156,10 +157,14 @@ public partial class DetailViewModel : ObservableObject
         NotifyComputedProperties();
     }
 
-    /// <summary>Replaces the library's tag dictionary used when adding tags to the selection.</summary>
-    public void SetLibraryTags(IReadOnlyList<Tag> tags)
+    /// <summary>
+    /// Replaces the library's tag dictionary (and the groups that organize it) used when adding tags
+    /// to the selection.
+    /// </summary>
+    public void SetLibraryTags(IReadOnlyList<Tag> tags, IReadOnlyList<TagGroup>? tagGroups = null)
     {
         _libraryTags = tags ?? [];
+        _libraryTagGroups = tagGroups ?? [];
 
         OnPropertyChanged(nameof(HasTags));
         OnPropertyChanged(nameof(ShowTagHint));
@@ -173,6 +178,7 @@ public partial class DetailViewModel : ObservableObject
         CancelMetadataLoad();
         _selected.Clear();
         _libraryTags = [];
+        _libraryTagGroups = [];
         SelectedCountReset();
         ClearFileInfo();
         SetMetadataText(UnknownText);
@@ -399,6 +405,7 @@ public partial class DetailViewModel : ObservableObject
 
         var picked = _owner.Dialogs.PickTagsToAdd(
             _libraryTags,
+            _libraryTagGroups,
             assigned,
             partiallyAssigned,
             _selected.Count);

@@ -92,10 +92,33 @@ public interface ILibraryStore : IDisposable
     /// <summary>Creates a tag. Throws <see cref="InvalidOperationException"/> when the name is already taken.</summary>
     Task<Tag> CreateTagAsync(string name, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Creates a tag inside <paramref name="groupId"/> (or ungrouped when it is null). Throws
+    /// <see cref="InvalidOperationException"/> when the name is already taken or the group is gone.
+    /// </summary>
+    Task<Tag> CreateTagAsync(string name, long? groupId, CancellationToken cancellationToken = default);
+
     Task RenameTagAsync(long tagId, string name, CancellationToken cancellationToken = default);
 
     /// <summary>Deletes a tag and removes it from every media item.</summary>
     Task DeleteTagAsync(long tagId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns all tag groups, used only to organize the tag dictionary.</summary>
+    Task<IReadOnlyList<TagGroup>> GetTagGroupsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Creates a tag group. Throws <see cref="InvalidOperationException"/> when the name is already
+    /// taken and <see cref="ArgumentException"/> when it is empty or too long.
+    /// </summary>
+    Task<TagGroup> CreateTagGroupAsync(string name, CancellationToken cancellationToken = default);
+
+    Task RenameTagGroupAsync(long groupId, string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes a group. Its tags are kept and become ungrouped.</summary>
+    Task DeleteTagGroupAsync(long groupId, CancellationToken cancellationToken = default);
+
+    /// <summary>Moves a tag into another group; a null group makes it ungrouped.</summary>
+    Task SetTagGroupAsync(long tagId, long? groupId, CancellationToken cancellationToken = default);
 
     /// <summary>Returns the tags of every media item, keyed by media id.</summary>
     Task<IReadOnlyDictionary<long, IReadOnlyList<Tag>>> GetAllMediaTagsAsync(

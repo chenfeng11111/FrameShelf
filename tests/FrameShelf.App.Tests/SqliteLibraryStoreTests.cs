@@ -640,6 +640,118 @@ public sealed class SqliteLibraryStoreTests
     }
 
     [Fact]
+    public async Task TagGroupsCanBeCreatedRenamedAndDeleted()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var scenes = await store.CreateTagGroupAsync("  Scenes  ");
+        var styles = await store.CreateTagGroupAsync("Styles");
+
+        Assert.Equal("Scenes", scenes.Name);
+
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => store.CreateTagGroupAsync("scenes"));
+        Assert.Equal("分组“scenes”已存在。", duplicate.Message);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateTagGroupAsync("   "));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateTagGroupAsync(new string('x', 51)));
+
+        await store.RenameTagGroupAsync(scenes.Id, "places");
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => store.RenameTagGroupAsync(styles.Id, "PLACES"));
+
+        var groups = await store.GetTagGroupsAsync();
+        Assert.Equal(
+            ["places", "Styles"],
+            groups.Select(group => group.Name).OrderBy(name => name, StringComparer.OrdinalIgnoreCase));
+
+        var tag = await store.CreateTagAsync("Forest", scenes.Id);
+        Assert.Equal(scenes.Id, tag.GroupId);
+        Assert.Equal(scenes.Id, (await store.GetTagsAsync()).Single().GroupId);
+
+        await store.DeleteTagGroupAsync(scenes.Id);
+
+        Assert.DoesNotContain(await store.GetTagGroupsAsync(), group => group.Id == scenes.Id);
+        Assert.Null((await store.GetTagsAsync()).Single().GroupId);
+    }
+
+    [Fact]
+    public async Task TagsCanBeMovedBetweenTagGroups()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var scenes = await store.CreateTagGroupAsync("Scenes");
+        var styles = await store.CreateTagGroupAsync("Styles");
+        var tag = await store.CreateTagAsync("Forest");
+
+        Assert.Null(tag.GroupId);
+
+        await store.SetTagGroupAsync(tag.Id, scenes.Id);
+        Assert.Equal(scenes.Id, (await store.GetTagsAsync()).Single().GroupId);
+
+        var inserted = await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+        await store.AddTagToMediaAsync([inserted[0].Id], tag.Id);
+        await store.SetTagGroupAsync(tag.Id, styles.Id);
+
+        var byMedia = await store.GetAllMediaTagsAsync();
+        Assert.Equal(styles.Id, byMedia[inserted[0].Id].Single().GroupId);
+
+        await store.SetTagGroupAsync(tag.Id, null);
+        Assert.Null((await store.GetTagsAsync()).Single().GroupId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SetTagGroupAsync(tag.Id, 12345));
+        Assert.Equal("分组不存在。", (await Assert.ThrowsAsync<InvalidOperationException>(
+            () => store.CreateTagAsync("Mono", 12345))).Message);
+    }
+
+    [Fact]
+    public async Task LibrariesCreatedBeforeTagGroupsGainTheGroupColumn()
+    {
+        using var workspace = new TempDirectory();
+        var library = new Library(workspace.Combine("Library"), "旧资源库");
+
+        Directory.CreateDirectory(library.DataDirectory);
+
+        await using (var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = library.DatabasePath,
+                Pooling = false
+            }.ToString()))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE library_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO library_info (key, value) VALUES ('schema_version', '1');
+                CREATE TABLE tags (
+                    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+                );
+                INSERT INTO tags (name) VALUES ('风景');
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        using var store = new SqliteLibraryStore(library);
+        await store.InitializeAsync();
+
+        var group = await store.CreateTagGroupAsync("题材");
+        var tag = Assert.Single(await store.GetTagsAsync());
+
+        Assert.Equal("风景", tag.Name);
+        Assert.Null(tag.GroupId);
+
+        await store.SetTagGroupAsync(tag.Id, group.Id);
+
+        Assert.Equal(group.Id, (await store.GetTagsAsync()).Single().GroupId);
+    }
+
+    [Fact]
     public async Task MetadataRoundTripAndUpsert()
     {
         using var workspace = new TempDirectory();

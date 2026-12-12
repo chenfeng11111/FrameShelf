@@ -132,16 +132,19 @@ public sealed class DialogService : IDialogService
     /// <inheritdoc />
     public IReadOnlyList<Tag>? PickTagsToAdd(
         IReadOnlyList<Tag> libraryTags,
+        IReadOnlyList<TagGroup> tagGroups,
         IReadOnlyCollection<long> assignedTagIds,
         IReadOnlyCollection<long> partiallyAssignedTagIds,
         int mediaCount)
     {
         ArgumentNullException.ThrowIfNull(libraryTags);
+        ArgumentNullException.ThrowIfNull(tagGroups);
         ArgumentNullException.ThrowIfNull(assignedTagIds);
         ArgumentNullException.ThrowIfNull(partiallyAssignedTagIds);
 
         var viewModel = new TagPickerDialogViewModel(
             libraryTags,
+            tagGroups,
             assignedTagIds,
             partiallyAssignedTagIds,
             mediaCount);

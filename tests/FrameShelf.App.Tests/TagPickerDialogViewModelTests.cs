@@ -156,13 +156,133 @@ public sealed class TagPickerDialogViewModelTests
         Assert.Contains("3 项媒体", CreateDialog([Landscape], mediaCount: 3).HintText);
     }
 
+    [Fact]
+    public void TagsWithoutGroupsAreListedAsOneHeaderlessSection()
+    {
+        var dialog = CreateDialog([Landscape, People, Animal]);
+
+        var section = Assert.Single(dialog.Groups);
+
+        Assert.False(section.ShowHeader);
+        Assert.Equal(TagGroupRules.UngroupedName, section.Name);
+        Assert.Equal(
+            new long[] { Landscape.Id, People.Id, Animal.Id }.Order(),
+            section.Items.Select(item => item.Id).Order());
+    }
+
+    [Fact]
+    public void TagsAreListedUnderTheirGroupWithUngroupedTagsLast()
+    {
+        var scenes = new TagGroup(10, "Scenes");
+        var styles = new TagGroup(11, "Styles");
+        var tags = new[]
+        {
+            new Tag(1, "Forest", 2, scenes.Id),
+            new Tag(2, "Portrait", 1, scenes.Id),
+            new Tag(3, "Mono", 3, styles.Id),
+            new Tag(4, "Misc", 0)
+        };
+
+        var dialog = CreateDialog(tags, groups: [styles, scenes]);
+
+        Assert.Equal(["Scenes", "Styles", "未分组"], dialog.Groups.Select(section => section.Name));
+        Assert.All(dialog.Groups, section => Assert.True(section.ShowHeader));
+        Assert.Equal(
+            ["Forest", "Portrait"],
+            dialog.Groups[0].Items.Select(item => item.Name).Order());
+        Assert.Equal(["Mono"], dialog.Groups[1].Items.Select(item => item.Name));
+        Assert.Equal(["Misc"], dialog.Groups[2].Items.Select(item => item.Name));
+
+        // The flat list keeps every visible tag, which the dialog uses to count the selection.
+        Assert.Equal(4, dialog.Items.Count);
+    }
+
+    [Fact]
+    public void GroupsWithoutMatchingTagsAreNotShown()
+    {
+        var scenes = new TagGroup(10, "Scenes");
+        var empty = new TagGroup(11, "Empty");
+
+        var dialog = CreateDialog([Landscape], groups: [scenes, empty]);
+
+        var section = Assert.Single(dialog.Groups);
+
+        Assert.Equal(TagGroupRules.UngroupedName, section.Name);
+        Assert.DoesNotContain(dialog.Groups, candidate => candidate.Name == "Empty");
+    }
+
+    [Fact]
+    public void SearchingAGroupNameListsEveryTagOfThatGroup()
+    {
+        var scenes = new TagGroup(10, "Scenes");
+        var styles = new TagGroup(11, "Styles");
+        var tags = new[]
+        {
+            new Tag(1, "Forest", 2, scenes.Id),
+            new Tag(2, "Portrait", 1, scenes.Id),
+            new Tag(3, "Mono", 3, styles.Id)
+        };
+
+        var dialog = CreateDialog(tags, groups: [scenes, styles]);
+
+        dialog.SearchText = "scene";
+
+        Assert.Equal(2, dialog.Items.Count);
+        var section = Assert.Single(dialog.Groups);
+        Assert.Equal("Scenes", section.Name);
+        Assert.True(section.IsExpanded);
+    }
+
+    [Fact]
+    public void SearchingExpandsSectionsAndTheirCollapsedStateIsKept()
+    {
+        var scenes = new TagGroup(10, "Scenes");
+        var styles = new TagGroup(11, "Styles");
+        var tags = new[]
+        {
+            new Tag(1, "Forest", 2, scenes.Id),
+            new Tag(2, "Mono", 3, styles.Id)
+        };
+
+        var dialog = CreateDialog(tags, groups: [scenes, styles]);
+
+        dialog.Groups.Single(section => section.Name == "Scenes").IsExpanded = false;
+
+        dialog.SearchText = "o";
+
+        Assert.All(dialog.Groups, section => Assert.True(section.IsExpanded));
+
+        dialog.SearchText = string.Empty;
+
+        Assert.False(dialog.Groups.Single(section => section.Name == "Scenes").IsExpanded);
+        Assert.True(dialog.Groups.Single(section => section.Name == "Styles").IsExpanded);
+    }
+
+    [Fact]
+    public void HiddenAssignedTagsRemoveTheirGroupFromTheList()
+    {
+        var scenes = new TagGroup(10, "Scenes");
+        var styles = new TagGroup(11, "Styles");
+        Tag landscape = new(1, "Forest", 2, scenes.Id);
+        Tag mono = new(2, "Mono", 3, styles.Id);
+
+        var dialog = CreateDialog([landscape, mono], assigned: [landscape.Id], groups: [scenes, styles]);
+
+        var section = Assert.Single(dialog.Groups);
+
+        Assert.Equal("Styles", section.Name);
+        Assert.Equal(["Mono"], section.Items.Select(item => item.Name));
+    }
+
     private static TagPickerDialogViewModel CreateDialog(
         IReadOnlyList<Tag> tags,
         IReadOnlyCollection<long>? assigned = null,
         IReadOnlyCollection<long>? partiallyAssigned = null,
-        int mediaCount = 1) =>
+        int mediaCount = 1,
+        IReadOnlyList<TagGroup>? groups = null) =>
         new(
             tags,
+            groups ?? [],
             assigned ?? [],
             partiallyAssigned ?? [],
             mediaCount);

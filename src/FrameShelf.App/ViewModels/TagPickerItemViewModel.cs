@@ -31,6 +31,9 @@ public partial class TagPickerItemViewModel : ObservableObject
 
     public string Name => Tag.Name;
 
+    /// <summary>Group of the tag in the tag manager, or null when it is not grouped.</summary>
+    public long? GroupId => Tag.GroupId;
+
     public string DisplayText => $"{Name}（{Tag.MediaCount}）";
 
     /// <summary>True when every selected media item already carries the tag.</summary>

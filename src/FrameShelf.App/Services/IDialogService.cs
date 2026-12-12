@@ -46,13 +46,16 @@ public interface IDialogService
     MoveToRequest? PickLibraryFolder(string title, IReadOnlyList<string> folders, string? initialFolder);
 
     /// <summary>
-    /// Shows the "add tags" picker for the selected media. <paramref name="assignedTagIds"/> are the
-    /// tags every selected item already carries, <paramref name="partiallyAssignedTagIds"/> the tags
-    /// carried by only some of them, and <paramref name="mediaCount"/> the number of selected items.
-    /// Returns the tags to add, or null when the dialog is cancelled.
+    /// Shows the "add tags" picker for the selected media. <paramref name="libraryTags"/> is the tag
+    /// dictionary and <paramref name="tagGroups"/> its groups (used only to organize the list);
+    /// <paramref name="assignedTagIds"/> are the tags every selected item already carries,
+    /// <paramref name="partiallyAssignedTagIds"/> the tags carried by only some of them, and
+    /// <paramref name="mediaCount"/> the number of selected items. Returns the tags to add, or null
+    /// when the dialog is cancelled.
     /// </summary>
     IReadOnlyList<Tag>? PickTagsToAdd(
         IReadOnlyList<Tag> libraryTags,
+        IReadOnlyList<TagGroup> tagGroups,
         IReadOnlyCollection<long> assignedTagIds,
         IReadOnlyCollection<long> partiallyAssignedTagIds,
         int mediaCount);

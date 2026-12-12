@@ -1,32 +1,45 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using FrameShelf.App.Helpers;
 using FrameShelf.App.Models;
 
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// State of the "add tags" dialog: the library tags as a searchable check list. Tags that all
-/// selected media items already carry are listed as applied and cannot be checked again.
+/// State of the "add tags" dialog: the library tags as a searchable check list, grouped exactly like
+/// the tag manager so that a tag is easy to find in a long dictionary. Tags that all selected media
+/// items already carry are listed as applied and cannot be checked again.
 /// </summary>
 public sealed partial class TagPickerDialogViewModel : ObservableObject
 {
     private readonly List<TagPickerItemViewModel> _allItems;
+    private readonly IReadOnlyList<TagGroup> _groups;
+    private readonly IReadOnlyDictionary<long, string> _groupNames;
+
+    /// <summary>Keys of the collapsed sections; searching expands every section.</summary>
+    private readonly HashSet<long> _collapsedSections = [];
 
     /// <summary>
-    /// Creates the dialog state. <paramref name="assignedTagIds"/> are the tags carried by every
-    /// selected item, <paramref name="partiallyAssignedTagIds"/> the tags carried by only some of them.
+    /// Creates the dialog state. <paramref name="groups"/> are the library tag groups,
+    /// <paramref name="assignedTagIds"/> are the tags carried by every selected item,
+    /// <paramref name="partiallyAssignedTagIds"/> the tags carried by only some of them.
     /// </summary>
     public TagPickerDialogViewModel(
         IReadOnlyList<Tag> tags,
+        IReadOnlyList<TagGroup> groups,
         IReadOnlyCollection<long> assignedTagIds,
         IReadOnlyCollection<long> partiallyAssignedTagIds,
         int mediaCount)
     {
         ArgumentNullException.ThrowIfNull(tags);
+        ArgumentNullException.ThrowIfNull(groups);
         ArgumentNullException.ThrowIfNull(assignedTagIds);
         ArgumentNullException.ThrowIfNull(partiallyAssignedTagIds);
 
         MediaCount = Math.Max(mediaCount, 0);
+        _groups = groups.OrderBy(group => group.Name, NaturalStringComparer.Instance).ToList();
+        _groupNames = _groups.ToDictionary(group => group.Id, group => group.Name);
 
         var assigned = assignedTagIds.ToHashSet();
         var partiallyAssigned = partiallyAssignedTagIds.ToHashSet();
@@ -45,6 +58,9 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
 
     /// <summary>The tags matching the current search text, in name order.</summary>
     public ObservableCollection<TagPickerItemViewModel> Items { get; } = [];
+
+    /// <summary>The same tags as <see cref="Items"/>, arranged in the sections shown by the dialog.</summary>
+    public ObservableCollection<TagPickerGroupViewModel> Groups { get; } = [];
 
     /// <summary>Tags accepted by the dialog; only tags that were not applied yet are returned.</summary>
     public IReadOnlyList<Tag> Result { get; private set; } = [];
@@ -109,8 +125,7 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
                 continue;
             }
 
-            if (keyword.Length > 0
-                && !item.Name.Contains(keyword, StringComparison.CurrentCultureIgnoreCase))
+            if (!Matches(item, keyword))
             {
                 continue;
             }
@@ -118,9 +133,98 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
             Items.Add(item);
         }
 
+        RebuildGroups(keyword);
+
         HasVisibleItems = Items.Count > 0;
         EmptyText = BuildEmptyText();
         UpdateSummary();
+    }
+
+    /// <summary>
+    /// A tag matches by its own name or by the name of its group, so searching "题材" lists every tag
+    /// of that group: the group names are part of what the user is looking for.
+    /// </summary>
+    private bool Matches(TagPickerItemViewModel item, string keyword)
+    {
+        if (keyword.Length == 0)
+        {
+            return true;
+        }
+
+        if (item.Name.Contains(keyword, StringComparison.CurrentCultureIgnoreCase))
+        {
+            return true;
+        }
+
+        return item.GroupId is { } groupId
+            && _groupNames.TryGetValue(groupId, out var groupName)
+            && groupName.Contains(keyword, StringComparison.CurrentCultureIgnoreCase);
+    }
+
+    private void RebuildGroups(string keyword)
+    {
+        Groups.Clear();
+
+        var showHeader = _groups.Count > 0;
+
+        foreach (var group in _groups)
+        {
+            var items = Items.Where(item => item.GroupId == group.Id).ToList();
+
+            // Unlike the tag manager, the picker hides groups that have nothing left to show.
+            if (items.Count > 0)
+            {
+                Groups.Add(CreateSection(group.Id, group.Name, items, showHeader, keyword));
+            }
+        }
+
+        var ungrouped = Items
+            .Where(item => item.GroupId is not { } groupId || !_groupNames.ContainsKey(groupId))
+            .ToList();
+
+        if (ungrouped.Count > 0)
+        {
+            Groups.Add(CreateSection(null, TagGroupRules.UngroupedName, ungrouped, showHeader, keyword));
+        }
+    }
+
+    private TagPickerGroupViewModel CreateSection(
+        long? groupId,
+        string name,
+        IReadOnlyList<TagPickerItemViewModel> items,
+        bool showHeader,
+        string keyword)
+    {
+        var key = groupId ?? TagGroupRules.UngroupedKey;
+
+        // While a search is active every section is open, otherwise a match could stay hidden
+        // behind a collapsed header.
+        var isExpanded = keyword.Length > 0 || !_collapsedSections.Contains(key);
+
+        var section = new TagPickerGroupViewModel(groupId, name, showHeader, isExpanded, items);
+
+        section.PropertyChanged += OnSectionPropertyChanged;
+
+        return section;
+    }
+
+    private void OnSectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not TagPickerGroupViewModel section
+            || e.PropertyName != nameof(TagPickerGroupViewModel.IsExpanded)
+            || SearchText.Trim().Length > 0)
+        {
+            return;
+        }
+
+        if (section.IsExpanded)
+        {
+            _collapsedSections.Remove(section.Key);
+        }
+        else
+        {
+            _collapsedSections.Add(section.Key);
+        }
     }
 
     private string BuildEmptyText()
