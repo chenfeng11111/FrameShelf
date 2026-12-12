@@ -64,7 +64,7 @@ public sealed class ImportDialogViewModelTests
         await dialog.StartImportCommand.ExecuteAsync(null);
 
         Assert.True(dialog.WasStarted);
-        Assert.Contains("导入 1 项", dialog.SummaryText);
+        Assert.Contains("已复制 1 项", dialog.SummaryText);
 
         var record = Assert.Single(await store.QueryMediaAsync(new MediaQuery()));
         Assert.Equal(MediaLocationKind.Library, record.LocationKind);
@@ -236,6 +236,142 @@ public sealed class ImportDialogViewModelTests
         Assert.Contains(Path.Combine("旅行", "来源", "旅行", "a.jpg"), storedPaths);
     }
 
+    [Fact]
+    public async Task CopyModeIsTheDefaultAndAsksForNoConfirmation()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var folder = workspace.Combine("来源");
+        var sourceFile = workspace.CreateFile(Path.Combine("来源", "a.jpg"), "image-a");
+        var dialogs = new FakeDialogs();
+
+        using var dialog = CreateDialog(library, store, "旅行", [folder], dialogs);
+
+        Assert.Equal(ImportMode.Copy, dialog.SelectedMode);
+
+        await WaitUntilAsync(() => !dialog.IsEnumerating);
+        await dialog.StartImportCommand.ExecuteAsync(null);
+
+        // Copying keeps the originals, so nothing has to be confirmed: the dialog is on copy by
+        // default and only a move is dangerous enough to ask first.
+        Assert.Empty(dialogs.ConfirmMessages);
+        Assert.True(dialog.WasStarted);
+        Assert.True(File.Exists(sourceFile));
+        Assert.Contains("已复制 1 项", dialog.SummaryText);
+    }
+
+    [Fact]
+    public async Task MoveModeAsksOnceAndTellsHowManyFilesLeaveTheirPlace()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var folder = workspace.Combine("来源");
+        var first = workspace.CreateFile(Path.Combine("来源", "a.jpg"), "image-a");
+        var second = workspace.CreateFile(Path.Combine("来源", "b.jpg"), "image-b");
+        var dialogs = new FakeDialogs();
+
+        using var dialog = CreateDialog(library, store, "旅行", [folder], dialogs);
+
+        await WaitUntilAsync(() => !dialog.IsEnumerating);
+
+        dialog.IsMoveMode = true;
+
+        Assert.Equal(ImportMode.Move, dialog.SelectedMode);
+        Assert.Equal("开始剪切", dialog.StartButtonText);
+        Assert.Contains("移走", dialog.ModeBanner);
+
+        await dialog.StartImportCommand.ExecuteAsync(null);
+
+        var message = Assert.Single(dialogs.ConfirmMessages);
+        Assert.Contains("2 个文件", message);
+        Assert.Contains("无法恢复", message);
+
+        Assert.True(dialog.WasStarted);
+        Assert.False(File.Exists(first));
+        Assert.False(File.Exists(second));
+        Assert.Equal(2, (await store.QueryMediaAsync(new MediaQuery())).Count);
+        Assert.Contains("已剪切 2 项", dialog.SummaryText);
+        Assert.Contains("原文件已从原位置移走", dialog.SummaryText);
+    }
+
+    [Fact]
+    public async Task DecliningTheMoveConfirmationImportsNothing()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var image = workspace.CreateFile("a.jpg", "image-a");
+        var dialogs = new FakeDialogs { ConfirmResult = false };
+
+        using var dialog = CreateDialog(library, store, "旅行", [image], dialogs);
+
+        await WaitUntilAsync(() => !dialog.IsEnumerating);
+
+        dialog.IsMoveMode = true;
+        await dialog.StartImportCommand.ExecuteAsync(null);
+
+        Assert.Single(dialogs.ConfirmMessages);
+        Assert.False(dialog.WasStarted);
+        Assert.Empty(await store.QueryMediaAsync(new MediaQuery()));
+        Assert.True(File.Exists(image));
+    }
+
+    [Fact]
+    public async Task TheDialogNamesTheModeItWouldRunBeforeAnythingStarts()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var image = workspace.CreateFile("a.jpg", "image-a");
+
+        using var dialog = CreateDialog(library, store, "旅行", [image]);
+
+        await WaitUntilAsync(() => !dialog.IsEnumerating);
+
+        // A missing cut confirmation must never be a mystery: the mode is on screen while the
+        // source list is still being scanned, before the start button can be pressed.
+        Assert.Equal("开始复制", dialog.StartButtonText);
+        Assert.Contains("复制到资源库", dialog.ModeBanner);
+        Assert.Contains("原文件保留在原位置", dialog.ModeBanner);
+
+        dialog.IsMoveMode = true;
+
+        Assert.Equal("开始剪切", dialog.StartButtonText);
+        Assert.Contains("剪切到资源库", dialog.ModeBanner);
+        Assert.Contains("无法撤销", dialog.ModeBanner);
+
+        dialog.IsReferenceMode = true;
+
+        Assert.Equal(ImportMode.Reference, dialog.SelectedMode);
+        Assert.Equal("开始登记引用", dialog.StartButtonText);
+        Assert.Contains("仅登记外部引用", dialog.ModeBanner);
+    }
+
+    [Fact]
+    public async Task ACandidateListStatesHowMuchDataItCovers()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("来源", "a.jpg"), new byte[600]);
+        workspace.CreateFile(Path.Combine("来源", "b.jpg"), new byte[600]);
+
+        using var dialog = CreateDialog(library, store, "旅行", [workspace.Combine("来源")]);
+
+        await WaitUntilAsync(() => !dialog.IsEnumerating);
+
+        Assert.Equal(2, dialog.CandidateCount);
+        Assert.Contains("2 个候选媒体文件", dialog.CandidateText);
+        Assert.Contains("1.2 KB", dialog.CandidateText);
+    }
+
     private static ImportDialogViewModel CreateDialog(
         Library library,
         ILibraryStore store,
@@ -270,13 +406,23 @@ public sealed class ImportDialogViewModelTests
         /// <summary>Folders the "添加文件夹…" picker returns, if any.</summary>
         public IReadOnlyList<string>? Folders { get; init; }
 
+        /// <summary>Answer to a confirmation question; false is the user declining.</summary>
+        public bool ConfirmResult { get; init; } = true;
+
+        /// <summary>Every confirmation message the view model asked for, in order.</summary>
+        public List<string> ConfirmMessages { get; } = [];
+
         public string? PickFolder(string title, string? initialDirectory = null) => null;
 
         public IReadOnlyList<string>? PickMediaFiles(string title = "选择媒体文件") => Files;
 
         public IReadOnlyList<string>? PickFolders(string title = "选择文件夹") => Folders;
 
-        public bool Confirm(string message, string title = "FrameShelf") => true;
+        public bool Confirm(string message, string title = "FrameShelf")
+        {
+            ConfirmMessages.Add(message);
+            return ConfirmResult;
+        }
 
         public void ShowError(string message, string title = "FrameShelf")
         {

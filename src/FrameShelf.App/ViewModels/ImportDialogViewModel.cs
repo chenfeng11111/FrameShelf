@@ -21,6 +21,13 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _importCancellation;
 
     /// <summary>
+    /// The mode of the import that is running or that last ran. Progress and result text describe
+    /// that mode rather than the radio buttons, so flipping them while an import runs — or after it
+    /// finished — never relabels what actually happened.
+    /// </summary>
+    private ImportMode? _ranMode;
+
+    /// <summary>
     /// Creates the dialog for the current library. <paramref name="initialSources"/> are added to the
     /// source list before the dialog is shown, which is how a drop onto the browser arrives here;
     /// the import mode is still the user's choice.
@@ -109,6 +116,42 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// The mode the radio buttons describe, which is what the start button would run. The dialog is
+    /// the only place the mode is picked, so this mapping is the single definition of it: copy is the
+    /// default, a move has to be picked on purpose, and everything else is a reference.
+    /// </summary>
+    public ImportMode SelectedMode =>
+        IsCopyMode ? ImportMode.Copy : IsMoveMode ? ImportMode.Move : ImportMode.Reference;
+
+    /// <summary>False while an import runs, so the mode cannot be changed underneath it.</summary>
+    public bool CanChooseMode => !IsRunning;
+
+    /// <summary>
+    /// One line that says what the start button is about to do. The radio buttons alone were easy to
+    /// overlook, which made an import that ran as a copy look like it had chosen its own mode.
+    /// </summary>
+    public string ModeBanner => SelectedMode switch
+    {
+        ImportMode.Move => "本次导入：剪切到资源库，原文件会从原位置移走，无法撤销。",
+        ImportMode.Reference => "本次导入：仅登记外部引用，文件保留在原位置。",
+        _ => "本次导入：复制到资源库，原文件保留在原位置。"
+    };
+
+    /// <summary>Start button text that names the mode instead of the neutral "开始导入".</summary>
+    public string StartButtonText => SelectedMode switch
+    {
+        ImportMode.Move => "开始剪切",
+        ImportMode.Reference => "开始登记引用",
+        _ => "开始复制"
+    };
+
+    /// <summary>The mode the progress and result text describe.</summary>
+    private ImportMode TextMode => _ranMode ?? SelectedMode;
+
+    /// <summary>Verb of <see cref="TextMode"/>: "复制", "剪切" or "登记引用".</summary>
+    private string ModeVerb => VerbOf(TextMode);
+
     public string TargetSummary
     {
         get
@@ -183,7 +226,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var mode = IsCopyMode ? ImportMode.Copy : IsMoveMode ? ImportMode.Move : ImportMode.Reference;
+        var mode = SelectedMode;
 
         if (mode == ImportMode.Move
             && !_dialogs.Confirm(
@@ -193,10 +236,13 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // From here on the progress and result text describe this mode, even if the radio buttons
+        // change while the import runs or after it finished.
+        _ranMode = mode;
         WasStarted = true;
         IsRunning = true;
         ProgressValue = 0;
-        ProgressText = "准备导入…";
+        ProgressText = $"准备{ModeVerb}…";
         CurrentFileText = string.Empty;
         SummaryText = string.Empty;
         Errors.Clear();
@@ -229,12 +275,12 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            SummaryText = "导入已取消，已经导入的媒体会保留在资源库中。";
+            SummaryText = $"{ModeVerb}已取消，已经导入的媒体会保留在资源库中。";
             ProgressText = "已取消";
         }
         catch (Exception exception)
         {
-            SummaryText = $"导入失败：{exception.Message}";
+            SummaryText = $"{ModeVerb}失败：{exception.Message}";
         }
         finally
         {
@@ -348,7 +394,12 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
             }
 
             CandidateCount = candidates.Count;
-            CandidateText = $"找到 {candidates.Count} 个候选媒体文件。";
+
+            // The byte total is what tells a copy apart from a move before starting: on a mechanical
+            // disk a large copy is minutes of reading, while the same files can be moved in place.
+            CandidateText = candidates.Count == 0
+                ? "没有找到可导入的媒体文件。"
+                : $"找到 {candidates.Count} 个候选媒体文件（共 {FormatBytes(candidates.Sum(item => item.SizeBytes))}）。";
         }
         catch (OperationCanceledException)
         {
@@ -377,7 +428,9 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         ProgressValue = progress.TotalFiles > 0
             ? progress.ProcessedFiles * 100.0 / progress.TotalFiles
             : 0;
-        ProgressText = $"已处理 {progress.ProcessedFiles}/{progress.TotalFiles}";
+        ProgressText = progress.TotalFiles > 0
+            ? $"{ModeVerb}中 {progress.ProcessedFiles}/{progress.TotalFiles}"
+            : $"{ModeVerb}中…";
         CurrentFileText = progress.CurrentFile ?? string.Empty;
         ProgressReported?.Invoke(progress);
     }
@@ -385,7 +438,18 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
     private void ApplyResult(ImportResult result)
     {
         SummaryText =
-            $"导入 {result.ImportedCount} 项，跳过 {result.SkippedCount} 项，失败 {result.FailedCount} 项。";
+            $"已{ModeVerb} {result.ImportedCount} 项，跳过 {result.SkippedCount} 项，失败 {result.FailedCount} 项。";
+
+        if (result.ImportedCount > 0
+            && result.FailedCount == 0
+            && result.SkippedCount == 0
+            && result.Errors.Count == 0
+            && TextMode == ImportMode.Move)
+        {
+            // A move is the only mode whose result a user may want to check afterwards: the files are
+            // no longer where they came from. Say so, and only when every file really left its place.
+            SummaryText += "原文件已从原位置移走。";
+        }
 
         Errors.Clear();
 
@@ -395,7 +459,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         }
 
         HasErrors = Errors.Count > 0;
-        ProgressText = "完成";
+        ProgressText = $"{ModeVerb}完成";
         ProgressValue = 100;
     }
 
@@ -403,6 +467,34 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(CanStart));
         OnPropertyChanged(nameof(CanClose));
+        OnPropertyChanged(nameof(CanChooseMode));
+    }
+
+    /// <summary>"复制" / "剪切" / "登记引用", the verb the dialog uses for the mode it describes.</summary>
+    private static string VerbOf(ImportMode mode) => mode switch
+    {
+        ImportMode.Move => "剪切",
+        ImportMode.Reference => "登记引用",
+        _ => "复制"
+    };
+
+    /// <summary>Formats a byte count for the candidate line, e.g. "12.3 GB".</summary>
+    private static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+
+        double size = bytes;
+        var unit = 0;
+
+        while (size >= 1024 && unit < units.Length - 1)
+        {
+            size /= 1024;
+            unit++;
+        }
+
+        return unit == 0
+            ? $"{bytes} {units[unit]}"
+            : $"{size:0.#} {units[unit]}";
     }
 
     partial void OnCandidateCountChanged(int value) => NotifyCommands();
@@ -411,14 +503,35 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
 
     partial void OnIsCopyModeChanged(bool value)
     {
-        OnPropertyChanged(nameof(IsReferenceMode));
-        OnPropertyChanged(nameof(TargetSummary));
+        // The three radio buttons are backed by three flags, and the mode is resolved from them. Keep
+        // exactly one of them set, so two flags can never disagree — a copy flag left standing next
+        // to a move flag used to resolve to a copy, which is the one mix-up that must never happen.
+        if (value && IsMoveMode)
+        {
+            IsMoveMode = false;
+        }
+
+        NotifyModeDependentText();
     }
 
     partial void OnIsMoveModeChanged(bool value)
     {
+        if (value && IsCopyMode)
+        {
+            IsCopyMode = false;
+        }
+
+        NotifyModeDependentText();
+    }
+
+    /// <summary>Refreshes every property whose text names the mode the dialog would run.</summary>
+    private void NotifyModeDependentText()
+    {
         OnPropertyChanged(nameof(IsReferenceMode));
         OnPropertyChanged(nameof(TargetSummary));
+        OnPropertyChanged(nameof(SelectedMode));
+        OnPropertyChanged(nameof(ModeBanner));
+        OnPropertyChanged(nameof(StartButtonText));
     }
 
     partial void OnHasErrorsChanged(bool value)
