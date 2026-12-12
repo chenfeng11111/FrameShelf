@@ -145,11 +145,11 @@
                               Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisibility}}">
                   <ItemsControl.Style>
                     <Style TargetType="ItemsControl">
-                      <!-- Tags are indented below a group header, and flush when the list is flat. -->
-                      <Setter Property="Margin" Value="0" />
+                      <!-- Tags are indented below a group header, and keep a small inset when the list is flat. -->
+                      <Setter Property="Margin" Value="10,0,0,0" />
                       <Style.Triggers>
                         <DataTrigger Binding="{Binding ShowHeader}" Value="True">
-                          <Setter Property="Margin" Value="14,0,0,0" />
+                          <Setter Property="Margin" Value="24,0,0,0" />
                         </DataTrigger>
                       </Style.Triggers>
                     </Style>
