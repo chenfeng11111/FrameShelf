@@ -98,7 +98,8 @@ public partial class MainWindow : Window
             || FindAncestor<ComboBox>(focused) is not null
             || FindAncestor<TextBox>(focused) is not null)
         {
-            // Sliders, combo boxes and text boxes keep the arrow keys for themselves.
+            // Sliders, combo boxes and text boxes keep the arrow keys for themselves. The player's
+            // own progress and volume sliders set Focusable="False" so that they never end up here.
             return;
         }
 

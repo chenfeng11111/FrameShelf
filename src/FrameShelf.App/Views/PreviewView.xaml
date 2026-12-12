@@ -103,10 +103,14 @@
                 Style="{StaticResource ToolbarButtonStyle}"
                 ToolTip="播放 / 暂停" />
 
+        <!-- Both sliders stay out of the keyboard focus on purpose: a Slider takes focus on mouse
+             down, and a focused slider keeps ← / → for its own value, so after dragging the volume
+             the arrow keys would change the volume instead of scrubbing the video. -->
         <Slider x:Name="SeekSlider"
                 Grid.Column="1"
                 MinWidth="80"
                 VerticalAlignment="Center"
+                Focusable="False"
                 Maximum="1000"
                 Minimum="0"
                 PreviewMouseLeftButtonDown="SeekSlider_PreviewMouseLeftButtonDown"
@@ -144,6 +148,7 @@
         <Slider Grid.Column="4"
                 Width="76"
                 VerticalAlignment="Center"
+                Focusable="False"
                 LargeChange="10"
                 Maximum="100"
                 Minimum="0"
