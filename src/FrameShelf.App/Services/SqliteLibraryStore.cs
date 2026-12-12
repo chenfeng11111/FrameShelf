@@ -16,6 +16,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
     private const string MediaColumns =
         "id, location_kind, path, folder, file_name, kind, size_bytes, modified_at, imported_at, rating";
 
+    /// <summary>The metadata row is joined only when the query sorts by duration.</summary>
+    private const string DurationSortJoin =
+        " LEFT JOIN media_metadata ON media_metadata.media_id = media.id";
+
     private const string CreateSchemaSql = """
         CREATE TABLE IF NOT EXISTS library_info (
             key   TEXT PRIMARY KEY,
@@ -73,6 +77,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
         {
             [MediaSortField.FileName] = "file_name",
             [MediaSortField.Size] = "size_bytes",
+            // Only videos have a meaningful length: images count as zero even when their metadata
+            // row carries a duration, and so do videos whose metadata is missing or has none.
+            [MediaSortField.Duration] =
+                "CASE WHEN kind = 0 THEN 0 ELSE COALESCE(media_metadata.duration_ms, 0) END",
             [MediaSortField.LastWriteTime] = "modified_at",
             [MediaSortField.Rating] = "rating",
             [MediaSortField.ImportedAt] = "imported_at"
@@ -178,9 +186,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
         var where = BuildFilter(query, command);
         var sortColumn = SortColumns[query.SortField];
         var direction = query.SortDirection == SortDirection.Descending ? "DESC" : "ASC";
+        var join = query.SortField == MediaSortField.Duration ? DurationSortJoin : string.Empty;
 
         command.CommandText =
-            $"SELECT {MediaColumns} FROM media {where} " +
+            $"SELECT {MediaColumns} FROM media{join} {where} " +
             $"ORDER BY {sortColumn} {direction}, file_name ASC, id ASC;";
 
         var records = new List<MediaRecord>();

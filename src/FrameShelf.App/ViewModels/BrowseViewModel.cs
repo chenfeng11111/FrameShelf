@@ -50,6 +50,7 @@ public partial class BrowseViewModel : ObservableObject
         [
             new SortOption(MediaSortField.FileName, "文件名"),
             new SortOption(MediaSortField.Size, "大小"),
+            new SortOption(MediaSortField.Duration, "时长"),
             new SortOption(MediaSortField.LastWriteTime, "修改时间"),
             new SortOption(MediaSortField.Rating, "评分"),
             new SortOption(MediaSortField.ImportedAt, "导入时间")

@@ -4,6 +4,10 @@ public enum MediaSortField
 {
     FileName,
     Size,
+
+    /// <summary>Video length; non-video files and videos without metadata count as zero.</summary>
+    Duration,
+
     LastWriteTime,
     Rating,
     ImportedAt

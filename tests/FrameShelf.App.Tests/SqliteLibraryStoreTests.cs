@@ -314,6 +314,49 @@ public sealed class SqliteLibraryStoreTests
     }
 
     [Fact]
+    public async Task DurationSortTreatsNonVideoFilesAsZero()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var image = TestRecords.Library("a.jpg", "a.jpg");
+        var shortVideo = TestRecords.Library("b.mp4", "b.mp4", kind: MediaKind.Video);
+        var longVideo = TestRecords.Library("c.mp4", "c.mp4", kind: MediaKind.Video);
+        var pendingVideo = TestRecords.Library("d.mp4", "d.mp4", kind: MediaKind.Video);
+
+        var inserted = await store.AddMediaAsync([longVideo, image, shortVideo, pendingVideo]);
+        var ids = inserted.ToDictionary(record => record.FileName, record => record.Id);
+
+        // The image is given a duration as well: the kind decides that it counts as zero.
+        await store.SaveMetadataAsync(
+            ids["a.jpg"],
+            new MediaMetadata { Duration = TimeSpan.FromSeconds(90) });
+        await store.SaveMetadataAsync(
+            ids["b.mp4"],
+            new MediaMetadata { Duration = TimeSpan.FromSeconds(5) });
+        await store.SaveMetadataAsync(
+            ids["c.mp4"],
+            new MediaMetadata { Duration = TimeSpan.FromSeconds(30) });
+
+        // The video with no metadata yet counts as zero too, and equal durations fall back to
+        // the file name in both directions.
+        Assert.Equal(["a.jpg", "d.mp4", "b.mp4", "c.mp4"], await NamesAsync(SortDirection.Ascending));
+        Assert.Equal(["c.mp4", "b.mp4", "a.jpg", "d.mp4"], await NamesAsync(SortDirection.Descending));
+
+        async Task<string[]> NamesAsync(SortDirection direction)
+        {
+            var records = await store.QueryMediaAsync(new MediaQuery
+            {
+                SortField = MediaSortField.Duration,
+                SortDirection = direction
+            });
+
+            return records.Select(record => record.FileName).ToArray();
+        }
+    }
+
+    [Fact]
     public async Task RenameChangesTheStoredPathAndFileName()
     {
         using var workspace = new TempDirectory();
