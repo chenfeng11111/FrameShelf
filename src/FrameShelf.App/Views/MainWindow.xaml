@@ -282,7 +282,7 @@
                      Visibility="{Binding MetadataIndexText, Converter={StaticResource StringToVisibility}}" />
           <TextBlock FontSize="11"
                      Foreground="{StaticResource TextMutedBrush}"
-                     Text="Ctrl+滚轮缩放 · F2 重命名 · Delete 移出 · Enter 打开 · 播放时 ←/→ 快退快进、↑/↓ 音量" />
+                     Text="Ctrl+滚轮缩放 · F2 重命名 · Delete 移出 · Enter 打开 · 拖入文件导入 · 播放时 ←/→ 快退快进、↑/↓ 音量" />
         </StackPanel>
       </Grid>
     </Border>

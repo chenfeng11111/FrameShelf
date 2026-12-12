@@ -10,7 +10,7 @@ namespace FrameShelf.App.ViewModels;
 /// <summary>
 /// The import dialog: source selection, copy, move or reference mode, target folder, progress and result.
 /// </summary>
-public partial class ImportDialogViewModel : ObservableObject
+public partial class ImportDialogViewModel : ObservableObject, IDisposable
 {
     private readonly Library _library;
     private readonly ILibraryStore _store;
@@ -20,13 +20,18 @@ public partial class ImportDialogViewModel : ObservableObject
     private CancellationTokenSource? _candidateCancellation;
     private CancellationTokenSource? _importCancellation;
 
-    /// <summary>Creates the dialog for the current library.</summary>
+    /// <summary>
+    /// Creates the dialog for the current library. <paramref name="initialSources"/> are added to the
+    /// source list before the dialog is shown, which is how a drop onto the browser arrives here;
+    /// the import mode is still the user's choice.
+    /// </summary>
     public ImportDialogViewModel(
         Library library,
         ILibraryStore store,
         IImportService importService,
         IDialogService dialogs,
-        string? targetFolder)
+        string? targetFolder,
+        IReadOnlyList<string>? initialSources = null)
     {
         _library = library ?? throw new ArgumentNullException(nameof(library));
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -35,6 +40,11 @@ public partial class ImportDialogViewModel : ObservableObject
         _targetFolder = string.IsNullOrWhiteSpace(targetFolder) ? null : targetFolder;
 
         Sources.CollectionChanged += OnSourcesChanged;
+
+        if (initialSources is not null)
+        {
+            AddSources(initialSources);
+        }
     }
 
     /// <summary>Raised when the dialog may close (the close button was pressed).</summary>
@@ -275,6 +285,13 @@ public partial class ImportDialogViewModel : ObservableObject
         _importCancellation = null;
     }
 
+    /// <summary>
+    /// Adds sources chosen with "添加文件…" / "添加文件夹…" or dropped onto the browser. Nothing is
+    /// distinguished here: a source keeps whatever it is, and the import service treats a file as a
+    /// single file — copied into the target folder as it is — and a folder as a folder — scanned
+    /// recursively, and rebuilt below the target folder. Using one list is what makes a drop
+    /// identical to picking the same paths.
+    /// </summary>
     private void AddSources(IEnumerable<string> paths)
     {
         foreach (var path in paths)

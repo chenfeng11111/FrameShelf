@@ -73,6 +73,7 @@ public partial class MainViewModel : ObservableObject
         Browse.RemoveRequested += OnBrowseRemoveRequested;
         Browse.MoveRequested += OnBrowseMoveRequested;
         Browse.RenameRequested += OnBrowseRenameRequested;
+        Browse.ImportRequested += OnBrowseImportRequested;
         Browse.FolderResetRequested += () =>
         {
             FolderTree.SelectRoot(notify: false);
@@ -280,7 +281,15 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
-    private async Task ImportAsync()
+    private Task ImportAsync() => ShowImportDialogAsync();
+
+    /// <summary>
+    /// Opens the import dialog for the current library and refreshes the views once the user has
+    /// imported something. <paramref name="initialSources"/> are the files and folders of a drop
+    /// onto the browser: they are already in the source list of the dialog, while the import mode
+    /// and everything else stays the user's choice.
+    /// </summary>
+    private async Task ShowImportDialogAsync(IReadOnlyList<string>? initialSources = null)
     {
         var library = _currentLibrary;
         var store = _store;
@@ -303,7 +312,8 @@ public partial class MainViewModel : ObservableObject
                 store,
                 _importService,
                 _dialogs,
-                targetFolder);
+                targetFolder,
+                initialSources);
 
             viewModel.ProgressReported += OnImportProgress;
 
@@ -1082,6 +1092,21 @@ public partial class MainViewModel : ObservableObject
 
     private void OnBrowseRenameRequested(object? sender, MediaItemViewModel item) =>
         RenameMediaCommand.Execute(item);
+
+    /// <summary>
+    /// Opens the import dialog with the dropped files and folders already in its source list, so the
+    /// user picks copy, move or reference there. The target folder stays the one selected in the tree.
+    /// </summary>
+    private void OnBrowseImportRequested(object? sender, IReadOnlyList<string> droppedPaths)
+    {
+        if (IsBusy)
+        {
+            SetStatus("上一个操作还在进行，请稍后再把文件拖进来。");
+            return;
+        }
+
+        _ = ShowImportDialogAsync(droppedPaths);
+    }
 
     private void OnImportProgress(ImportProgress progress)
     {

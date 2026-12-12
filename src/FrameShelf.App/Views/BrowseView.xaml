@@ -210,8 +210,18 @@
       </Grid>
     </Border>
 
-    <!-- Virtualized rows of cards -->
-    <Grid Grid.Row="1">
+    <!-- Virtualized rows of cards; also the drop area for files dragged in from outside.
+         The transparent background is what makes the gaps between the cards part of the drop
+         area: a panel without a background is not hit tested, so a drag over it would fall
+         through to the window and never reach these handlers. -->
+    <Grid x:Name="DropArea"
+          Grid.Row="1"
+          AllowDrop="True"
+          Background="Transparent"
+          DragEnter="DropArea_DragEnter"
+          DragLeave="DropArea_DragLeave"
+          DragOver="DropArea_DragOver"
+          Drop="DropArea_Drop">
       <ListBox x:Name="RowList"
                AutomationProperties.AutomationId="MediaList"
                AutomationProperties.Name="媒体列表"
@@ -366,8 +376,39 @@
                    HorizontalAlignment="Center"
                    FontSize="11"
                    Foreground="{StaticResource TextMutedBrush}"
-                   Text="使用工具栏的“导入…”添加媒体。" />
+                   Text="使用工具栏的“导入…”，或把文件拖到这里。" />
       </StackPanel>
+
+      <!-- Shown while external files that can be imported are dragged over the list -->
+      <Grid x:Name="DropOverlay"
+            Margin="16"
+            IsHitTestVisible="False"
+            Visibility="Collapsed">
+        <Rectangle Fill="{StaticResource AccentSoftBrush}"
+                   Opacity="0.78"
+                   RadiusX="10"
+                   RadiusY="10"
+                   Stroke="{StaticResource AccentBrush}"
+                   StrokeDashArray="5 4"
+                   StrokeThickness="2" />
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+          <TextBlock HorizontalAlignment="Center"
+                     FontSize="15"
+                     FontWeight="SemiBold"
+                     Foreground="{StaticResource TextPrimaryBrush}"
+                     Text="松开以导入媒体" />
+          <TextBlock Margin="0,6,0,0"
+                     HorizontalAlignment="Center"
+                     FontSize="11"
+                     Foreground="{StaticResource TextSecondaryBrush}"
+                     Text="{Binding DropTargetLabel}" />
+          <TextBlock Margin="0,2,0,0"
+                     HorizontalAlignment="Center"
+                     FontSize="10"
+                     Foreground="{StaticResource TextMutedBrush}"
+                     Text="松开后在导入窗口中选择复制、剪切或仅引用。" />
+        </StackPanel>
+      </Grid>
     </Grid>
   </Grid>
 </UserControl>

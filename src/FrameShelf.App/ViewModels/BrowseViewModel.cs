@@ -97,6 +97,9 @@ public partial class BrowseViewModel : ObservableObject
     /// <summary>Raised when F2 asks to rename the primary selection.</summary>
     public event EventHandler<MediaItemViewModel>? RenameRequested;
 
+    /// <summary>Raised when files or folders were dropped onto the browser and have to be imported.</summary>
+    public event EventHandler<IReadOnlyList<string>>? ImportRequested;
+
     /// <summary>Raised after a zoom change so the view scrolls the item that was at the top back into view.</summary>
     public event Action<MediaItemViewModel>? ScrollToItemRequested;
 
@@ -201,9 +204,22 @@ public partial class BrowseViewModel : ObservableObject
 
     public string EmptyMessage => HasQueryFilters
         ? "没有符合筛选条件的媒体"
-        : _folderKind is not null
-            ? "这个文件夹还没有媒体。"
-            : "资源库中还没有媒体，点击“导入…”添加。";
+        : _folderKind switch
+        {
+            MediaLocationKind.Library => "这个文件夹还没有媒体，可以把文件拖到这里，或点击“导入…”。",
+            MediaLocationKind.Referenced => "这个文件夹还没有媒体。",
+            _ => "资源库中还没有媒体，把文件拖到这里，或点击“导入…”添加。"
+        };
+
+    /// <summary>
+    /// The folder the import dialog will offer for a drop of external files: the one selected in the
+    /// tree, like the import button does. Referenced folders are not import targets, so they fall
+    /// back to the library root. The user still picks copy, move or reference in the dialog.
+    /// </summary>
+    public string DropTargetLabel =>
+        _folderKind is MediaLocationKind.Library && !string.IsNullOrEmpty(_folder)
+            ? $"默认目标文件夹：{_folder}"
+            : "默认目标文件夹：资源库根目录";
 
     /// <summary>Largest value of the zoom slider, which shows the smallest cards.</summary>
     public double ZoomSliderMaximum => BrowseZoom.MaxItemsPerRow - BrowseZoom.MinItemsPerRow;
@@ -266,6 +282,7 @@ public partial class BrowseViewModel : ObservableObject
         ResultCount = 0;
         IsLoading = false;
         HasLibrary = false;
+        NotifyFilterState();
     }
 
     /// <summary>Replaces the tag filter list, preserving checked tags that still exist.</summary>
@@ -668,6 +685,28 @@ public partial class BrowseViewModel : ObservableObject
         }
 
         SelectIndex(targetIndex, shift, control);
+        return true;
+    }
+
+    /// <summary>
+    /// Handles files dropped from outside the application, e.g. from Explorer: the supported ones
+    /// are reported through <see cref="ImportRequested"/>. Returns true when the drop was taken.
+    /// </summary>
+    public bool HandleDrop(IEnumerable<string?>? droppedPaths)
+    {
+        if (!HasLibrary)
+        {
+            return false;
+        }
+
+        var accepted = BrowseDropRules.AcceptedPaths(droppedPaths);
+
+        if (accepted.Count == 0)
+        {
+            return false;
+        }
+
+        ImportRequested?.Invoke(this, accepted);
         return true;
     }
 
@@ -1163,5 +1202,6 @@ public partial class BrowseViewModel : ObservableObject
         OnPropertyChanged(nameof(HasFilters));
         OnPropertyChanged(nameof(TagFilterSummary));
         OnPropertyChanged(nameof(EmptyMessage));
+        OnPropertyChanged(nameof(DropTargetLabel));
     }
 }

@@ -10,12 +10,20 @@ public partial class BrowseView : UserControl
 {
     private BrowseViewModel? _browse;
 
+    /// <summary>External paths of the drag that is currently over the list.</summary>
+    private IReadOnlyList<string> _droppedPaths = [];
+
+    /// <summary>Hides the drop hint shortly after the last drag event of a drag that ended in the list.</summary>
+    private readonly DispatcherTimer _dropHintTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+
     public BrowseView()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+
+        _dropHintTimer.Tick += (_, _) => ResetDrop();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e) =>
@@ -23,6 +31,9 @@ public partial class BrowseView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _dropHintTimer.Stop();
+        ResetDrop();
+
         if (_browse is not null)
         {
             _browse.ScrollToItemRequested -= OnScrollToItemRequested;
@@ -150,6 +161,73 @@ public partial class BrowseView : UserControl
         {
             _browse?.ReleaseThumbnail(item);
         }
+    }
+
+    /// <summary>
+    /// Files dragged in from outside the application are imported into the folder selected in the
+    /// tree. The payload is read when the drag enters the list, so that a drag over the cards does
+    /// not stat every dropped path again for each mouse move.
+    /// </summary>
+    private void DropArea_DragEnter(object sender, DragEventArgs e)
+    {
+        _droppedPaths = BrowseDropRules.AcceptedPaths(GetDroppedPaths(e));
+        ApplyDropState(e);
+    }
+
+    private void DropArea_DragOver(object sender, DragEventArgs e) => ApplyDropState(e);
+
+    // WPF raises DragLeave followed by DragEnter while the pointer moves between the list and its
+    // cards, and a drag cancelled with Esc sends DragLeave without any follow-up event at all. So
+    // the hint is hidden a moment later instead of on the spot, and any further drag event cancels
+    // that.
+    private void DropArea_DragLeave(object sender, DragEventArgs e) => _dropHintTimer.Start();
+
+    private void DropArea_Drop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        ResetDrop();
+
+        // The payload of the drop itself is read again; the paths remembered from DragEnter only
+        // decide whether the hint is shown.
+        var accepted = BrowseDropRules.AcceptedPaths(GetDroppedPaths(e));
+
+        e.Effects = _browse is not null && _browse.HandleDrop(accepted)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
+    }
+
+    private void ApplyDropState(DragEventArgs e)
+    {
+        var accepts = _browse is { HasLibrary: true } && _droppedPaths.Count > 0;
+
+        e.Effects = accepts ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+
+        if (!accepts)
+        {
+            ResetDrop();
+            return;
+        }
+
+        _dropHintTimer.Stop();
+        DropOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void ResetDrop()
+    {
+        _dropHintTimer.Stop();
+        _droppedPaths = [];
+        DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private static IReadOnlyList<string> GetDroppedPaths(DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            return [];
+        }
+
+        return e.Data.GetData(DataFormats.FileDrop) as string[] ?? [];
     }
 
     private void Card_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
