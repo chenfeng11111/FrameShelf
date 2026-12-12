@@ -171,6 +171,8 @@ public sealed class AppSettingsService : IAppSettingsService
             settings.FfmpegPath = null;
         }
 
+        settings.PlaybackRate = PlaybackRates.Normalize(settings.PlaybackRate);
+
         if (settings.ThumbnailCacheLimitBytes < 0)
         {
             settings.ThumbnailCacheLimitBytes = AppSettings.DefaultThumbnailCacheLimitBytes;
@@ -219,6 +221,7 @@ public sealed class AppSettingsService : IAppSettingsService
         target.RightTopRatio = source.RightTopRatio;
         target.ItemsPerRow = source.ItemsPerRow;
         target.FfmpegPath = source.FfmpegPath;
+        target.PlaybackRate = source.PlaybackRate;
         target.ThumbnailCacheLimitBytes = source.ThumbnailCacheLimitBytes;
         target.RecentLibraries = source.RecentLibraries;
     }

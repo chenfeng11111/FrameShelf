@@ -8,7 +8,10 @@
              xmlns:vm="clr-namespace:FrameShelf.App.ViewModels"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:PreviewViewModel}"
-             FontSize="12">
+             Focusable="True"
+             FocusVisualStyle="{x:Null}"
+             FontSize="12"
+             IsTabStop="False">
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
@@ -32,6 +35,31 @@
               Style="{StaticResource ToolbarButtonStyle}"
               ToolTip="播放 / 暂停动图"
               Visibility="{Binding IsAnimatedImage, Converter={StaticResource BoolToVisibility}}" />
+
+      <!-- Playback speed. Like the progress and volume sliders it stays out of the keyboard focus:
+           a focused drop-down would keep the arrow keys for itself and stop them from scrubbing. -->
+      <StackPanel DockPanel.Dock="Right"
+                  VerticalAlignment="Center"
+                  Orientation="Horizontal"
+                  Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}">
+        <TextBlock Margin="8,0,6,0"
+                   VerticalAlignment="Center"
+                   FontSize="11"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   Text="倍速" />
+        <ComboBox Width="82"
+                  MinHeight="26"
+                  Padding="6,2"
+                  AutomationProperties.AutomationId="PlaybackRateBox"
+                  AutomationProperties.Name="播放速度"
+                  DisplayMemberPath="Label"
+                  DropDownClosed="PlaybackRateBox_DropDownClosed"
+                  Focusable="False"
+                  ItemsSource="{Binding PlaybackRateOptions}"
+                  SelectedItem="{Binding SelectedPlaybackRate, Mode=TwoWay}"
+                  ToolTip="播放速度（倍速）；播放时也可按 [ / ] 减速 / 加速" />
+      </StackPanel>
+
       <TextBlock Margin="10,0,0,0"
                  VerticalAlignment="Center"
                  FontSize="11"

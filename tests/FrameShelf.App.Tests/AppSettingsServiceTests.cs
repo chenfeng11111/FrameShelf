@@ -19,6 +19,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(1320, service.Current.WindowWidth);
         Assert.Equal(840, service.Current.WindowHeight);
         Assert.Equal(BrowseZoom.DefaultItemsPerRow, service.Current.ItemsPerRow);
+        Assert.Equal(PlaybackRates.Normal, service.Current.PlaybackRate);
         Assert.Equal(AppSettings.DefaultThumbnailCacheLimitBytes, service.Current.ThumbnailCacheLimitBytes);
         Assert.Empty(service.Current.RecentLibraries);
     }
@@ -39,6 +40,7 @@ public sealed class AppSettingsServiceTests
         first.Current.LeftTopRatio = 0.7;
         first.Current.RightTopRatio = 0.4;
         first.Current.ItemsPerRow = 8;
+        first.Current.PlaybackRate = 1.5;
         first.Current.FfmpegPath = @"C:\tools\ffmpeg.exe";
         first.Current.ThumbnailCacheLimitBytes = 512L * 1024 * 1024;
         first.AddRecentLibrary(new Library(workspace.Combine("库一"), "库一"));
@@ -56,6 +58,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(0.7, second.Current.LeftTopRatio);
         Assert.Equal(0.4, second.Current.RightTopRatio);
         Assert.Equal(8, second.Current.ItemsPerRow);
+        Assert.Equal(1.5, second.Current.PlaybackRate);
         Assert.Equal(@"C:\tools\ffmpeg.exe", second.Current.FfmpegPath);
         Assert.Equal(512L * 1024 * 1024, second.Current.ThumbnailCacheLimitBytes);
 
@@ -97,6 +100,7 @@ public sealed class AppSettingsServiceTests
               "leftTopRatio": 0.01,
               "rightTopRatio": 2,
               "itemsPerRow": 99,
+              "playbackRate": 1.9,
               "ffmpegPath": "",
               "thumbnailCacheLimitBytes": -5,
               "recentLibraries": [
@@ -118,6 +122,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(0.15, service.Current.LeftTopRatio);
         Assert.Equal(0.85, service.Current.RightTopRatio);
         Assert.Equal(BrowseZoom.MaxItemsPerRow, service.Current.ItemsPerRow);
+        Assert.Equal(2.0, service.Current.PlaybackRate);
         Assert.Null(service.Current.FfmpegPath);
         Assert.Equal(AppSettings.DefaultThumbnailCacheLimitBytes, service.Current.ThumbnailCacheLimitBytes);
 

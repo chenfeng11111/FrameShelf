@@ -33,6 +33,13 @@ public sealed class AppSettings
     public string? FfmpegPath { get; set; }
 
     /// <summary>
+    /// Playback speed of the video preview, as a multiple of normal speed (see
+    /// <see cref="PlaybackRates.Supported"/>). It is remembered so that the next session starts at
+    /// the speed the user picked.
+    /// </summary>
+    public double PlaybackRate { get; set; } = PlaybackRates.Normal;
+
+    /// <summary>
     /// Maximum disk space used by the thumbnails cached inside one library, in bytes. The least
     /// recently used thumbnails are deleted when the cache grows beyond it.
     /// </summary>

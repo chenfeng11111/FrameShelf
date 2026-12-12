@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using FrameShelf.App.ViewModels;
 using SkiaSharp;
 using SkiaSharp.Views.Desktop;
@@ -168,6 +169,30 @@ public partial class PreviewView : UserControl
             _viewModel?.JumpToMarkerCommand.Execute(marker);
             e.Handled = true;
         }
+    }
+
+    /// <summary>
+    /// Hands the keyboard focus back to the panel after the speed drop-down closes. The selector is
+    /// deliberately not focusable (it must not keep the arrow keys from scrubbing), so WPF otherwise
+    /// leaves the focus on the closed drop-down item and the arrow and bracket keys stop working
+    /// until the user clicks somewhere. The restore is deferred because the drop-down hands the
+    /// focus to its item while closing, and it only takes over when no real control owns the focus.
+    /// </summary>
+    private void PlaybackRateBox_DropDownClosed(object sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(TakeFocusAfterPlaybackRate));
+
+    private void TakeFocusAfterPlaybackRate()
+    {
+        // The window and the closed drop-down item are where the focus ends up when nobody else
+        // claimed it; any other control is a real target that must keep its focus.
+        if (Keyboard.FocusedElement is UIElement current
+            && current is not ComboBoxItem
+            && current is not Window)
+        {
+            return;
+        }
+
+        Focus();
     }
 
     private void SeekSlider_SizeChanged(object sender, SizeChangedEventArgs e) => RebuildMarkerLayer();

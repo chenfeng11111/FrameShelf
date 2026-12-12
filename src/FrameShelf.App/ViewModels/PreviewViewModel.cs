@@ -42,6 +42,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private readonly Stopwatch _animationClock = new();
     private readonly IThumbnailService _thumbnailService;
     private readonly IDialogService? _dialogs;
+    private readonly IAppSettingsService? _settings;
 
     private Library? _library;
     private MediaRecord? _record;
@@ -51,6 +52,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private long _markerDurationMs;
     private int _markerVersion;
     private long _pendingSeekMs = -1;
+
+    /// <summary>Speed the player was last asked to run at; NaN forces the next apply.</summary>
+    private double _appliedPlaybackRate = double.NaN;
+
+    /// <summary>Speed shown by the selector; assigned by the constructor and never null afterwards.</summary>
+    private PlaybackRateOption _selectedPlaybackRate;
 
     private SKBitmap? _image;
     private bool _imageIsThumbnail;
@@ -70,17 +77,31 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     public PreviewViewModel(AppServices services)
         : this(
             (services ?? throw new ArgumentNullException(nameof(services))).ThumbnailService,
-            services.Dialogs)
+            services.Dialogs,
+            services.Settings)
     {
     }
 
     /// <summary>Creates the preview panel with explicit dependencies. Intended for tests.</summary>
-    internal PreviewViewModel(IThumbnailService thumbnailService, IDialogService? dialogs = null)
+    internal PreviewViewModel(
+        IThumbnailService thumbnailService,
+        IDialogService? dialogs = null,
+        IAppSettingsService? settings = null)
     {
         ArgumentNullException.ThrowIfNull(thumbnailService);
 
         _thumbnailService = thumbnailService;
         _dialogs = dialogs;
+        _settings = settings;
+
+        // The selector and the applied speed are one choice: an unknown or missing saved speed falls
+        // back to the nearest offered one, so the player never gets a rate it would reject.
+        PlaybackRateOptions =
+        [
+            .. PlaybackRates.Supported.Select(rate => new PlaybackRateOption(rate, PlaybackRates.Format(rate)))
+        ];
+
+        _selectedPlaybackRate = GetPlaybackRateOption(settings?.Current.PlaybackRate ?? PlaybackRates.Normal);
 
         _playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -601,6 +622,140 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         return Math.Clamp(current + delta, 0, last);
     }
 
+    /// <summary>Speeds offered by the playback speed selector, slowest first.</summary>
+    public IReadOnlyList<PlaybackRateOption> PlaybackRateOptions { get; }
+
+    /// <summary>The speed applied to playback, as a multiple of normal speed.</summary>
+    public double PlaybackRate => SelectedPlaybackRate.Rate;
+
+    /// <summary>
+    /// Speed shown by the selector and applied to the player. The value is always one of
+    /// <see cref="PlaybackRateOptions"/>; a clearing binding is answered with the current selection
+    /// so the selector never ends up empty.
+    /// </summary>
+    public PlaybackRateOption SelectedPlaybackRate
+    {
+        get => _selectedPlaybackRate;
+        set
+        {
+            if (value is null)
+            {
+                // The selector must never lose its selection: report the current one back to the binding.
+                OnPropertyChanged();
+                return;
+            }
+
+            var option = GetPlaybackRateOption(value.Rate);
+
+            if (Equals(option, _selectedPlaybackRate))
+            {
+                return;
+            }
+
+            _selectedPlaybackRate = option;
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(PlaybackRate));
+
+            ApplyPlaybackRate();
+            PersistPlaybackRate(option.Rate);
+
+            if (IsVideo)
+            {
+                RequestStatus($"播放速度 {option.Label}");
+            }
+        }
+    }
+
+    /// <summary>Switches to the next faster offered speed; the fastest speed stays.</summary>
+    public void SpeedUp() => StepPlaybackRate(1);
+
+    /// <summary>Switches to the next slower offered speed; the slowest speed stays.</summary>
+    public void SpeedDown() => StepPlaybackRate(-1);
+
+    /// <summary>Maps any speed to the offered option that represents it, the nearest one when unsupported.</summary>
+    private PlaybackRateOption GetPlaybackRateOption(double rate)
+    {
+        var normalized = PlaybackRates.Normalize(rate);
+
+        foreach (var option in PlaybackRateOptions)
+        {
+            if (option.Rate == normalized)
+            {
+                return option;
+            }
+        }
+
+        return PlaybackRateOptions.First(option => option.Rate == PlaybackRates.Normal);
+    }
+
+    /// <summary>Moves the selection one step through the offered speeds, staying on the first and last.</summary>
+    private void StepPlaybackRate(int delta)
+    {
+        var index = 0;
+
+        for (var candidate = 0; candidate < PlaybackRateOptions.Count; candidate++)
+        {
+            if (ReferenceEquals(PlaybackRateOptions[candidate], _selectedPlaybackRate))
+            {
+                index = candidate;
+                break;
+            }
+        }
+
+        SelectedPlaybackRate = PlaybackRateOptions[
+            Math.Clamp(index + delta, 0, PlaybackRateOptions.Count - 1)];
+    }
+
+    /// <summary>
+    /// Pushes <see cref="PlaybackRate"/> to the player. LibVLC only accepts a rate once an input is
+    /// open, so the selection change, the first playing event and the playback timer all apply it;
+    /// the timer retries while the player still reports an unchanged rate.
+    /// </summary>
+    private void ApplyPlaybackRate()
+    {
+        var player = _player;
+
+        if (player is null || _media is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (player.SetRate((float)PlaybackRate) == 0)
+            {
+                _appliedPlaybackRate = PlaybackRate;
+            }
+        }
+        catch (Exception)
+        {
+            // The player is being released; the next tick tries again.
+        }
+    }
+
+    /// <summary>Remembers the chosen speed for the next session; an unwritable profile keeps it in memory.</summary>
+    private void PersistPlaybackRate(double rate)
+    {
+        var settings = _settings;
+
+        if (settings is null || settings.Current.PlaybackRate == rate)
+        {
+            return;
+        }
+
+        settings.Current.PlaybackRate = rate;
+
+        try
+        {
+            settings.Save();
+        }
+        catch (Exception)
+        {
+            // The speed still applies for this session when the settings cannot be written.
+        }
+    }
+
     [RelayCommand]
     private void TogglePlay()
     {
@@ -886,6 +1041,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             }
 
             IsPlaying = true;
+
+            // A rate set before the input existed is rejected by LibVLC, so it is applied again here.
+            ApplyPlaybackRate();
             return true;
         }
         catch (Exception exception)
@@ -1289,6 +1447,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             // first frame, and is paused again as soon as the player reports that it is playing.
             _pauseWhenStarted = true;
             _startupMuted = true;
+            _appliedPlaybackRate = double.NaN;  // the new input starts at normal speed
             _player!.Mute = true;
             _player.Play(_media);
             _playbackTimer.Start();
@@ -1374,6 +1533,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         IsPlaying = false;
         SeekValue = 0;
         TimeText = "00:00 / 00:00";
+        _appliedPlaybackRate = double.NaN;
     }
 
     private void ClearImage()
@@ -1436,6 +1596,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
             IsPlaying = player.IsPlaying && !_pauseWhenStarted;
 
+            if (IsPlaying && _appliedPlaybackRate != PlaybackRate)
+            {
+                // The player may have rejected the rate before its input was open.
+                ApplyPlaybackRate();
+            }
+
             if (!IsSeeking)
             {
                 SeekValue = Math.Clamp(player.Position, 0f, 1f) * 1000;
@@ -1486,6 +1652,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     private void OnPlayerPlaying(object? sender, EventArgs e)
     {
+        // The input is open now, so this is the first moment the speed can be applied.
+        ApplyPlaybackRate();
+
         if (!_pauseWhenStarted)
         {
             return;

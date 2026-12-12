@@ -81,7 +81,8 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// While a video is in playback mode the arrow keys control it instead of moving the browser
-    /// selection: left and right jump backwards and forwards, up and down change the volume.
+    /// selection: left and right jump backwards and forwards, up and down change the volume. The
+    /// square brackets switch the playback speed.
     /// </summary>
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -124,6 +125,12 @@ public partial class MainWindow : Window
                 break;
             case Key.Down:
                 viewModel.Preview.VolumeDown();
+                break;
+            case Key.OemOpenBrackets:
+                viewModel.Preview.SpeedDown();
+                break;
+            case Key.OemCloseBrackets:
+                viewModel.Preview.SpeedUp();
                 break;
             default:
                 return;
