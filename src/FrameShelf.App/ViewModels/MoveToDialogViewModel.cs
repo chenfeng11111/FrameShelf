@@ -7,8 +7,10 @@ namespace FrameShelf.App.ViewModels;
 
 /// <summary>
 /// State of the "move to" dialog: the library folders as a tree whose first node is the library root.
-/// The tree follows the same presentation rules as the folder tree of the main window: sibling
-/// folders are sorted by name and the tree opens collapsed down to the preselected folder.
+/// The tree follows the presentation rules of the folder tree of the main window: sibling folders are
+/// sorted by name and the tree opens collapsed down to the preselected folder. The manual order that
+/// "置顶" records for the top-level folders of the main window does not apply here, so a folder is
+/// always found at the same place in this picker.
 /// </summary>
 public sealed partial class MoveToDialogViewModel : ObservableObject
 {

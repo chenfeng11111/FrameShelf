@@ -83,6 +83,16 @@ public interface ILibraryStore : IDisposable
     /// <summary>Returns the number of media items stored directly in each folder.</summary>
     Task<IReadOnlyList<FolderEntry>> GetFoldersAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns the folder presentation settings of the library: the sort mode of the folder tree and
+    /// the manual order of its top-level folders. A library that never recorded an order returns
+    /// <see cref="FolderOrderState.Default"/>.
+    /// </summary>
+    Task<FolderOrderState> GetFolderOrderAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Replaces the folder sort mode and the recorded manual order of the top-level folders.</summary>
+    Task SaveFolderOrderAsync(FolderOrderState state, CancellationToken cancellationToken = default);
+
     /// <summary>Sets the rating (0-5) of the given media items.</summary>
     Task SetRatingAsync(IReadOnlyList<long> mediaIds, int rating, CancellationToken cancellationToken = default);
 

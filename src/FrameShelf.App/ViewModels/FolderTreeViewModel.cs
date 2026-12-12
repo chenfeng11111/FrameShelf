@@ -15,11 +15,40 @@ public partial class FolderTreeViewModel : ObservableObject
     private bool _suppressSelectionCallback;
     private FolderNodeViewModel? _rootNode;
 
+    /// <summary>Creates the tree in name order without a recorded manual order.</summary>
+    public FolderTreeViewModel() => _selectedSortOption = SortOptions[0];
+
     /// <summary>Top-level nodes; always starts with the "全部媒体" node.</summary>
     public ObservableCollection<FolderNodeViewModel> Roots { get; } = [];
 
+    /// <summary>The order modes offered by the folder tree toolbar.</summary>
+    public IReadOnlyList<FolderSortOption> SortOptions { get; } =
+    [
+        new(FolderSortMode.Name, "按名称排序"),
+        new(FolderSortMode.Manual, "手动排序")
+    ];
+
+    /// <summary>
+    /// The recorded manual order of the top-level library folders, first folder first. It is kept
+    /// while the name order is shown, so switching back restores it.
+    /// </summary>
+    public IReadOnlyList<string> ManualOrder { get; private set; } = [];
+
+    /// <summary>How the top-level folders are ordered; subfolders always follow the name order.</summary>
+    public FolderSortMode SortMode => SelectedSortOption.Mode;
+
+    /// <summary>The top-level library folders in display order.</summary>
+    public IReadOnlyList<string> TopLevelFolders => CurrentTopLevelOrder();
+
+    [ObservableProperty]
+    private FolderSortOption _selectedSortOption;
+
     [ObservableProperty]
     private FolderNodeViewModel? _selectedNode;
+
+    /// <summary>True while the tree shows folders; false when no library is open.</summary>
+    [ObservableProperty]
+    private bool _hasFolders;
 
     /// <summary>Total number of media items in the library.</summary>
     public int TotalCount { get; private set; }
@@ -32,6 +61,86 @@ public partial class FolderTreeViewModel : ObservableObject
     public void Initialize(Action<MediaLocationKind?, string?> onFolderSelected)
     {
         _onFolderSelected = onFolderSelected ?? throw new ArgumentNullException(nameof(onFolderSelected));
+    }
+
+    /// <summary>
+    /// Applies the order recorded in the library. Called when a library is opened, before the tree is
+    /// loaded, so that the first load already shows the manual order.
+    /// </summary>
+    public void RestoreOrder(FolderOrderState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+
+        ManualOrder = state.Folders?.ToArray() ?? [];
+
+        // Assigning the option raises PropertyChanged for the toolbar; the reorder of the nodes that
+        // are already shown happens in OnSelectedSortOptionChanged.
+        SelectedSortOption = SortOptions.First(option => option.Mode == state.Mode);
+    }
+
+    /// <summary>
+    /// Switches the order of the top-level folders and reorders the visible tree at once. The
+    /// recorded manual order is kept when the name order is chosen.
+    /// </summary>
+    public void SetSortMode(FolderSortMode mode)
+    {
+        var option = SortOptions.First(candidate => candidate.Mode == mode);
+
+        if (!ReferenceEquals(SelectedSortOption, option))
+        {
+            SelectedSortOption = option;
+            return;
+        }
+
+        ReorderTopLevel();
+    }
+
+    /// <summary>
+    /// Moves a top-level folder to the very top of the tree, keeps every other folder in its current
+    /// order, and shows the manual order so the result is visible. Returns the recorded order.
+    /// </summary>
+    public IReadOnlyList<string> PinToTop(string folder)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+
+        ManualOrder = FolderTreeRules.PinFirst(CurrentTopLevelOrder(), folder);
+
+        if (SelectedSortOption.Mode == FolderSortMode.Manual)
+        {
+            ReorderTopLevel();
+        }
+        else
+        {
+            // Pinning is a manual gesture; showing the name order afterwards would hide its result.
+            SetSortMode(FolderSortMode.Manual);
+        }
+
+        return ManualOrder;
+    }
+
+    /// <summary>
+    /// Keeps the position of a top-level folder after it was renamed on disk. The tree itself is
+    /// reloaded by the caller, which builds the nodes from the new folder names.
+    /// </summary>
+    public void RenameInManualOrder(string folder, string renamedFolder)
+    {
+        if (!IsRecorded(folder))
+        {
+            return;
+        }
+
+        ManualOrder = FolderTreeRules.RenameInOrder(ManualOrder, folder, renamedFolder);
+    }
+
+    /// <summary>Forgets a top-level folder that was deleted from the library.</summary>
+    public void RemoveFromManualOrder(string folder)
+    {
+        if (!IsRecorded(folder))
+        {
+            return;
+        }
+
+        ManualOrder = FolderTreeRules.RemoveFromOrder(ManualOrder, folder);
     }
 
     /// <summary>
@@ -109,6 +218,7 @@ public partial class FolderTreeViewModel : ObservableObject
             SelectedNode = selected;
             selected.IsSelected = true;
             FolderTreeRules.ExpandAncestors(Roots, selected);
+            HasFolders = Roots.Count > 0;
         }
         finally
         {
@@ -127,6 +237,9 @@ public partial class FolderTreeViewModel : ObservableObject
             SelectedNode = null;
             _rootNode = null;
             TotalCount = 0;
+            HasFolders = false;
+            ManualOrder = [];
+            SelectedSortOption = SortOptions[0];
         }
         finally
         {
@@ -223,8 +336,10 @@ public partial class FolderTreeViewModel : ObservableObject
 
         var nodes = CreateNodes(counts, path => path.Split('\\')[^1], MediaLocationKind.Library);
 
-        foreach (var node in FolderTreeRules.OrderByName(
-                     nodes.Where(node => node.ParentPath is null).Select(node => node.Node)))
+        foreach (var node in FolderTreeRules.OrderTopLevel(
+                     nodes.Where(node => node.ParentPath is null).Select(node => node.Node),
+                     SortMode,
+                     ManualOrder))
         {
             Roots.Add(node);
         }
@@ -353,4 +468,72 @@ public partial class FolderTreeViewModel : ObservableObject
             node.LocationKind == locationKind
             && string.Equals(node.Folder, folder, StringComparison.OrdinalIgnoreCase));
     }
+
+    partial void OnSelectedSortOptionChanged(FolderSortOption value) => ReorderTopLevel();
+
+    /// <summary>The folders currently shown at the top level, in display order.</summary>
+    private List<string> CurrentTopLevelOrder() =>
+        Roots.Where(FolderTreeRules.IsTopLevelLibraryFolder)
+            .Select(node => node.Folder!)
+            .ToList();
+
+    /// <summary>
+    /// Reorders the top-level folders that are already shown without rebuilding the nodes, so their
+    /// expansion and selection survive. Only the positions of the top-level nodes change; "全部媒体"
+    /// stays first and "外部引用" stays last.
+    /// </summary>
+    private void ReorderTopLevel()
+    {
+        var topLevel = Roots.Where(FolderTreeRules.IsTopLevelLibraryFolder).ToList();
+
+        if (topLevel.Count < 2)
+        {
+            return;
+        }
+
+        var ordered = FolderTreeRules.OrderTopLevel(topLevel, SortMode, ManualOrder).ToList();
+
+        if (topLevel.SequenceEqual(ordered))
+        {
+            return;
+        }
+
+        var selected = SelectedNode;
+        var expanded = FolderTreeRules.Enumerate(Roots).Where(node => node.IsExpanded).ToList();
+        var suppressCallback = _suppressSelectionCallback;
+        _suppressSelectionCallback = true;
+
+        try
+        {
+            var index = 0;
+
+            for (var position = 0; position < Roots.Count; position++)
+            {
+                if (FolderTreeRules.IsTopLevelLibraryFolder(Roots[position]))
+                {
+                    Roots[position] = ordered[index++];
+                }
+            }
+
+            // Replacing an item recreates its container, which clears the expansion and selection the
+            // tree had; both are put back so the user keeps looking at the same folder.
+            foreach (var node in expanded)
+            {
+                node.IsExpanded = true;
+            }
+
+            if (selected is not null)
+            {
+                SelectedNode = selected;
+                selected.IsSelected = true;
+            }
+        }
+        finally
+        {
+            _suppressSelectionCallback = suppressCallback;
+        }
+    }
+
+    private bool IsRecorded(string folder) =>
+        ManualOrder.Any(entry => string.Equals(entry, folder, StringComparison.OrdinalIgnoreCase));
 }

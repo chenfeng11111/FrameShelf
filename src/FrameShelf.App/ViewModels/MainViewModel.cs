@@ -40,6 +40,12 @@ public partial class MainViewModel : ObservableObject
     private CancellationToken _libraryToken;
     private int _storeGeneration;
 
+    /// <summary>
+    /// True while the folder order recorded in the library is being applied, so that restoring it
+    /// does not immediately write it back.
+    /// </summary>
+    private bool _isRestoringFolderOrder;
+
     /// <summary>Creates the main view model using the services from the composition root.</summary>
     public MainViewModel(AppServices services)
     {
@@ -68,6 +74,12 @@ public partial class MainViewModel : ObservableObject
             {
                 DeleteFolderCommand.NotifyCanExecuteChanged();
                 RenameFolderCommand.NotifyCanExecuteChanged();
+                PinFolderCommand.NotifyCanExecuteChanged();
+            }
+            else if (e.PropertyName == nameof(FolderTreeViewModel.SelectedSortOption))
+            {
+                // The user picked the name or the manual order: remember it for the next session.
+                _ = SaveFolderOrderAsync();
             }
         };
 
@@ -455,8 +467,14 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
+            // A renamed top-level folder keeps the position it was given with "置顶"; the recorded
+            // name is updated before the tree is rebuilt so the reload already shows that position.
+            FolderTree.RenameInManualOrder(folder, renamedFolder);
+            await SaveFolderOrderAsync();
+
             await ReloadAllAsync(preserveSelection: false);
             FolderTree.SelectLibraryFolder(renamedFolder);
+
             SetStatus($"已将文件夹“{currentName}”重命名为“{Path.GetFileName(renamedFolder)}”。");
         }
         catch (Exception exception) when (exception is ArgumentException
@@ -523,6 +541,11 @@ public partial class MainViewModel : ObservableObject
 
             await ReloadAllAsync(preserveSelection: false);
             SelectParentFolder(folder);
+
+            // A deleted folder must not keep its position in the recorded manual order.
+            FolderTree.RemoveFromManualOrder(folder);
+            await SaveFolderOrderAsync();
+
             SetStatus($"已删除文件夹“{folder}”，同时移出 {removedCount} 项媒体。");
         }
         catch (Exception exception) when (exception is ArgumentException
@@ -542,6 +565,35 @@ public partial class MainViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    /// <summary>
+    /// Moves the selected top-level folder to the top of the tree and switches the folder tree to the
+    /// manual order, which is recorded in the library. The order of the other folders is unchanged.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanPinFolder))]
+    private async Task PinFolderAsync()
+    {
+        var node = FolderTree.SelectedNode;
+
+        if (_store is null || IsBusy || !CanPinFolder() || node?.Folder is not { } folder)
+        {
+            return;
+        }
+
+        var alreadyFirst = string.Equals(
+            FolderTree.TopLevelFolders.FirstOrDefault(),
+            folder,
+            StringComparison.OrdinalIgnoreCase);
+
+        var wasManual = FolderTree.SortMode == FolderSortMode.Manual;
+
+        FolderTree.PinToTop(folder);
+        await SaveFolderOrderAsync();
+
+        SetStatus(alreadyFirst && wasManual
+            ? $"文件夹“{folder}”已经在最上面。"
+            : $"已将文件夹“{folder}”置顶，其余文件夹顺序保持不变。");
     }
 
     /// <summary>Moves the selected library files into another library folder.</summary>
@@ -1008,6 +1060,10 @@ public partial class MainViewModel : ObservableObject
         StartMetadataIndexing(library, store);
         ApplyMetadataIndexingScope();
 
+        // The order of the top-level folders belongs to the library; it is applied before the first
+        // load so the tree opens with the order the user left it in.
+        await RestoreFolderOrderAsync(store);
+
         try
         {
             await ReloadAllAsync(preserveSelection: false);
@@ -1036,7 +1092,20 @@ public partial class MainViewModel : ObservableObject
 
         StopMetadataIndexing();
         Browse.Detach();
-        FolderTree.Reset();
+
+        // Resetting the tree must not write its now empty state over the order stored in the library
+        // that is being closed.
+        _isRestoringFolderOrder = true;
+
+        try
+        {
+            FolderTree.Reset();
+        }
+        finally
+        {
+            _isRestoringFolderOrder = false;
+        }
+
         TagManager.Reset();
         Detail.Reset();
         Preview.AttachStore(null);
@@ -1358,6 +1427,77 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Only a real folder inside the library can be renamed, not the root or "外部引用".</summary>
     private bool CanRenameFolder() => CanDeleteFolder();
 
+    /// <summary>
+    /// Only a folder directly below the library root can be pinned; the manual order does not apply
+    /// to subfolders, the "全部媒体" node or the referenced folders.
+    /// </summary>
+    private bool CanPinFolder() =>
+        HasLibrary
+        && FolderTree.SelectedNode is { } node
+        && FolderTreeRules.IsTopLevelLibraryFolder(node);
+
+    /// <summary>Reads the folder order of the library and applies it to the tree.</summary>
+    private async Task RestoreFolderOrderAsync(ILibraryStore store)
+    {
+        try
+        {
+            var state = await store.GetFolderOrderAsync(_libraryToken);
+
+            _isRestoringFolderOrder = true;
+
+            try
+            {
+                FolderTree.RestoreOrder(state);
+            }
+            finally
+            {
+                _isRestoringFolderOrder = false;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The library was closed while opening it.
+        }
+        catch (ObjectDisposedException)
+        {
+            // The library was closed while opening it.
+        }
+        catch (Exception exception)
+        {
+            StatusText = $"读取文件夹顺序失败：{exception.Message}";
+        }
+    }
+
+    /// <summary>Writes the folder sort mode and the manual order of the top-level folders to the library.</summary>
+    private async Task SaveFolderOrderAsync()
+    {
+        var store = _store;
+
+        if (store is null || _isRestoringFolderOrder)
+        {
+            return;
+        }
+
+        var state = new FolderOrderState(FolderTree.SortMode, FolderTree.ManualOrder);
+
+        try
+        {
+            await store.SaveFolderOrderAsync(state, _libraryToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // The library was closed while saving.
+        }
+        catch (ObjectDisposedException)
+        {
+            // The library was closed while saving.
+        }
+        catch (Exception exception)
+        {
+            StatusText = $"保存文件夹顺序失败：{exception.Message}";
+        }
+    }
+
     partial void OnHasLibraryChanged(bool value)
     {
         OnPropertyChanged(nameof(IsLibraryEmpty));
@@ -1366,6 +1506,7 @@ public partial class MainViewModel : ObservableObject
         CreateFolderCommand.NotifyCanExecuteChanged();
         DeleteFolderCommand.NotifyCanExecuteChanged();
         RenameFolderCommand.NotifyCanExecuteChanged();
+        PinFolderCommand.NotifyCanExecuteChanged();
         MoveSelectedCommand.NotifyCanExecuteChanged();
         RenameMediaCommand.NotifyCanExecuteChanged();
         RemoveSelectedCommand.NotifyCanExecuteChanged();

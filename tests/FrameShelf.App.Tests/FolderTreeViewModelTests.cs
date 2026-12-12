@@ -158,6 +158,195 @@ public sealed class FolderTreeViewModelTests
         Assert.True(tree.Roots.Single(node => node.Label == "a").IsExpanded);
     }
 
+    [Fact]
+    public void ManualOrderOnlyAppliesToTheTopLevelFolders()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Library, "beta", 1),
+            new FolderEntry(MediaLocationKind.Library, "Alpha", 1),
+            new FolderEntry(MediaLocationKind.Library, "gamma", 1),
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("beta", "zulu"), 1),
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("beta", "Alpha"), 1)
+        };
+
+        var tree = new FolderTreeViewModel();
+
+        tree.RestoreOrder(new FolderOrderState(FolderSortMode.Manual, ["gamma", "beta"]));
+        tree.Load(folders, 5, ["Alpha", "beta", "gamma", Path.Combine("beta", "Alpha"), Path.Combine("beta", "zulu")]);
+
+        // Recorded folders first in their recorded order; a folder without a recorded position is
+        // appended in name order. Subfolders are still sorted by name.
+        Assert.Equal(["全部媒体", "gamma", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
+        Assert.Equal(
+            ["Alpha", "zulu"],
+            tree.Roots.Single(node => node.Label == "beta").Children.Select(node => node.Label));
+    }
+
+    [Fact]
+    public void PinningMovesTheFolderToTheTopAndKeepsTheOtherOrder()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Library, "Alpha", 0),
+            new FolderEntry(MediaLocationKind.Library, "beta", 0),
+            new FolderEntry(MediaLocationKind.Library, "gamma", 0)
+        };
+
+        var tree = new FolderTreeViewModel();
+        tree.Load(folders, 0);
+
+        Assert.True(tree.HasFolders);
+        Assert.Equal(["全部媒体", "Alpha", "beta", "gamma"], tree.Roots.Select(node => node.Label));
+
+        var order = tree.PinToTop("gamma");
+
+        Assert.Equal(["gamma", "Alpha", "beta"], order);
+        Assert.Equal(FolderSortMode.Manual, tree.SortMode);
+        Assert.Equal(["全部媒体", "gamma", "Alpha", "beta"], tree.Roots.Select(node => node.Label));
+
+        // Pinning the folder that is already on top changes nothing else.
+        tree.PinToTop("gamma");
+        Assert.Equal(["gamma", "Alpha", "beta"], tree.Roots.Skip(1).Select(node => node.Label));
+    }
+
+    [Fact]
+    public void PinningKeepsTheManualOrderOfTheRestOfTheFolders()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Library, "Alpha", 0),
+            new FolderEntry(MediaLocationKind.Library, "beta", 0),
+            new FolderEntry(MediaLocationKind.Library, "gamma", 0)
+        };
+
+        var tree = new FolderTreeViewModel();
+        tree.RestoreOrder(new FolderOrderState(FolderSortMode.Manual, ["beta", "Alpha"]));
+        tree.Load(folders, 0);
+
+        Assert.Equal(["全部媒体", "beta", "Alpha", "gamma"], tree.Roots.Select(node => node.Label));
+
+        // "gamma" was not recorded and sat at the end; pinning it keeps the recorded pair in order.
+        tree.PinToTop("gamma");
+
+        Assert.Equal(["gamma", "beta", "Alpha"], tree.ManualOrder);
+        Assert.Equal(["全部媒体", "gamma", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
+    }
+
+    [Fact]
+    public void SwitchingToTheNameOrderAndBackRestoresTheManualOrder()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Library, "Alpha", 0),
+            new FolderEntry(MediaLocationKind.Library, "beta", 0),
+            new FolderEntry(MediaLocationKind.Library, "gamma", 0)
+        };
+
+        var tree = new FolderTreeViewModel();
+        tree.Load(folders, 0);
+        tree.PinToTop("gamma");
+
+        tree.SetSortMode(FolderSortMode.Name);
+
+        Assert.Equal(["全部媒体", "Alpha", "beta", "gamma"], tree.Roots.Select(node => node.Label));
+        Assert.Equal(["gamma", "Alpha", "beta"], tree.ManualOrder);
+
+        tree.SetSortMode(FolderSortMode.Manual);
+
+        Assert.Equal(["全部媒体", "gamma", "Alpha", "beta"], tree.Roots.Select(node => node.Label));
+
+        // A reload (import, rename, refresh...) keeps the manual order as well.
+        tree.Load(folders, 0);
+
+        Assert.Equal(["全部媒体", "gamma", "Alpha", "beta"], tree.Roots.Select(node => node.Label));
+    }
+
+    [Fact]
+    public void RenamingARecordedFolderKeepsItsPosition()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Library, "Alpha", 0),
+            new FolderEntry(MediaLocationKind.Library, "beta", 0),
+            new FolderEntry(MediaLocationKind.Library, "gamma", 0)
+        };
+
+        var tree = new FolderTreeViewModel();
+        tree.RestoreOrder(new FolderOrderState(FolderSortMode.Manual, ["gamma", "beta"]));
+        tree.Load(folders, 0);
+
+        Assert.Equal(["全部媒体", "gamma", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
+
+        // "zzz" would be the last folder in the name order; the recorded position is kept instead.
+        tree.RenameInManualOrder("gamma", "zzz");
+        tree.Load(
+            [
+                new FolderEntry(MediaLocationKind.Library, "Alpha", 0),
+                new FolderEntry(MediaLocationKind.Library, "beta", 0),
+                new FolderEntry(MediaLocationKind.Library, "zzz", 0)
+            ],
+            0);
+
+        Assert.Equal(["全部媒体", "zzz", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
+    }
+
+    [Fact]
+    public void DeletingAFolderDropsItFromTheManualOrder()
+    {
+        var tree = new FolderTreeViewModel();
+        tree.RestoreOrder(new FolderOrderState(FolderSortMode.Manual, ["gamma", "beta", "Alpha"]));
+
+        tree.RemoveFromManualOrder("gamma");
+        tree.Load(
+            [
+                new FolderEntry(MediaLocationKind.Library, "Alpha", 0),
+                new FolderEntry(MediaLocationKind.Library, "beta", 0)
+            ],
+            0);
+
+        Assert.Equal(["beta", "Alpha"], tree.ManualOrder);
+        Assert.Equal(["全部媒体", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
+    }
+
+    [Fact]
+    public void ManualOrderIgnoresFoldersThatAreNoLongerThere()
+    {
+        var tree = new FolderTreeViewModel();
+        tree.RestoreOrder(new FolderOrderState(FolderSortMode.Manual, ["gone", "beta"]));
+
+        tree.Load(
+            [
+                new FolderEntry(MediaLocationKind.Library, "Alpha", 0),
+                new FolderEntry(MediaLocationKind.Library, "beta", 0)
+            ],
+            0);
+
+        Assert.Equal(["全部媒体", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
+    }
+
+    [Fact]
+    public void ResetReturnsToTheNameOrder()
+    {
+        var tree = new FolderTreeViewModel();
+        tree.RestoreOrder(new FolderOrderState(FolderSortMode.Manual, ["beta", "Alpha"]));
+        tree.Load(
+            [
+                new FolderEntry(MediaLocationKind.Library, "Alpha", 0),
+                new FolderEntry(MediaLocationKind.Library, "beta", 0)
+            ],
+            0);
+
+        Assert.Equal(["全部媒体", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
+
+        tree.Reset();
+
+        Assert.Empty(tree.Roots);
+        Assert.False(tree.HasFolders);
+        Assert.Equal(FolderSortMode.Name, tree.SortMode);
+        Assert.Empty(tree.ManualOrder);
+    }
+
     private static IEnumerable<FolderNodeViewModel> EnumerateNodes(IEnumerable<FolderNodeViewModel> nodes)
     {
         foreach (var node in nodes)

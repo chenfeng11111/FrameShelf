@@ -10,6 +10,7 @@
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
@@ -25,7 +26,7 @@
                  Foreground="{StaticResource TextSecondaryBrush}"
                  Text="资源库文件夹"
                  TextTrimming="CharacterEllipsis"
-                 ToolTip="F2 重命名文件夹 · Delete 删除文件夹 · 右键打开操作菜单" />
+                 ToolTip="F2 重命名文件夹 · Delete 删除文件夹 · 右键可置顶、重命名或删除" />
       <StackPanel Grid.Column="1"
                   VerticalAlignment="Center"
                   Orientation="Horizontal">
@@ -44,7 +45,30 @@
       </StackPanel>
     </Grid>
 
-    <TreeView Grid.Row="1"
+    <!-- Order of the top-level folders; subfolders always stay in name order -->
+    <Grid Grid.Row="1"
+          Margin="12,0,12,8"
+          Visibility="{Binding HasFolders, Converter={StaticResource BoolToVisibility}}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Grid.Column="0"
+                 Margin="0,0,6,0"
+                 VerticalAlignment="Center"
+                 FontSize="11"
+                 Foreground="{StaticResource TextMutedBrush}"
+                 Text="排序" />
+      <ComboBox Grid.Column="1"
+                AutomationProperties.AutomationId="FolderSortBox"
+                MinHeight="26"
+                DisplayMemberPath="Label"
+                ItemsSource="{Binding SortOptions}"
+                SelectedItem="{Binding SelectedSortOption, Mode=TwoWay}"
+                ToolTip="顶层文件夹可按名称排序，或按「置顶」记录的手动顺序显示；子文件夹始终按名称排序" />
+    </Grid>
+
+    <TreeView Grid.Row="2"
               Margin="6,0,6,8"
               ItemsSource="{Binding Roots}"
               PreviewMouseRightButtonDown="Tree_PreviewMouseRightButtonDown"
@@ -57,6 +81,9 @@
       </TreeView.InputBindings>
       <TreeView.ContextMenu>
         <ContextMenu DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
+          <MenuItem Command="{Binding PinFolderCommand}"
+                    Header="置顶"
+                    ToolTip="把该文件夹排到最上面，其余文件夹顺序保持不变（只对最顶层的文件夹有效）" />
           <MenuItem Command="{Binding RenameFolderCommand}"
                     Header="重命名文件夹"
                     InputGestureText="F2" />
@@ -93,7 +120,7 @@
       </TreeView.ItemTemplate>
     </TreeView>
 
-    <TextBlock Grid.Row="1"
+    <TextBlock Grid.Row="2"
                Margin="14,4"
                HorizontalAlignment="Center"
                VerticalAlignment="Top"

@@ -1010,4 +1010,72 @@ public sealed class SqliteLibraryStoreTests
 
         Assert.Equal(1500, (await task).Count);
     }
+
+    [Fact]
+    public async Task NewLibraryHasNoFolderOrder()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var state = await store.GetFolderOrderAsync();
+
+        Assert.Equal(FolderSortMode.Name, state.Mode);
+        Assert.Empty(state.Folders);
+    }
+
+    [Fact]
+    public async Task FolderOrderSurvivesReopeningTheLibrary()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+
+        using (var store = await TestLibrary.OpenStoreAsync(library))
+        {
+            await store.SaveFolderOrderAsync(
+                new FolderOrderState(FolderSortMode.Manual, ["旅行", "照片", "Alpha"]));
+
+            var saved = await store.GetFolderOrderAsync();
+
+            Assert.Equal(FolderSortMode.Manual, saved.Mode);
+            Assert.Equal(["旅行", "照片", "Alpha"], saved.Folders);
+        }
+
+        using var reopened = new SqliteLibraryStore(library);
+        await reopened.InitializeAsync();
+
+        var state = await reopened.GetFolderOrderAsync();
+
+        Assert.Equal(FolderSortMode.Manual, state.Mode);
+        Assert.Equal(["旅行", "照片", "Alpha"], state.Folders);
+    }
+
+    [Fact]
+    public async Task SavingFolderOrderReplacesModeAndOrder()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.SaveFolderOrderAsync(new FolderOrderState(FolderSortMode.Manual, ["b", "a"]));
+        await store.SaveFolderOrderAsync(new FolderOrderState(FolderSortMode.Name, ["a"]));
+
+        var state = await store.GetFolderOrderAsync();
+
+        Assert.Equal(FolderSortMode.Name, state.Mode);
+        Assert.Equal(["a"], state.Folders);
+    }
+
+    [Fact]
+    public async Task FolderOrderSkipsBlankAndRepeatedEntries()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        await store.SaveFolderOrderAsync(
+            new FolderOrderState(FolderSortMode.Manual, ["旅行", " ", "旅行", "照片"]));
+
+        Assert.Equal(["旅行", "照片"], (await store.GetFolderOrderAsync()).Folders);
+    }
 }

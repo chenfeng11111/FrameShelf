@@ -13,6 +13,12 @@ public sealed class SqliteLibraryStore : ILibraryStore
 {
     private const int MaxParametersPerStatement = 900;
 
+    /// <summary>Key of the folder sort mode inside <c>library_info</c>.</summary>
+    private const string FolderSortModeKey = "folder_sort_mode";
+
+    private const string ManualFolderSortValue = "manual";
+    private const string NameFolderSortValue = "name";
+
     private const string MediaColumns =
         "id, location_kind, path, folder, file_name, kind, size_bytes, modified_at, imported_at, rating";
 
@@ -69,6 +75,10 @@ public sealed class SqliteLibraryStore : ILibraryStore
             position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
             note        TEXT NOT NULL DEFAULT '',
             created_at  TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS folder_order (
+            folder   TEXT PRIMARY KEY COLLATE NOCASE,
+            position INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_media_folder ON media(location_kind, folder);
         CREATE INDEX IF NOT EXISTS ix_media_rating ON media(rating);
@@ -697,6 +707,111 @@ public sealed class SqliteLibraryStore : ILibraryStore
         }
 
         return folders;
+    }
+
+    /// <inheritdoc />
+    public Task<FolderOrderState> GetFolderOrderAsync(CancellationToken cancellationToken = default) =>
+        _work.RunAsync(GetFolderOrderCoreAsync, cancellationToken);
+
+    private async Task<FolderOrderState> GetFolderOrderCoreAsync(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        string? modeText;
+
+        using (var mode = connection.CreateCommand())
+        {
+            mode.CommandText = "SELECT value FROM library_info WHERE key = @key;";
+            mode.Parameters.AddWithValue("@key", FolderSortModeKey);
+            modeText = await mode.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        }
+
+        var folders = new List<string>();
+
+        using (var order = connection.CreateCommand())
+        {
+            order.CommandText = "SELECT folder FROM folder_order ORDER BY position, folder;";
+
+            await using var reader = await order.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                folders.Add(reader.GetString(0));
+            }
+        }
+
+        var sortMode = string.Equals(modeText, ManualFolderSortValue, StringComparison.OrdinalIgnoreCase)
+            ? FolderSortMode.Manual
+            : FolderSortMode.Name;
+
+        return new FolderOrderState(sortMode, folders);
+    }
+
+    /// <inheritdoc />
+    public Task SaveFolderOrderAsync(
+        FolderOrderState state,
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => SaveFolderOrderCoreAsync(state, token), cancellationToken);
+
+    private async Task SaveFolderOrderCoreAsync(
+        FolderOrderState state,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        // The order is a list of folders; storing the same folder twice would break the primary key.
+        var folders = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var folder in state.Folders ?? [])
+        {
+            var trimmed = (folder ?? string.Empty).Trim();
+
+            if (trimmed.Length > 0 && seen.Add(trimmed))
+            {
+                folders.Add(trimmed);
+            }
+        }
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+
+        using (var clear = connection.CreateCommand())
+        {
+            clear.Transaction = transaction;
+            clear.CommandText = "DELETE FROM folder_order;";
+            await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        for (var index = 0; index < folders.Count; index++)
+        {
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText =
+                "INSERT INTO folder_order (folder, position) VALUES (@folder, @position);";
+            insert.Parameters.AddWithValue("@folder", folders[index]);
+            insert.Parameters.AddWithValue("@position", index);
+            await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        using (var mode = connection.CreateCommand())
+        {
+            mode.Transaction = transaction;
+            mode.CommandText = """
+                INSERT INTO library_info (key, value) VALUES (@key, @value)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+                """;
+            mode.Parameters.AddWithValue("@key", FolderSortModeKey);
+            mode.Parameters.AddWithValue(
+                "@value",
+                state.Mode == FolderSortMode.Manual ? ManualFolderSortValue : NameFolderSortValue);
+            await mode.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        transaction.Commit();
     }
 
     /// <inheritdoc />
