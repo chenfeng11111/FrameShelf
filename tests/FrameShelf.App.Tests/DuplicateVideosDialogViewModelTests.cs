@@ -28,6 +28,10 @@ public sealed class DuplicateVideosDialogViewModelTests
         Assert.True(group.Items[0].IsSuggestedKeep);
         Assert.True(group.Items[1].IsChecked);
 
+        // No thumbnails are involved here: the picture is unknown and the duration decides.
+        Assert.Null(group.Items[1].ImageSimilarityPercent);
+        Assert.Equal("画面未知", group.Items[1].ImageSimilarityText);
+
         Assert.Same(group.Items[0], viewModel.CurrentItem);
         Assert.Equal("original.mp4", viewModel.Preview.Title);
         Assert.Equal("已选 1 项 · 可释放约 500 B", viewModel.SelectionText);
@@ -168,6 +172,62 @@ public sealed class DuplicateVideosDialogViewModelTests
     }
 
     [Fact]
+    public async Task CopiesWithADifferentPictureAreLeftUnchecked()
+    {
+        const ulong samePicture = 0UL;
+        const ulong otherPicture = ulong.MaxValue;
+
+        var candidates = new[]
+        {
+            Candidate(1, "keep.mp4", 10_000, size: 900, hash: samePicture),
+            Candidate(2, "copy.mp4", 10_100, size: 500, hash: samePicture),
+            Candidate(3, "other-scene.mp4", 10_200, size: 400, hash: otherPicture)
+        };
+
+        using var fixture = await Fixture.CreateAsync(candidates);
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        var group = Assert.Single(viewModel.Groups);
+        var keep = group.Items.Single(item => item.IsSuggestedKeep);
+        var copy = group.Items.Single(item => item.FileName == "copy.mp4");
+        var other = group.Items.Single(item => item.FileName == "other-scene.mp4");
+
+        Assert.Equal(100, copy.ImageSimilarityPercent);
+        Assert.Equal("画面 100% 相似", copy.ImageSimilarityText);
+        Assert.True(copy.IsChecked);
+
+        Assert.Equal(0, other.ImageSimilarityPercent);
+        Assert.True(other.IsVisuallyDifferent);
+        Assert.False(other.IsImageSimilar);
+        Assert.Contains("画面仅", other.ImageSimilarityText);
+        Assert.False(other.IsChecked);
+
+        Assert.Contains("1 个画面不同", group.DetailText);
+        Assert.Equal("已选 1 项 · 可释放约 500 B", viewModel.SelectionText);
+        Assert.False(keep.IsChecked);
+    }
+
+    [Fact]
+    public async Task TogglingThePictureComparisonRunsANewScan()
+    {
+        using var fixture = await Fixture.CreateAsync(
+            Candidate(1, "a.mp4", 10_000),
+            Candidate(2, "b.mp4", 10_100));
+
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        Assert.True(fixture.Scan.LastOptions!.CompareThumbnails);
+
+        viewModel.CompareThumbnails = false;
+        await viewModel.WaitForScanAsync();
+
+        Assert.Equal(2, fixture.Scan.CallCount);
+        Assert.False(fixture.Scan.LastOptions!.CompareThumbnails);
+    }
+
+    [Fact]
     public async Task ResultsStayHiddenUntilEveryDurationHasBeenCollected()
     {
         var candidates = new[]
@@ -259,7 +319,12 @@ public sealed class DuplicateVideosDialogViewModelTests
         Assert.Contains("数据库损坏", viewModel.DetailText);
     }
 
-    private static DuplicateCandidate Candidate(long id, string fileName, long durationMs, long size = 100) => new()
+    private static DuplicateCandidate Candidate(
+        long id,
+        string fileName,
+        long durationMs,
+        long size = 100,
+        ulong? hash = null) => new()
     {
         Record = TestRecords.Library(
             Path.Combine("旅行", fileName),
@@ -267,7 +332,8 @@ public sealed class DuplicateVideosDialogViewModelTests
             sizeBytes: size,
             kind: MediaKind.Video,
             id: id),
-        DurationMs = durationMs
+        DurationMs = durationMs,
+        VisualHash = hash
     };
 
     private sealed class Fixture : IDisposable
@@ -353,6 +419,8 @@ public sealed class DuplicateVideosDialogViewModelTests
 
         public MediaQuery? LastScope { get; private set; }
 
+        public DuplicateScanOptions? LastOptions { get; private set; }
+
         /// <summary>When set, the scan waits for it instead of answering at once.</summary>
         public TaskCompletionSource<DuplicateScanResult>? Pending { get; set; }
 
@@ -366,6 +434,7 @@ public sealed class DuplicateVideosDialogViewModelTests
         {
             CallCount++;
             LastScope = scope;
+            LastOptions = options;
 
             return Pending?.Task ?? Task.FromResult(Handler(scope, options, cancellationToken));
         }

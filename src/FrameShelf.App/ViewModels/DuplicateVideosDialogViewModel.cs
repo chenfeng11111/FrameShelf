@@ -105,6 +105,13 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     [ObservableProperty]
     private bool _includeSubfolders;
 
+    /// <summary>
+    /// True when the thumbnails are compared on top of the lengths. Turning it off keeps the scan to
+    /// the durations — no thumbnail is generated — and the rows then say "画面未知".
+    /// </summary>
+    [ObservableProperty]
+    private bool _compareThumbnails = true;
+
     [ObservableProperty]
     private bool _isScanning;
 
@@ -376,7 +383,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             var options = new DuplicateScanOptions
             {
                 ToleranceMs = SelectedTolerance.ToleranceMs,
-                IncludeSubfolders = IncludeSubfolders
+                IncludeSubfolders = IncludeSubfolders,
+                CompareThumbnails = CompareThumbnails
             };
 
             // Progress is raised on the UI thread, but a scan that is already superseded must not
@@ -453,7 +461,19 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             return;
         }
 
-        // Every duration is known at this point; the comparison itself is a pure in-memory step.
+        if (progress.Stage == DuplicateScanStage.ComparingThumbnails)
+        {
+            ScanText = progress.Total > 0
+                ? $"正在比对画面 {progress.Completed}/{progress.Total}"
+                : "正在比对画面…";
+            ScanPercent = progress.Total > 0
+                ? Math.Clamp(progress.Completed * 100.0 / progress.Total, 0, 100)
+                : 0;
+            return;
+        }
+
+        // Every duration and every available picture is known at this point; the comparison itself is
+        // a pure in-memory step.
         ScanText = "正在比对时长…";
         ScanPercent = 100;
     }
@@ -524,9 +544,15 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
         var duplicated = Groups.Sum(group => group.Items.Count);
 
+        var visual = _result.ComparedThumbnails
+            ? _result.FingerprintMissingCount > 0
+                ? $" · 画面比对 {_result.FingerprintedCount} 个（{_result.FingerprintMissingCount} 个无缩略图）"
+                : $" · 画面比对 {_result.FingerprintedCount} 个"
+            : string.Empty;
+
         SummaryText = _result.VideoCount == 0
             ? "这个文件夹里没有视频。"
-            : $"视频 {_result.VideoCount} 个 · 已比对 {_result.ComparedCount} 个 · 疑似重复 {Groups.Count} 组（{duplicated} 个视频）";
+            : $"视频 {_result.VideoCount} 个 · 已比对 {_result.ComparedCount} 个 · 疑似重复 {Groups.Count} 组（{duplicated} 个视频）{visual}";
 
         var skipped = new List<string>();
 
@@ -540,9 +566,13 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             skipped.Add($"{_result.MissingCount} 个视频已丢失");
         }
 
+        var hint = _result.ComparedThumbnails && _result.FingerprintedCount > 0
+            ? "已同时比对缩略图画面；结果仍是“疑似”，请人工确认。"
+            : "仅按时长判断，请人工确认。";
+
         DetailText = skipped.Count == 0
-            ? string.Empty
-            : $"未参与比对：{string.Join("，", skipped)}。仅按时长判断，请人工确认。";
+            ? hint
+            : $"未参与比对：{string.Join("，", skipped)}。{hint}";
 
         OnPropertyChanged(nameof(HasDetailText));
         UpdateEmptyState();
@@ -644,6 +674,18 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         }
 
         // Another set of videos may take part, including ones whose duration was never read.
+        _scanRun = ScanAsync();
+    }
+
+    partial void OnCompareThumbnailsChanged(bool value)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        // The pictures have to be hashed (or not) for every candidate, so the scan runs again. The
+        // durations are already stored, which keeps this pass to the thumbnails.
         _scanRun = ScanAsync();
     }
 

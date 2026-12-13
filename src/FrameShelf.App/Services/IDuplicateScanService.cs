@@ -12,6 +12,9 @@ public interface IDuplicateScanService
     /// suspected duplicates. Durations that were never read are measured first, one file at a time,
     /// and stored in the library; every failure is reported in the result instead of throwing, so a
     /// folder that contains broken videos still yields the groups of the videos that could be read.
+    /// The thumbnails of the candidates are hashed as well (unless
+    /// <see cref="DuplicateScanOptions.CompareThumbnails"/> is off), so the picture of two candidates
+    /// can be compared on top of their length.
     /// </summary>
     /// <param name="library">The open library, used to resolve the stored paths.</param>
     /// <param name="store">The store of that library.</param>

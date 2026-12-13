@@ -28,6 +28,12 @@ public static class DuplicateScanRules
     public static DuplicateToleranceOption DefaultTolerance =>
         ToleranceOptions.First(option => option.ToleranceMs == DuplicateScanOptions.DefaultToleranceMs);
 
+    /// <summary>
+    /// Largest tolerance the dialog offers. A video whose length is that far from every other video
+    /// can never end up in a group, so its picture never has to be compared.
+    /// </summary>
+    public static long MaxToleranceMs => ToleranceOptions.Max(option => option.ToleranceMs);
+
     /// <summary>Returns the option that matches a tolerance, or the closest one below it.</summary>
     public static DuplicateToleranceOption ResolveTolerance(long toleranceMs)
     {
@@ -137,6 +143,46 @@ public static class DuplicateScanRules
     }
 
     /// <summary>
+    /// Returns the videos that share their length with at least one other video within
+    /// <paramref name="maxToleranceMs"/>, i.e. the only ones that can ever be part of a group. Only
+    /// those need a thumbnail fingerprint; a folder whose videos all have different lengths therefore
+    /// costs no thumbnail at all, and the ones that are hashed are still valid for every tolerance the
+    /// dialog offers.
+    /// </summary>
+    public static IReadOnlyList<VideoDurationEntry> PicturesThatCouldBeCompared(
+        IReadOnlyList<VideoDurationEntry> entries,
+        long maxToleranceMs)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+
+        var ordered = entries
+            .Where(entry => entry.DurationMs > 0)
+            .OrderBy(entry => entry.DurationMs)
+            .ThenBy(entry => entry.Record.Id)
+            .ToList();
+
+        // The entries are compared by reference: they come from one result object, and a caller may
+        // build them before the database ids are assigned.
+        var needed = new HashSet<VideoDurationEntry>(ReferenceEqualityComparer.Instance);
+
+        for (var index = 0; index < ordered.Count; index++)
+        {
+            for (var next = index + 1; next < ordered.Count; next++)
+            {
+                if (ordered[next].DurationMs - ordered[index].DurationMs > maxToleranceMs)
+                {
+                    break;
+                }
+
+                needed.Add(ordered[index]);
+                needed.Add(ordered[next]);
+            }
+        }
+
+        return entries.Where(needed.Contains).ToList();
+    }
+
+    /// <summary>
     /// Builds the candidates of a result and re-groups them with another tolerance, without touching
     /// the disk. Used when the user changes the tolerance of an open dialog.
     /// </summary>
@@ -154,7 +200,8 @@ public static class DuplicateScanRules
                 Record = entry.Record,
                 DurationMs = entry.DurationMs,
                 Width = entry.Width,
-                Height = entry.Height
+                Height = entry.Height,
+                VisualHash = entry.VisualHash
             })
             .ToList();
 

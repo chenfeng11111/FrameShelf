@@ -1,14 +1,17 @@
+using System.Globalization;
 using System.IO;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using FrameShelf.App.Helpers;
 using FrameShelf.App.Models;
+using FrameShelf.App.Services;
 
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
 /// One video of a suspected duplicate group: the row of the duplicate dialog, with the length it was
-/// matched by, its file size and the thumbnail the browser shows for it as well.
+/// matched by, its file size, the thumbnail the browser shows for it as well, and how much its picture
+/// agrees with the copy the dialog suggests keeping.
 /// </summary>
 public sealed partial class DuplicateItemViewModel : ObservableObject
 {
@@ -21,9 +24,16 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
         _candidate = candidate ?? throw new ArgumentNullException(nameof(candidate));
         _suggestedKeep = keep ?? throw new ArgumentNullException(nameof(keep));
 
-        // Everything but the suggested copy starts checked: the user usually removes the copies and
-        // keeps the original, and a wrong choice is one click away either way.
-        _isChecked = !candidate.IsSuggestedKeep;
+        if (candidate.VisualHash is { } hash && keep.VisualHash is { } keepHash)
+        {
+            ImageSimilarityPercent = ThumbnailFingerprint.SimilarityPercent(hash, keepHash);
+        }
+
+        // Everything but the suggested copy starts checked, unless the pictures clearly differ: two
+        // videos of the same length that show something else are exactly the false positive the
+        // visual comparison is meant to keep out of the removal set. Without a picture to judge, the
+        // duration-only behaviour is kept.
+        _isChecked = !candidate.IsSuggestedKeep && !IsVisuallyDifferent;
     }
 
     public MediaRecord Record => _candidate.Record;
@@ -47,7 +57,7 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
             var seconds = TimeSpan.FromSeconds(Math.Floor(_candidate.DurationMs / 1000.0));
             var tenths = (_candidate.DurationMs % 1000) / 100;
             return string.Create(
-                System.Globalization.CultureInfo.InvariantCulture,
+                CultureInfo.InvariantCulture,
                 $"{FormatHelpers.FormatDuration(seconds)}.{tenths}");
         }
     }
@@ -57,6 +67,42 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
     public bool IsSuggestedKeep => _candidate.IsSuggestedKeep;
 
     public string SuggestedText => IsSuggestedKeep ? "建议保留" : string.Empty;
+
+    /// <summary>
+    /// How much this thumbnail agrees with the thumbnail of the suggested copy, or null when one of
+    /// the two has no picture to compare.
+    /// </summary>
+    public int? ImageSimilarityPercent { get; }
+
+    /// <summary>True when both pictures are known and they show the same frame.</summary>
+    public bool IsImageSimilar =>
+        ImageSimilarityPercent is { } percent
+        && percent >= ThumbnailFingerprint.SimilarityThresholdPercent;
+
+    /// <summary>True when both pictures are known and they clearly differ.</summary>
+    public bool IsVisuallyDifferent =>
+        ImageSimilarityPercent is { } percent
+        && percent < ThumbnailFingerprint.SimilarityThresholdPercent;
+
+    /// <summary>Line shown for the picture of a copy; the suggested copy itself is the reference.</summary>
+    public string ImageSimilarityText
+    {
+        get
+        {
+            if (IsSuggestedKeep)
+            {
+                return string.Empty;
+            }
+
+            return ImageSimilarityPercent switch
+            {
+                null => "画面未知",
+                var percent when percent >= ThumbnailFingerprint.SimilarityThresholdPercent =>
+                    $"画面 {percent}% 相似",
+                var percent => $"画面仅 {percent}% 相似"
+            };
+        }
+    }
 
     /// <summary>How this file compares with the copy the dialog suggests keeping.</summary>
     public string RelativeSizeText

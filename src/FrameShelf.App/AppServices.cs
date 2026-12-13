@@ -11,7 +11,7 @@ public sealed class AppServices : IDisposable
     {
         ImportService = new ImportService(FolderScanner);
         ThumbnailService = new ThumbnailService(Settings);
-        DuplicateScanService = new DuplicateScanService(MetadataService);
+        DuplicateScanService = new DuplicateScanService(MetadataService, ThumbnailService);
         Settings.Load();
     }
 

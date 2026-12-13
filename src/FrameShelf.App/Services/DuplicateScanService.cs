@@ -25,10 +25,14 @@ public sealed class DuplicateScanService : IDuplicateScanService
     private static readonly TimeSpan PauseBetweenFiles = TimeSpan.FromMilliseconds(10);
 
     private readonly IMetadataService _metadata;
+    private readonly IThumbnailService _thumbnails;
 
-    /// <summary>Creates the scan with the metadata reader used to fill in missing durations.</summary>
-    public DuplicateScanService(IMetadataService metadata) =>
+    /// <summary>Creates the scan with the readers used to fill in durations and thumbnail hashes.</summary>
+    public DuplicateScanService(IMetadataService metadata, IThumbnailService thumbnails)
+    {
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
+        _thumbnails = thumbnails ?? throw new ArgumentNullException(nameof(thumbnails));
+    }
 
     /// <inheritdoc />
     public async Task<DuplicateScanResult> ScanAsync(
@@ -44,14 +48,12 @@ public sealed class DuplicateScanService : IDuplicateScanService
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(options);
 
-        var (_, _, measured) = await MeasureMissingDurationsAsync(
+        await MeasureMissingDurationsAsync(
             library,
             store,
             scope,
             progress,
             cancellationToken).ConfigureAwait(false);
-
-        progress?.Report(new DuplicateScanProgress(DuplicateScanStage.Grouping, 0, 0));
 
         var entries = await store.QueryVideoDurationsAsync(scope, cancellationToken).ConfigureAwait(false);
         var comparable = new List<VideoDurationEntry>(entries.Count);
@@ -75,6 +77,23 @@ public sealed class DuplicateScanService : IDuplicateScanService
             }
         }
 
+        // A video whose length is unlike every other one can never be part of a group, so it never
+        // needs a picture; this keeps a folder of distinct lengths from generating thumbnails.
+        var couldBeCompared = DuplicateScanRules.PicturesThatCouldBeCompared(
+            comparable,
+            DuplicateScanRules.MaxToleranceMs);
+
+        var (fingerprinted, fingerprintMissing) = await CompareThumbnailsAsync(
+            library,
+            couldBeCompared,
+            options.CompareThumbnails,
+            progress,
+            cancellationToken).ConfigureAwait(false);
+
+        // Every duration is known and every available thumbnail has been hashed: grouping is a pure
+        // in-memory step, so the window can keep showing the progress until it is done.
+        progress?.Report(new DuplicateScanProgress(DuplicateScanStage.Grouping, 0, 0));
+
         var groups = DuplicateScanRules.Regroup(comparable, options.ToleranceMs, out var candidates);
 
         return new DuplicateScanResult
@@ -85,6 +104,9 @@ public sealed class DuplicateScanService : IDuplicateScanService
             ComparedCount = comparable.Count,
             UnreadableCount = entries.Count - missing - comparable.Count,
             MissingCount = missing,
+            FingerprintedCount = fingerprinted,
+            FingerprintMissingCount = fingerprintMissing,
+            ComparedThumbnails = options.CompareThumbnails,
             ToleranceMs = options.ToleranceMs,
             IncludeSubfolders = options.IncludeSubfolders
         };
@@ -154,5 +176,73 @@ public sealed class DuplicateScanService : IDuplicateScanService
         }
 
         return (Math.Max(total, completed), completed, indexed);
+    }
+
+    /// <summary>
+    /// Hashes the thumbnails of the candidates so their pictures can be compared. The thumbnail is
+    /// the one the browser shows (and caches inside the library), so a video the user already saw
+    /// costs only the decode; a video never shown is asked from <see cref="IThumbnailService"/>, which
+    /// may generate the thumbnail first. A video without a thumbnail keeps a null hash and is reported
+    /// as "picture unknown" instead of failing the scan.
+    /// </summary>
+    private async Task<(int Hashed, int Missing)> CompareThumbnailsAsync(
+        Library library,
+        IReadOnlyList<VideoDurationEntry> candidates,
+        bool enabled,
+        IProgress<DuplicateScanProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (!enabled || candidates.Count == 0)
+        {
+            return (0, 0);
+        }
+
+        progress?.Report(new DuplicateScanProgress(
+            DuplicateScanStage.ComparingThumbnails,
+            0,
+            candidates.Count));
+
+        var hashed = 0;
+        var missing = 0;
+
+        for (var index = 0; index < candidates.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var entry = candidates[index];
+
+            try
+            {
+                var path = await _thumbnails
+                    .GetThumbnailAsync(library, entry.Record, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (!string.IsNullOrWhiteSpace(path) && ThumbnailFingerprint.TryCompute(path, out var hash))
+                {
+                    entry.VisualHash = hash;
+                    hashed++;
+                }
+                else
+                {
+                    missing++;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // A thumbnail that cannot be produced only makes the picture unknown.
+                missing++;
+            }
+
+            progress?.Report(new DuplicateScanProgress(
+                DuplicateScanStage.ComparingThumbnails,
+                index + 1,
+                candidates.Count));
+        }
+
+        return (hashed, missing);
     }
 }

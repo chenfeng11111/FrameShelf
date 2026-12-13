@@ -13,6 +13,9 @@ public sealed class VideoDurationEntry
     public int? Width { get; init; }
 
     public int? Height { get; init; }
+
+    /// <summary>Fingerprint of the cached thumbnail, filled in by the duplicate scan.</summary>
+    public ulong? VisualHash { get; set; }
 }
 
 /// <summary>What the duplicate scan compares and how close two lengths have to be.</summary>
@@ -26,6 +29,12 @@ public sealed class DuplicateScanOptions
 
     /// <summary>True when the videos of subfolders of the selected folder take part as well.</summary>
     public bool IncludeSubfolders { get; init; }
+
+    /// <summary>
+    /// True when the thumbnails of the candidates are compared as well. Turning it off keeps the
+    /// scan to the durations and never generates a thumbnail; the rows then show "画面未知".
+    /// </summary>
+    public bool CompareThumbnails { get; init; } = true;
 }
 
 /// <summary>A video that took part in the comparison, with the length it was compared by.</summary>
@@ -38,6 +47,12 @@ public sealed class DuplicateCandidate
     public int? Width { get; init; }
 
     public int? Height { get; init; }
+
+    /// <summary>
+    /// Fingerprint of the thumbnail, or null when it was not compared (option off, or the thumbnail
+    /// could not be produced). Two candidates with the same hash show the same picture.
+    /// </summary>
+    public ulong? VisualHash { get; set; }
 
     /// <summary>
     /// True for the item the rules suggest keeping when a group is resolved. It is assigned while a
@@ -86,6 +101,15 @@ public sealed class DuplicateScanResult
     /// <summary>Videos whose file is gone, so there was nothing to compare.</summary>
     public int MissingCount { get; init; }
 
+    /// <summary>Candidates whose thumbnail was hashed, so their picture could be compared.</summary>
+    public int FingerprintedCount { get; init; }
+
+    /// <summary>Candidates without a usable thumbnail; their picture stays unknown.</summary>
+    public int FingerprintMissingCount { get; init; }
+
+    /// <summary>True when thumbnails were compared at all; false when the option was turned off.</summary>
+    public bool ComparedThumbnails { get; init; }
+
     public long ToleranceMs { get; init; }
 
     public bool IncludeSubfolders { get; init; }
@@ -96,6 +120,9 @@ public enum DuplicateScanStage
 {
     /// <summary>Durations of the videos that were never analysed are being read one by one.</summary>
     MeasuringDurations,
+
+    /// <summary>The thumbnails of the candidates are being hashed so the pictures can be compared.</summary>
+    ComparingThumbnails,
 
     /// <summary>The lengths are known and the groups are being built.</summary>
     Grouping

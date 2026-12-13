@@ -192,6 +192,27 @@ public sealed class DuplicateScanRulesTests
         Assert.Equal(DuplicateScanOptions.DefaultToleranceMs, DuplicateScanRules.DefaultTolerance.ToleranceMs);
     }
 
+    [Fact]
+    public void OnlyLengthsThatCouldPairWithinTheLargestToleranceNeedAPicture()
+    {
+        var entries = new List<VideoDurationEntry>
+        {
+            Entry("a.mp4", 10_000),
+            Entry("b.mp4", 10_500),
+            Entry("lonely.mp4", 30_000),
+            Entry("c.mp4", 60_000),
+            Entry("d.mp4", 60_200)
+        };
+
+        var needed = DuplicateScanRules.PicturesThatCouldBeCompared(entries, DuplicateScanRules.MaxToleranceMs);
+
+        Assert.Equal(["a.mp4", "b.mp4", "c.mp4", "d.mp4"], needed.Select(entry => entry.Record.FileName));
+
+        // A narrower window covers only the pair that is 0.2 s apart.
+        var narrow = DuplicateScanRules.PicturesThatCouldBeCompared(entries, 250);
+        Assert.Equal(["c.mp4", "d.mp4"], narrow.Select(entry => entry.Record.FileName));
+    }
+
     private static DuplicateCandidate Candidate(
         string fileName,
         long durationMs,

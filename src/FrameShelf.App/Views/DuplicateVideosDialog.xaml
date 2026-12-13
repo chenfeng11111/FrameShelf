@@ -125,6 +125,13 @@
                       IsEnabled="{Binding IsScanning, Converter={StaticResource InverseBool}}"
                       ToolTip="把当前文件夹的子文件夹里的视频也一起比对（会读取尚未读过的时长）" />
 
+            <CheckBox Margin="0,0,10,0"
+                      VerticalAlignment="Center"
+                      Content="比对画面"
+                      IsChecked="{Binding CompareThumbnails, Mode=TwoWay}"
+                      IsEnabled="{Binding IsScanning, Converter={StaticResource InverseBool}}"
+                      ToolTip="读取缩略图并比对画面（首次会生成缩略图，之后使用缓存）；关闭后只按时长判断" />
+
             <Button Margin="0,0,6,0"
                     Command="{Binding RescanCommand}"
                     Content="重新扫描"
@@ -232,22 +239,42 @@
                                     <Run Text=" · " />
                                     <Run Text="{Binding RelativeSizeText, Mode=OneWay}" />
                                   </TextBlock>
+                                  <TextBlock Margin="0,1,0,0"
+                                             FontSize="10"
+                                             Foreground="{StaticResource TextMutedBrush}"
+                                             Text="{Binding ImageSimilarityText}"
+                                             ToolTip="与“建议保留”的缩略图画面比对结果；时长相同但画面不同时，默认不会勾选"
+                                             Visibility="{Binding ImageSimilarityText, Converter={StaticResource StringToVisibility}}" />
                                 </StackPanel>
 
-                                <Border Grid.Column="3"
-                                        Margin="8,0,0,0"
-                                        Padding="6,2"
-                                        VerticalAlignment="Center"
-                                        Background="{StaticResource AccentSoftBrush}"
-                                        BorderBrush="{StaticResource AccentBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="5"
-                                        Visibility="{Binding IsSuggestedKeep, Converter={StaticResource BoolToVisibility}}">
-                                  <TextBlock FontSize="9"
-                                             FontWeight="SemiBold"
-                                             Foreground="{StaticResource TextPrimaryBrush}"
-                                             Text="建议保留" />
-                                </Border>
+                                <StackPanel Grid.Column="3"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center">
+                                  <Border Padding="6,2"
+                                          Background="{StaticResource AccentSoftBrush}"
+                                          BorderBrush="{StaticResource AccentBrush}"
+                                          BorderThickness="1"
+                                          CornerRadius="5"
+                                          Visibility="{Binding IsSuggestedKeep, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock FontSize="9"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               Text="建议保留" />
+                                  </Border>
+
+                                  <Border Margin="0,4,0,0"
+                                          Padding="6,2"
+                                          Background="{StaticResource DangerSoftBrush}"
+                                          BorderBrush="{StaticResource DangerBrush}"
+                                          BorderThickness="1"
+                                          CornerRadius="5"
+                                          Visibility="{Binding IsVisuallyDifferent, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock FontSize="9"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource DangerBrush}"
+                                               Text="画面不同" />
+                                  </Border>
+                                </StackPanel>
                               </Grid>
                             </Border>
                           </DataTemplate>

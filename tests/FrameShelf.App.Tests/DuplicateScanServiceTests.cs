@@ -1,6 +1,7 @@
 using System.IO;
 using FrameShelf.App.Models;
 using FrameShelf.App.Services;
+using SkiaSharp;
 
 namespace FrameShelf.App.Tests;
 
@@ -37,7 +38,7 @@ public sealed class DuplicateScanServiceTests
         await SaveDurationAsync(store, ids["c.mp4"], TimeSpan.FromSeconds(60));
 
         var metadata = new FakeMetadataService(_ => null);
-        var service = new DuplicateScanService(metadata);
+        var service = new DuplicateScanService(metadata, new NullThumbnailService());
 
         var result = await service.ScanAsync(
             library,
@@ -76,7 +77,7 @@ public sealed class DuplicateScanServiceTests
         ]);
 
         var metadata = new FakeMetadataService(_ => new MediaMetadata { Duration = TimeSpan.FromSeconds(42) });
-        var service = new DuplicateScanService(metadata);
+        var service = new DuplicateScanService(metadata, new NullThumbnailService());
         var progress = new InlineProgress<DuplicateScanProgress>();
 
         var result = await service.ScanAsync(
@@ -93,10 +94,17 @@ public sealed class DuplicateScanServiceTests
         Assert.Equal(42_000, group.Items[0].DurationMs);
         Assert.Equal(TimeSpan.FromSeconds(42), (await store.GetMetadataAsync(inserted[0].Id))?.Duration);
 
-        // Measuring is reported first, the switch to grouping last.
+        // Measuring is reported first, the thumbnail pass comes next, the switch to grouping last.
         Assert.Equal(DuplicateScanStage.MeasuringDurations, progress.Values[0].Stage);
-        Assert.Equal(new DuplicateScanProgress(DuplicateScanStage.MeasuringDurations, 2, 2), progress.Values[^2]);
+        Assert.Equal(
+            new DuplicateScanProgress(DuplicateScanStage.MeasuringDurations, 2, 2),
+            progress.Values.Last(value => value.Stage == DuplicateScanStage.MeasuringDurations));
+        Assert.Contains(progress.Values, value => value.Stage == DuplicateScanStage.ComparingThumbnails);
         Assert.Equal(DuplicateScanStage.Grouping, progress.Values[^1].Stage);
+
+        // No thumbnail service produces an image here, so the pictures stay unknown.
+        Assert.Equal(2, result.FingerprintMissingCount);
+        Assert.Equal(0, result.FingerprintedCount);
     }
 
     [Fact]
@@ -118,7 +126,7 @@ public sealed class DuplicateScanServiceTests
         await SaveDurationAsync(store, inserted[0].Id, TimeSpan.FromSeconds(30));
 
         var metadata = new FakeMetadataService(_ => new MediaMetadata { Duration = TimeSpan.FromSeconds(30) });
-        var service = new DuplicateScanService(metadata);
+        var service = new DuplicateScanService(metadata, new NullThumbnailService());
 
         var result = await service.ScanAsync(
             library,
@@ -151,7 +159,7 @@ public sealed class DuplicateScanServiceTests
         await SaveDurationAsync(store, inserted[0].Id, TimeSpan.FromSeconds(10));
         await SaveDurationAsync(store, inserted[1].Id, TimeSpan.FromSeconds(10.1));
 
-        var service = new DuplicateScanService(new FakeMetadataService(_ => null));
+        var service = new DuplicateScanService(new FakeMetadataService(_ => null), new NullThumbnailService());
 
         var flat = await service.ScanAsync(
             library,
@@ -194,7 +202,7 @@ public sealed class DuplicateScanServiceTests
                 .ToList());
 
         var metadata = new BlockingMetadataService();
-        var service = new DuplicateScanService(metadata);
+        var service = new DuplicateScanService(metadata, new NullThumbnailService());
         using var cancellation = new CancellationTokenSource();
 
         var scan = service.ScanAsync(
@@ -209,6 +217,138 @@ public sealed class DuplicateScanServiceTests
         metadata.Release();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scan.WaitAsync(Timeout));
+    }
+
+    [Fact]
+    public async Task FingerprintsTheThumbnailsSoThePicturesCanBeCompared()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        foreach (var name in new[] { "a.mp4", "b.mp4", "c.mp4" })
+        {
+            workspace.CreateFile(Path.Combine("Library", name), name);
+        }
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library("a.mp4", "a.mp4", kind: MediaKind.Video),
+            TestRecords.Library("b.mp4", "b.mp4", kind: MediaKind.Video),
+            TestRecords.Library("c.mp4", "c.mp4", kind: MediaKind.Video)
+        ]);
+
+        foreach (var record in inserted)
+        {
+            await SaveDurationAsync(store, record.Id, TimeSpan.FromSeconds(10));
+        }
+
+        // a and b show the same picture (a gradient), c shows a different one (a checkerboard).
+        var thumbnails = new WritingThumbnailService(Path.Combine(workspace.Path, "thumbs"));
+        var service = new DuplicateScanService(
+            new FakeMetadataService(_ => null),
+            thumbnails);
+
+        var result = await service.ScanAsync(
+            library,
+            store,
+            FolderScope(string.Empty),
+            new DuplicateScanOptions(),
+            cancellationToken: CancellationToken.None);
+
+        Assert.True(result.ComparedThumbnails);
+        Assert.Equal(3, result.FingerprintedCount);
+        Assert.Equal(0, result.FingerprintMissingCount);
+
+        var group = Assert.Single(result.Groups);
+        Assert.Equal(3, group.Items.Count);
+
+        var hashes = group.Items.ToDictionary(item => item.Record.FileName, item => item.VisualHash);
+        Assert.NotNull(hashes["a.mp4"]);
+        Assert.NotNull(hashes["b.mp4"]);
+        Assert.NotNull(hashes["c.mp4"]);
+        Assert.Equal(hashes["a.mp4"], hashes["b.mp4"]);
+        Assert.NotEqual(hashes["a.mp4"], hashes["c.mp4"]);
+        Assert.True(ThumbnailFingerprint.Distance(hashes["a.mp4"]!.Value, hashes["c.mp4"]!.Value) > 10);
+    }
+
+    [Fact]
+    public async Task AVideoWithAUniqueLengthNeverNeedsAThumbnail()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        foreach (var name in new[] { "a.mp4", "b.mp4", "unique.mp4" })
+        {
+            workspace.CreateFile(Path.Combine("Library", name), name);
+        }
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library("a.mp4", "a.mp4", kind: MediaKind.Video),
+            TestRecords.Library("b.mp4", "b.mp4", kind: MediaKind.Video),
+            TestRecords.Library("unique.mp4", "unique.mp4", kind: MediaKind.Video)
+        ]);
+
+        await SaveDurationAsync(store, inserted[0].Id, TimeSpan.FromSeconds(10));
+        await SaveDurationAsync(store, inserted[1].Id, TimeSpan.FromSeconds(10.2));
+        await SaveDurationAsync(store, inserted[2].Id, TimeSpan.FromSeconds(60));
+
+        var thumbnails = new WritingThumbnailService(Path.Combine(workspace.Path, "thumbs"));
+        var service = new DuplicateScanService(new FakeMetadataService(_ => null), thumbnails);
+
+        var result = await service.ScanAsync(
+            library,
+            store,
+            FolderScope(string.Empty),
+            new DuplicateScanOptions(),
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(["a.mp4", "b.mp4"], thumbnails.Requested);
+        Assert.Equal(2, result.FingerprintedCount);
+
+        var group = Assert.Single(result.Groups);
+        Assert.All(group.Items, item => Assert.NotNull(item.VisualHash));
+    }
+
+    [Fact]
+    public async Task PicturesAreNotHashedWhenTheOptionIsOff()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        foreach (var name in new[] { "a.mp4", "b.mp4" })
+        {
+            workspace.CreateFile(Path.Combine("Library", name), name);
+        }
+
+        var inserted = await store.AddMediaAsync(
+        [
+            TestRecords.Library("a.mp4", "a.mp4", kind: MediaKind.Video),
+            TestRecords.Library("b.mp4", "b.mp4", kind: MediaKind.Video)
+        ]);
+
+        foreach (var record in inserted)
+        {
+            await SaveDurationAsync(store, record.Id, TimeSpan.FromSeconds(10));
+        }
+
+        var thumbnails = new WritingThumbnailService(Path.Combine(workspace.Path, "thumbs"));
+        var service = new DuplicateScanService(new FakeMetadataService(_ => null), thumbnails);
+
+        var result = await service.ScanAsync(
+            library,
+            store,
+            FolderScope(string.Empty),
+            new DuplicateScanOptions { CompareThumbnails = false },
+            cancellationToken: CancellationToken.None);
+
+        Assert.False(result.ComparedThumbnails);
+        Assert.Empty(thumbnails.Requested);
+        Assert.Equal(0, result.FingerprintedCount);
+        Assert.All(Assert.Single(result.Groups).Items, item => Assert.Null(item.VisualHash));
     }
 
     private static Task SaveDurationAsync(ILibraryStore store, long mediaId, TimeSpan duration) =>
@@ -276,6 +416,103 @@ public sealed class DuplicateScanServiceTests
             await _release.Task.ConfigureAwait(false);
 
             return new MediaMetadata { Duration = TimeSpan.FromSeconds(1) };
+        }
+    }
+
+    /// <summary>
+    /// Produces a thumbnail per record: a gradient for most files and a checkerboard for
+    /// <c>c.mp4</c>, so the pictures of two records can be equal and of the third one different.
+    /// </summary>
+    private sealed class WritingThumbnailService : IThumbnailService
+    {
+        private readonly string _directory;
+
+        public WritingThumbnailService(string directory)
+        {
+            _directory = directory;
+            Directory.CreateDirectory(directory);
+        }
+
+        public List<string> Requested { get; } = [];
+
+        public Task<string?> GetThumbnailAsync(
+            Library library,
+            MediaRecord record,
+            CancellationToken cancellationToken = default)
+        {
+            Requested.Add(record.FileName);
+
+            var path = Path.Combine(_directory, $"{record.Id}.png");
+
+            if (!File.Exists(path))
+            {
+                if (string.Equals(record.FileName, "c.mp4", StringComparison.OrdinalIgnoreCase))
+                {
+                    WriteCheckerboard(path, 160);
+                }
+                else
+                {
+                    WriteGradient(path, 240, 135);
+                }
+            }
+
+            return Task.FromResult<string?>(path);
+        }
+
+        public Task EnsureCacheWithinLimitAsync(
+            Library library,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        private static void WriteGradient(string path, int width, int height)
+        {
+            using var bitmap = new SKBitmap(width, height);
+            using var canvas = new SKCanvas(bitmap);
+
+            using var paint = new SKPaint
+            {
+                Shader = SKShader.CreateLinearGradient(
+                    new SKPoint(0, 0),
+                    new SKPoint(width, 0),
+                    [SKColors.Black, SKColors.White],
+                    null,
+                    SKShaderTileMode.Clamp)
+            };
+
+            canvas.DrawRect(0, 0, width, height, paint);
+            SavePng(bitmap, path);
+        }
+
+        private static void WriteCheckerboard(string path, int size)
+        {
+            using var bitmap = new SKBitmap(size, size);
+            using var canvas = new SKCanvas(bitmap);
+
+            canvas.Clear(SKColors.Black);
+
+            using var paint = new SKPaint { Color = SKColors.White };
+            var cell = Math.Max(1, size / 8);
+
+            for (var y = 0; y < size; y += cell)
+            {
+                for (var x = 0; x < size; x += cell)
+                {
+                    if (((x / cell) + (y / cell)) % 2 == 0)
+                    {
+                        canvas.DrawRect(x, y, cell, cell, paint);
+                    }
+                }
+            }
+
+            SavePng(bitmap, path);
+        }
+
+        private static void SavePng(SKBitmap bitmap, string path)
+        {
+            using var image = SKImage.FromBitmap(bitmap);
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using var stream = File.Create(path);
+            data.SaveTo(stream);
         }
     }
 }
