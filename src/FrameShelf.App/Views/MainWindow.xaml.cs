@@ -10,8 +10,6 @@ namespace FrameShelf.App.Views;
 
 public partial class MainWindow : Window
 {
-    private const double MinSideWidth = 140;
-    private const double RightMinSideWidth = 300;
     private const double MinRatio = 0.15;
     private const double MaxRatio = 0.85;
 
@@ -47,16 +45,7 @@ public partial class MainWindow : Window
         var settings = viewModel.Settings;
 
         RestoreWindow(settings);
-
-        var maxSide = Math.Max(MinSideWidth, (ActualWidth - 360) / 2);
-
-        LeftColumn.Width = new GridLength(
-            Math.Clamp(settings.LeftColumnWidth, MinSideWidth, maxSide),
-            GridUnitType.Pixel);
-        RightColumn.Width = new GridLength(
-            Math.Clamp(settings.RightColumnWidth, RightMinSideWidth, Math.Max(RightMinSideWidth, maxSide)),
-            GridUnitType.Pixel);
-
+        ApplyColumnLayout(settings);
         ApplyRatio(LeftTopRow, LeftBottomRow, settings.LeftTopRatio);
         ApplyRatio(RightTopRow, RightBottomRow, settings.RightTopRatio);
 
@@ -205,11 +194,38 @@ public partial class MainWindow : Window
         settings.WindowTop = bounds.Height > 0 ? bounds.Top : settings.WindowTop;
         settings.WindowMaximized = WindowState == WindowState.Maximized;
 
-        settings.LeftColumnWidth = Math.Max(MinSideWidth, LeftColumn.ActualWidth);
-        settings.RightColumnWidth = Math.Max(RightMinSideWidth, RightColumn.ActualWidth);
+        PersistColumnLayout(settings);
 
         settings.LeftTopRatio = GetRatio(LeftTopRow, LeftBottomRow, settings.LeftTopRatio);
         settings.RightTopRatio = GetRatio(RightTopRow, RightBottomRow, settings.RightTopRatio);
+    }
+
+    /// <summary>
+    /// Stores the horizontal split as shares of the width the three columns divide. The star
+    /// weights are used rather than the rendered widths: in a window too narrow for the minimum
+    /// widths the grid shrinks the columns without touching their weights, and remembering the
+    /// rendered widths would save that distorted layout instead of the split the user picked.
+    /// </summary>
+    private void PersistColumnLayout(AppSettings settings)
+    {
+        var total = LeftColumn.Width.Value + MiddleColumn.Width.Value + RightColumn.Width.Value;
+
+        if (total <= 0)
+        {
+            return;
+        }
+
+        settings.LeftColumnRatio = LeftColumn.Width.Value / total;
+        settings.RightColumnRatio = RightColumn.Width.Value / total;
+    }
+
+    private void ApplyColumnLayout(AppSettings settings)
+    {
+        var (left, right) = ColumnRatios.Normalize(settings.LeftColumnRatio, settings.RightColumnRatio);
+
+        LeftColumn.Width = new GridLength(left, GridUnitType.Star);
+        MiddleColumn.Width = new GridLength(1 - left - right, GridUnitType.Star);
+        RightColumn.Width = new GridLength(right, GridUnitType.Star);
     }
 
     private static void ApplyRatio(
@@ -228,11 +244,13 @@ public partial class MainWindow : Window
         RowDefinition bottomRow,
         double fallback)
     {
-        var total = topRow.ActualHeight + bottomRow.ActualHeight;
+        // The star weight is the share the splitter produced, whether the rows are still sized by
+        // the splitter or were scaled down to their MinHeight by a short window.
+        var total = topRow.Height.Value + bottomRow.Height.Value;
 
         return total <= 0
             ? fallback
-            : Math.Clamp(topRow.ActualHeight / total, MinRatio, MaxRatio);
+            : Math.Clamp(topRow.Height.Value / total, MinRatio, MaxRatio);
     }
 
     private static bool IsVisibleOnScreen(double left, double top, double width, double height)

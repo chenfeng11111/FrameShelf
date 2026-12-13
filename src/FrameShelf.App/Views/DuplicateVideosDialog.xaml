@@ -78,9 +78,11 @@
     <!-- Results on the left, preview player on the right -->
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" MinWidth="560" />
+        <!-- Both columns are proportional so that the divider keeps its share when the window is
+             resized; the dialog service restores and stores the share. -->
+        <ColumnDefinition x:Name="ResultColumn" Width="0.6866*" MinWidth="560" />
         <ColumnDefinition Width="6" />
-        <ColumnDefinition Width="420" MinWidth="340" />
+        <ColumnDefinition x:Name="PreviewColumn" Width="0.3134*" MinWidth="340" />
       </Grid.ColumnDefinitions>
 
       <Border Grid.Column="0"

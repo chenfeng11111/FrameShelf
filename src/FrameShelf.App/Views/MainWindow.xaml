@@ -172,14 +172,17 @@
       </Grid>
     </Border>
 
-    <!-- Three columns: folder tree and tag manager, browser, preview and details -->
+    <!-- Three columns: folder tree and tag manager, browser, preview and details.
+         All three are star-sized, so the width the user drags into the splitters is a share of the
+         window that holds when the window is resized. The shares are restored from the settings
+         in MainWindow.OnLoaded; the ones here only fill the first layout pass. -->
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition x:Name="LeftColumn" Width="260" MinWidth="140" />
+        <ColumnDefinition x:Name="LeftColumn" Width="0.2006*" MinWidth="140" />
         <ColumnDefinition Width="5" />
-        <ColumnDefinition Width="*" MinWidth="320" />
+        <ColumnDefinition x:Name="MiddleColumn" Width="0.5062*" MinWidth="320" />
         <ColumnDefinition Width="5" />
-        <ColumnDefinition x:Name="RightColumn" Width="380" MinWidth="300" />
+        <ColumnDefinition x:Name="RightColumn" Width="0.2932*" MinWidth="300" />
       </Grid.ColumnDefinitions>
 
       <Border Grid.Column="0"

@@ -17,6 +17,9 @@ public sealed class AppSettingsService : IAppSettingsService
     /// <summary>Upper bound for a stored dialog size: anything larger is a corrupted value.</summary>
     private const double MaxStoredWindowSize = 100_000;
 
+    /// <summary>Width of one splitter of the main window, in device-independent pixels.</summary>
+    private const double SplitterWidth = 5;
+
     private static readonly JsonSerializerOptions SettingsJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -162,8 +165,15 @@ public sealed class AppSettingsService : IAppSettingsService
         settings.WindowLeft = SanitizeCoordinate(settings.WindowLeft);
         settings.WindowTop = SanitizeCoordinate(settings.WindowTop);
 
-        settings.LeftColumnWidth = SanitizeSize(settings.LeftColumnWidth, 260, 160);
-        settings.RightColumnWidth = SanitizeSize(settings.RightColumnWidth, 380, 200);
+        MigrateLegacyColumnWidths(settings);
+        (settings.LeftColumnRatio, settings.RightColumnRatio) =
+            ColumnRatios.Normalize(settings.LeftColumnRatio, settings.RightColumnRatio);
+
+        settings.DuplicatePreviewRatio = SanitizeRange(
+            settings.DuplicatePreviewRatio,
+            AppSettings.MinDuplicatePreviewRatio,
+            AppSettings.MaxDuplicatePreviewRatio,
+            AppSettings.DefaultDuplicatePreviewRatio);
 
         settings.LeftTopRatio = SanitizeRatio(settings.LeftTopRatio);
         settings.RightTopRatio = SanitizeRatio(settings.RightTopRatio);
@@ -249,6 +259,33 @@ public sealed class AppSettingsService : IAppSettingsService
     private static bool IsUsableSize(double value) =>
         double.IsFinite(value) && value > 0 && value <= MaxStoredWindowSize;
 
+    /// <summary>
+    /// Converts the pixel widths of older settings files into shares. The columns share the window
+    /// width minus the two five-pixel splitters; the border of the window is ignored, which can move
+    /// a converted column by a few pixels. The pixel values are cleared so that only shares are
+    /// written back.
+    /// </summary>
+    private static void MigrateLegacyColumnWidths(AppSettings settings)
+    {
+        var shared = Math.Max(1, settings.WindowWidth - (2 * SplitterWidth));
+
+        if (settings.LeftColumnWidth is { } left)
+        {
+            settings.LeftColumnRatio = left / shared;
+        }
+
+        if (settings.RightColumnWidth is { } right)
+        {
+            settings.RightColumnRatio = right / shared;
+        }
+
+        settings.LeftColumnWidth = null;
+        settings.RightColumnWidth = null;
+    }
+
+    private static double SanitizeRange(double value, double minimum, double maximum, double defaultValue) =>
+        double.IsFinite(value) ? Math.Clamp(value, minimum, maximum) : defaultValue;
+
     private static double SanitizeSize(double value, double defaultValue, double minimum) =>
         double.IsFinite(value) ? Math.Max(value, minimum) : defaultValue;
 
@@ -259,8 +296,9 @@ public sealed class AppSettingsService : IAppSettingsService
         target.WindowLeft = source.WindowLeft;
         target.WindowTop = source.WindowTop;
         target.WindowMaximized = source.WindowMaximized;
-        target.LeftColumnWidth = source.LeftColumnWidth;
-        target.RightColumnWidth = source.RightColumnWidth;
+        target.LeftColumnRatio = source.LeftColumnRatio;
+        target.RightColumnRatio = source.RightColumnRatio;
+        target.DuplicatePreviewRatio = source.DuplicatePreviewRatio;
         target.LeftTopRatio = source.LeftTopRatio;
         target.RightTopRatio = source.RightTopRatio;
         target.ItemsPerRow = source.ItemsPerRow;

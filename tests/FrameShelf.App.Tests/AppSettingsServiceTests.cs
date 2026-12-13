@@ -18,6 +18,9 @@ public sealed class AppSettingsServiceTests
         Assert.Same(beforeLoad, service.Current);
         Assert.Equal(1320, service.Current.WindowWidth);
         Assert.Equal(840, service.Current.WindowHeight);
+        Assert.Equal(ColumnRatios.DefaultLeft, service.Current.LeftColumnRatio);
+        Assert.Equal(ColumnRatios.DefaultRight, service.Current.RightColumnRatio);
+        Assert.Equal(AppSettings.DefaultDuplicatePreviewRatio, service.Current.DuplicatePreviewRatio);
         Assert.Equal(BrowseZoom.DefaultItemsPerRow, service.Current.ItemsPerRow);
         Assert.Equal(PlaybackRates.Normal, service.Current.PlaybackRate);
         Assert.Equal(AppSettings.DefaultThumbnailCacheLimitBytes, service.Current.ThumbnailCacheLimitBytes);
@@ -35,8 +38,9 @@ public sealed class AppSettingsServiceTests
         first.Current.WindowWidth = 1500;
         first.Current.WindowHeight = 900;
         first.Current.WindowMaximized = true;
-        first.Current.LeftColumnWidth = 300;
-        first.Current.RightColumnWidth = 420;
+        first.Current.LeftColumnRatio = 0.25;
+        first.Current.RightColumnRatio = 0.3;
+        first.Current.DuplicatePreviewRatio = 0.4;
         first.Current.LeftTopRatio = 0.7;
         first.Current.RightTopRatio = 0.4;
         first.Current.ItemsPerRow = 8;
@@ -53,8 +57,9 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(1500, second.Current.WindowWidth);
         Assert.Equal(900, second.Current.WindowHeight);
         Assert.True(second.Current.WindowMaximized);
-        Assert.Equal(300, second.Current.LeftColumnWidth);
-        Assert.Equal(420, second.Current.RightColumnWidth);
+        Assert.Equal(0.25, second.Current.LeftColumnRatio);
+        Assert.Equal(0.3, second.Current.RightColumnRatio);
+        Assert.Equal(0.4, second.Current.DuplicatePreviewRatio);
         Assert.Equal(0.7, second.Current.LeftTopRatio);
         Assert.Equal(0.4, second.Current.RightTopRatio);
         Assert.Equal(8, second.Current.ItemsPerRow);
@@ -95,8 +100,8 @@ public sealed class AppSettingsServiceTests
               "windowLeft": 12.5,
               "windowTop": null,
               "windowMaximized": false,
-              "leftColumnWidth": 50,
-              "rightColumnWidth": 50,
+              "leftColumnRatio": 0.001,
+              "rightColumnRatio": 2,
               "leftTopRatio": 0.01,
               "rightTopRatio": 2,
               "itemsPerRow": 99,
@@ -117,8 +122,8 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(500, service.Current.WindowHeight);
         Assert.Equal(12.5, service.Current.WindowLeft);
         Assert.Null(service.Current.WindowTop);
-        Assert.Equal(160, service.Current.LeftColumnWidth);
-        Assert.Equal(200, service.Current.RightColumnWidth);
+        Assert.Equal(ColumnRatios.MinSide, service.Current.LeftColumnRatio);
+        Assert.Equal(ColumnRatios.MaxSide, service.Current.RightColumnRatio);
         Assert.Equal(0.15, service.Current.LeftTopRatio);
         Assert.Equal(0.85, service.Current.RightTopRatio);
         Assert.Equal(BrowseZoom.MaxItemsPerRow, service.Current.ItemsPerRow);
@@ -128,6 +133,67 @@ public sealed class AppSettingsServiceTests
 
         var recent = Assert.Single(service.Current.RecentLibraries);
         Assert.Equal(@"C:\Library", recent.Path);
+    }
+
+    [Fact]
+    public void LegacyPixelColumnWidthsAreMigratedToShares()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        File.WriteAllText(path, """
+            {
+              "windowWidth": 1320,
+              "windowHeight": 840,
+              "leftColumnWidth": 300,
+              "rightColumnWidth": 420
+            }
+            """);
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        // The three columns share the window width minus the two 5 px splitters.
+        Assert.Equal(300d / 1310d, service.Current.LeftColumnRatio, 6);
+        Assert.Equal(420d / 1310d, service.Current.RightColumnRatio, 6);
+        Assert.Null(service.Current.LeftColumnWidth);
+        Assert.Null(service.Current.RightColumnWidth);
+
+        service.Save();
+
+        var json = File.ReadAllText(path);
+        Assert.DoesNotContain("leftColumnWidth", json);
+        Assert.DoesNotContain("rightColumnWidth", json);
+        Assert.Contains("leftColumnRatio", json);
+    }
+
+    [Theory]
+    [InlineData("5", 0.75)]
+    [InlineData("-1", 0.15)]
+    [InlineData("0.4", 0.4)]
+    public void DuplicatePreviewRatioIsClamped(string stored, double expected)
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        File.WriteAllText(path, $$"""{ "duplicatePreviewRatio": {{stored}} }""");
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        Assert.Equal(expected, service.Current.DuplicatePreviewRatio, 6);
+    }
+
+    [Fact]
+    public void ColumnsThatWouldCollapseTheMiddleAreScaledDown()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        File.WriteAllText(path, """{ "leftColumnRatio": 0.6, "rightColumnRatio": 0.6 }""");
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        Assert.Equal(1 - ColumnRatios.MinMiddle, service.Current.LeftColumnRatio + service.Current.RightColumnRatio, 6);
+        Assert.Equal(service.Current.LeftColumnRatio, service.Current.RightColumnRatio, 6);
     }
 
     [Fact]

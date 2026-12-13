@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
+using FrameShelf.App.Models;
 using FrameShelf.App.ViewModels;
 
 namespace FrameShelf.App.Views;
@@ -15,6 +16,38 @@ public partial class DuplicateVideosDialog : Window
     private readonly Dictionary<DuplicateItemViewModel, FrameworkElement> _rows = [];
 
     public DuplicateVideosDialog() => InitializeComponent();
+
+    /// <summary>
+    /// Share of the dialog width taken by the preview. Both columns are proportional, so the
+    /// splitter stores the split it produced in their star weights; the dialog service puts the
+    /// share back when the window is opened again, which is what keeps the divider where the user
+    /// left it - also after a restart.
+    /// </summary>
+    public double PreviewColumnRatio
+    {
+        get
+        {
+            var total = ResultColumn.Width.Value + PreviewColumn.Width.Value;
+
+            return total > 0
+                ? Math.Clamp(
+                    PreviewColumn.Width.Value / total,
+                    AppSettings.MinDuplicatePreviewRatio,
+                    AppSettings.MaxDuplicatePreviewRatio)
+                : AppSettings.DefaultDuplicatePreviewRatio;
+        }
+
+        set
+        {
+            var ratio = Math.Clamp(
+                double.IsFinite(value) ? value : AppSettings.DefaultDuplicatePreviewRatio,
+                AppSettings.MinDuplicatePreviewRatio,
+                AppSettings.MaxDuplicatePreviewRatio);
+
+            ResultColumn.Width = new GridLength(1 - ratio, GridUnitType.Star);
+            PreviewColumn.Width = new GridLength(ratio, GridUnitType.Star);
+        }
+    }
 
     private DuplicateVideosDialogViewModel? ViewModel => DataContext as DuplicateVideosDialogViewModel;
 

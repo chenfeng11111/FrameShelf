@@ -156,6 +156,8 @@ public sealed class DialogService : IDialogService
             Owner = MainWindow
         };
 
+        dialog.PreviewColumnRatio = _settings.Current.DuplicatePreviewRatio;
+
         DialogSizeMemory.Attach(dialog, _settings, DialogSizeKeys.DuplicateVideos);
 
         void OnCloseRequested() => dialog.DialogResult = true;
@@ -164,11 +166,34 @@ public sealed class DialogService : IDialogService
 
         try
         {
-            return dialog.ShowDialog() == true ? viewModel.Result : null;
+            var confirmed = dialog.ShowDialog() == true;
+
+            RememberDuplicateSplit(dialog);
+
+            return confirmed ? viewModel.Result : null;
         }
         finally
         {
             viewModel.CloseRequested -= OnCloseRequested;
+        }
+    }
+
+    /// <summary>
+    /// Stores the divider of the duplicate window after it closed. The share comes from the star
+    /// weights, which the splitter rewrote when the user dragged it, so it does not change when the
+    /// window was too narrow for the minimum column widths.
+    /// </summary>
+    private void RememberDuplicateSplit(DuplicateVideosDialog dialog)
+    {
+        _settings.Current.DuplicatePreviewRatio = dialog.PreviewColumnRatio;
+
+        try
+        {
+            _settings.Save();
+        }
+        catch (Exception)
+        {
+            // Preferences are best effort; the dialog is already closed.
         }
     }
 

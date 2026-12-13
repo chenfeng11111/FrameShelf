@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace FrameShelf.App.Models;
 
 /// <summary>
@@ -7,6 +9,15 @@ public sealed class AppSettings
 {
     /// <summary>Default disk space reserved for the thumbnails of one library: 1 GB.</summary>
     public const long DefaultThumbnailCacheLimitBytes = 1024L * 1024 * 1024;
+
+    /// <summary>Share of the duplicate window width taken by the preview by default.</summary>
+    public const double DefaultDuplicatePreviewRatio = 0.3134;
+
+    /// <summary>Smallest share the preview of the duplicate window may take.</summary>
+    public const double MinDuplicatePreviewRatio = 0.15;
+
+    /// <summary>Largest share the preview of the duplicate window may take.</summary>
+    public const double MaxDuplicatePreviewRatio = 0.75;
 
     public double WindowWidth { get; set; } = 1320;
 
@@ -18,9 +29,30 @@ public sealed class AppSettings
 
     public bool WindowMaximized { get; set; }
 
-    public double LeftColumnWidth { get; set; } = 260;
+    /// <summary>Share of the window width taken by the left column of the main window.</summary>
+    public double LeftColumnRatio { get; set; } = ColumnRatios.DefaultLeft;
 
-    public double RightColumnWidth { get; set; } = 380;
+    /// <summary>Share of the window width taken by the right column of the main window.</summary>
+    public double RightColumnRatio { get; set; } = ColumnRatios.DefaultRight;
+
+    /// <summary>
+    /// Pixel width of the left column, written by versions that stored the horizontal split in
+    /// pixels. It is converted into <see cref="LeftColumnRatio"/> while the settings are loaded and
+    /// cleared afterwards, so it is never written back.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? LeftColumnWidth { get; set; }
+
+    /// <summary>Pixel width of the right column; see <see cref="LeftColumnWidth"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? RightColumnWidth { get; set; }
+
+    /// <summary>
+    /// Share of the duplicate window width taken by the preview, so that the divider the user
+    /// dragged is restored. Both columns of that window are proportional, so the share holds at
+    /// every window size.
+    /// </summary>
+    public double DuplicatePreviewRatio { get; set; } = DefaultDuplicatePreviewRatio;
 
     /// <summary>Share of the left column height taken by the folder tree (0-1).</summary>
     public double LeftTopRatio { get; set; } = 0.6;
