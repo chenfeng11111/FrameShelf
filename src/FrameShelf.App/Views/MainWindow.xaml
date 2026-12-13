@@ -267,23 +267,17 @@
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <TextBlock Grid.Column="0"
-                   Margin="0,0,12,0"
-                   VerticalAlignment="Center"
-                   FontSize="11"
-                   Foreground="{StaticResource TextSecondaryBrush}"
-                   Text="{Binding StatusText}"
-                   TextTrimming="CharacterEllipsis"
-                   ToolTip="{Binding StatusText}" />
-        <StackPanel Grid.Column="1"
-                    VerticalAlignment="Center"
-                    Orientation="Horizontal">
-          <TextBlock Margin="0,0,14,0"
-                     FontSize="11"
-                     Foreground="{StaticResource AccentBrush}"
-                     Text="{Binding ImportStatusText}"
-                     Visibility="{Binding ImportStatusText, Converter={StaticResource StringToVisibility}}" />
-          <StackPanel Margin="0,0,14,0"
+
+        <!-- Progress and the message it describes share the left corner, so that the bar sits next
+             to the text that says what is running instead of at the far end of the status bar. -->
+        <Grid Grid.Column="0" Margin="0,0,12,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+
+          <StackPanel Grid.Column="0"
+                      Margin="0,0,10,0"
                       VerticalAlignment="Center"
                       Orientation="Horizontal"
                       ToolTip="后台进度：读取视频时长、移动或移出文件、删除文件夹、读取资源库，都显示在同一处；正在执行的操作优先于后台读取"
@@ -303,6 +297,24 @@
                        TextTrimming="CharacterEllipsis"
                        ToolTip="{Binding StatusProgressText}" />
           </StackPanel>
+
+          <TextBlock Grid.Column="1"
+                     VerticalAlignment="Center"
+                     FontSize="11"
+                     Foreground="{StaticResource TextSecondaryBrush}"
+                     Text="{Binding StatusText}"
+                     TextTrimming="CharacterEllipsis"
+                     ToolTip="{Binding StatusText}" />
+        </Grid>
+
+        <StackPanel Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal">
+          <TextBlock Margin="0,0,14,0"
+                     FontSize="11"
+                     Foreground="{StaticResource AccentBrush}"
+                     Text="{Binding ImportStatusText}"
+                     Visibility="{Binding ImportStatusText, Converter={StaticResource StringToVisibility}}" />
           <TextBlock FontSize="11"
                      Foreground="{StaticResource TextMutedBrush}"
                      Text="Ctrl+滚轮缩放 · F2 重命名 · Delete 移出 · Enter 打开 · 拖入文件导入 · 播放时 ←/→ 快退快进、↑/↓ 音量" />
