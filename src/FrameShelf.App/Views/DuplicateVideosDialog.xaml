@@ -9,10 +9,10 @@
         d:DataContext="{d:DesignInstance Type=vm:DuplicateVideosDialogViewModel}"
         AutomationProperties.AutomationId="DuplicateVideosDialog"
         Title="查找疑似重复视频"
-        Width="1180"
-        Height="780"
-        MinWidth="940"
-        MinHeight="560"
+        Width="1360"
+        Height="900"
+        MinWidth="1000"
+        MinHeight="640"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
         Background="{StaticResource AppBackgroundBrush}"
@@ -78,7 +78,7 @@
     <!-- Results on the left, preview player on the right -->
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" MinWidth="420" />
+        <ColumnDefinition Width="*" MinWidth="560" />
         <ColumnDefinition Width="6" />
         <ColumnDefinition Width="420" MinWidth="340" />
       </Grid.ColumnDefinitions>
@@ -194,19 +194,19 @@
                                 <!-- Same thumbnail as the browser card: the cached 480 px image,
                                      with the file type as the placeholder until it is loaded. -->
                                 <Border Grid.Column="1"
-                                        Width="96"
-                                        Height="54"
-                                        Margin="0,0,9,0"
+                                        Width="192"
+                                        Height="108"
+                                        Margin="0,0,12,0"
                                         VerticalAlignment="Center"
                                         Background="{StaticResource TileBrush}"
                                         BorderBrush="{StaticResource BorderBrush}"
                                         BorderThickness="1"
-                                        CornerRadius="5"
+                                        CornerRadius="7"
                                         ClipToBounds="True">
                                   <Grid>
                                     <TextBlock HorizontalAlignment="Center"
                                                VerticalAlignment="Center"
-                                               FontSize="11"
+                                               FontSize="15"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextMutedBrush}"
                                                Text="{Binding Extension}" />
@@ -217,12 +217,12 @@
                                 </Border>
 
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                  <TextBlock FontSize="12"
+                                  <TextBlock FontSize="13"
                                              Text="{Binding FileName}"
                                              TextTrimming="CharacterEllipsis"
                                              ToolTip="{Binding Record.StoredPath}" />
-                                  <TextBlock Margin="0,2,0,0"
-                                             FontSize="10"
+                                  <TextBlock Margin="0,3,0,0"
+                                             FontSize="11"
                                              Foreground="{StaticResource TextSecondaryBrush}">
                                     <Run Text="{Binding DurationText, Mode=OneWay}" />
                                     <Run Text=" · " />
@@ -230,8 +230,8 @@
                                     <Run Text=" · " />
                                     <Run Text="{Binding SizeText, Mode=OneWay}" />
                                   </TextBlock>
-                                  <TextBlock Margin="0,1,0,0"
-                                             FontSize="10"
+                                  <TextBlock Margin="0,2,0,0"
+                                             FontSize="11"
                                              Foreground="{StaticResource TextMutedBrush}"
                                              TextTrimming="CharacterEllipsis"
                                              ToolTip="{Binding FolderText}">
@@ -239,8 +239,8 @@
                                     <Run Text=" · " />
                                     <Run Text="{Binding RelativeSizeText, Mode=OneWay}" />
                                   </TextBlock>
-                                  <TextBlock Margin="0,1,0,0"
-                                             FontSize="10"
+                                  <TextBlock Margin="0,2,0,0"
+                                             FontSize="11"
                                              Foreground="{StaticResource TextMutedBrush}"
                                              Text="{Binding ImageSimilarityText}"
                                              ToolTip="与“建议保留”的缩略图画面比对结果；时长相同但画面不同时，默认不会勾选"
