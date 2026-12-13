@@ -16,14 +16,14 @@ public sealed class BatchRenameRulesTests
     }
 
     [Fact]
-    public void TheFirstFileTakesTheTypedNameAndTheRestAreNumbered()
+    public void SeveralFilesAreNumberedFromOneInTheGivenOrder()
     {
         var targets = Build(
             [Source("照片", "a.jpg"), Source("照片", "b.jpg"), Source("照片", "c.jpg")],
             "假期",
             ["a.jpg", "b.jpg", "c.jpg"]);
 
-        Assert.Equal(["假期.jpg", "假期 (2).jpg", "假期 (3).jpg"], Names(targets));
+        Assert.Equal(["假期 (1).jpg", "假期 (2).jpg", "假期 (3).jpg"], Names(targets));
     }
 
     [Fact]
@@ -34,7 +34,7 @@ public sealed class BatchRenameRulesTests
             "假期",
             ["a.jpg", "b.mp4"]);
 
-        Assert.Equal(["假期.jpg", "假期 (2).mp4"], Names(targets));
+        Assert.Equal(["假期 (1).jpg", "假期 (2).mp4"], Names(targets));
     }
 
     [Fact]
@@ -47,6 +47,7 @@ public sealed class BatchRenameRulesTests
 
         var targets = Build(sources, "假期", sources.Select(source => source.FileName).ToArray());
 
+        Assert.Equal("假期 (1).jpg", targets[0].FileName);
         Assert.Equal("假期 (9).jpg", targets[8].FileName);
         Assert.Equal("假期 (12).jpg", targets[11].FileName);
     }
@@ -70,20 +71,18 @@ public sealed class BatchRenameRulesTests
             "假期",
             ["假期 (1).jpg", "假期 (3).jpg", "a.jpg", "b.jpg", "c.jpg"]);
 
-        // The typed name itself is free, so it goes to the first file; the numbers then skip the
-        // (1) and (3) that are already there.
-        Assert.Equal(["假期.jpg", "假期 (2).jpg", "假期 (4).jpg"], Names(targets));
+        Assert.Equal(["假期 (2).jpg", "假期 (4).jpg", "假期 (5).jpg"], Names(targets));
     }
 
     [Fact]
-    public void NumberingStartsAboveAnExistingTypedName()
+    public void AnExistingUnnumberedFileDoesNotShiftTheNumbering()
     {
         var targets = Build(
             [Source("照片", "a.jpg"), Source("照片", "b.jpg")],
             "假期",
             ["假期.jpg", "假期 (2).jpg", "a.jpg", "b.jpg"]);
 
-        Assert.Equal(["假期 (3).jpg", "假期 (4).jpg"], Names(targets));
+        Assert.Equal(["假期 (1).jpg", "假期 (3).jpg"], Names(targets));
     }
 
     [Fact]
@@ -94,7 +93,7 @@ public sealed class BatchRenameRulesTests
             "假期",
             ["假期 (2).jpg", "a.jpg", "b.jpg", "c.jpg"]);
 
-        Assert.Equal(["假期.jpg", "假期 (3).jpg", "假期 (4).jpg"], Names(targets));
+        Assert.Equal(["假期 (1).jpg", "假期 (3).jpg", "假期 (4).jpg"], Names(targets));
     }
 
     [Fact]
@@ -109,25 +108,14 @@ public sealed class BatchRenameRulesTests
     }
 
     [Fact]
-    public void AFileNameThatAlreadyHasTheTypedNameKeepsIt()
+    public void AFileNamedLikeTheTypedNameIsNumberedToo()
     {
         var targets = Build(
             [Source("照片", "假期.jpg"), Source("照片", "a.jpg")],
             "假期",
             ["假期.jpg", "a.jpg"]);
 
-        Assert.Equal(["假期.jpg", "假期 (2).jpg"], Names(targets));
-    }
-
-    [Fact]
-    public void AFileNameThatAlreadyHasTheTypedNameKeepsItEvenWhenItIsNotFirst()
-    {
-        var targets = Build(
-            [Source("照片", "a.jpg"), Source("照片", "假期.jpg")],
-            "假期",
-            ["a.jpg", "假期.jpg"]);
-
-        Assert.Equal(["假期 (2).jpg", "假期.jpg"], Names(targets));
+        Assert.Equal(["假期 (1).jpg", "假期 (2).jpg"], Names(targets));
     }
 
     [Fact]
@@ -138,9 +126,9 @@ public sealed class BatchRenameRulesTests
             "假期",
             ["假期.jpg", "假期 (2).jpg"]);
 
-        // The shell renames in order: the second file still holds (2) when its turn comes, so it
-        // moves on to (3) instead of staying where it is.
-        Assert.Equal(["假期.jpg", "假期 (3).jpg"], Names(targets));
+        // The files are renamed in order: the second one still holds (2) when its turn comes, so
+        // it moves on to (3) instead of staying where it is.
+        Assert.Equal(["假期 (1).jpg", "假期 (3).jpg"], Names(targets));
     }
 
     [Fact]
@@ -151,9 +139,8 @@ public sealed class BatchRenameRulesTests
             "a",
             ["a (2).jpg", "b.jpg"]);
 
-        // The first file takes the typed name; its old name (2) is free when the second file is
-        // numbered, so the sequence has no gap.
-        Assert.Equal(["a.jpg", "a (2).jpg"], Names(targets));
+        // The first file leaves (2) behind, so the second file can take it: no gap in the sequence.
+        Assert.Equal(["a (1).jpg", "a (2).jpg"], Names(targets));
     }
 
     [Fact]
@@ -179,7 +166,7 @@ public sealed class BatchRenameRulesTests
                 ["B"] = ["y.jpg"]
             });
 
-        Assert.Equal(["假期.jpg", "假期 (2).jpg"], Names(targets));
+        Assert.Equal(["假期 (2).jpg", "假期 (3).jpg"], Names(targets));
         Assert.Equal(["A", "B"], targets.Select(target => target.Folder).ToArray());
     }
 
@@ -191,7 +178,7 @@ public sealed class BatchRenameRulesTests
             "假期(7)",
             ["a.jpg", "b.jpg"]);
 
-        Assert.Equal(["假期(7).jpg", "假期(7) (2).jpg"], Names(targets));
+        Assert.Equal(["假期(7) (1).jpg", "假期(7) (2).jpg"], Names(targets));
     }
 
     [Fact]

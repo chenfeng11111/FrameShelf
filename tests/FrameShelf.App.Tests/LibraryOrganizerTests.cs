@@ -972,13 +972,13 @@ public sealed class LibraryOrganizerTests
         Assert.False(File.Exists(first));
         Assert.False(File.Exists(second));
         Assert.False(File.Exists(third));
-        Assert.Equal("a", await File.ReadAllTextAsync(Path.Combine(folder, "假期.jpg")));
+        Assert.Equal("a", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (1).jpg")));
         Assert.Equal("b", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (2).jpg")));
         Assert.Equal("c", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (3).jpg")));
 
         var stored = (await store.QueryMediaAsync(new MediaQuery())).ToDictionary(record => record.Id);
 
-        Assert.Equal("假期.jpg", stored[records[0].Id].FileName);
+        Assert.Equal("假期 (1).jpg", stored[records[0].Id].FileName);
         Assert.Equal("假期 (2).jpg", stored[records[1].Id].FileName);
         Assert.Equal("假期 (3).jpg", stored[records[2].Id].FileName);
         Assert.All(stored.Values, record => Assert.Equal("照片", record.Folder));
@@ -1018,7 +1018,7 @@ public sealed class LibraryOrganizerTests
         Assert.True(File.Exists(referencedPath));
 
         var folder = Path.Combine(library.RootPath, "照片");
-        Assert.True(File.Exists(Path.Combine(folder, "假期.jpg")));
+        Assert.True(File.Exists(Path.Combine(folder, "假期 (1).jpg")));
         Assert.True(File.Exists(Path.Combine(folder, "假期 (2).jpg")));
 
         var referenced = (await store.QueryMediaAsync(new MediaQuery())).Single(record => record.Id == records[1].Id);
@@ -1048,9 +1048,9 @@ public sealed class LibraryOrganizerTests
         Assert.Equal(1, result.FailedCount);
         Assert.Contains("gone.jpg", Assert.Single(result.Errors), StringComparison.Ordinal);
 
-        // The missing file does not take a name: the remaining files stay consecutive.
+        // The missing file does not take a number: the remaining files stay consecutive.
         var folder = Path.Combine(library.RootPath, "照片");
-        Assert.True(File.Exists(Path.Combine(folder, "假期.jpg")));
+        Assert.True(File.Exists(Path.Combine(folder, "假期 (1).jpg")));
         Assert.True(File.Exists(Path.Combine(folder, "假期 (2).jpg")));
     }
 
@@ -1077,8 +1077,8 @@ public sealed class LibraryOrganizerTests
 
         var folder = Path.Combine(library.RootPath, "照片");
         Assert.Equal("existing", await File.ReadAllTextAsync(existing));
-        Assert.Equal("a", await File.ReadAllTextAsync(Path.Combine(folder, "假期.jpg")));
-        Assert.Equal("b", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (2).jpg")));
+        Assert.Equal("a", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (2).jpg")));
+        Assert.Equal("b", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (3).jpg")));
     }
 
     [Fact]

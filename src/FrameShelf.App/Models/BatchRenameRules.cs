@@ -6,19 +6,18 @@ namespace FrameShelf.App.Models;
 
 /// <summary>
 /// Naming rule for renaming a group of files with one typed name, following the multi-selection
-/// rename of Windows Explorer: with two or more files the first one, in the given order, keeps the
-/// typed name and the rest get " (2)", " (3)" … Each file keeps its own extension, the numbers are
-/// not zero-padded, and a typed name that already ends in a parenthesised number (for example
-/// "Holiday (7)") continues counting from that number. A single file keeps the typed name
+/// rename of Windows Explorer: with two or more files the typed name becomes a prefix and every
+/// file is numbered " (1)", " (2)" … in the given order, each keeping its own extension. The
+/// numbers are not zero-padded, and a typed name that already ends in a parenthesised number (for
+/// example "Holiday (7)") continues counting from that number. A single file keeps the typed name
 /// unchanged, like renaming one file in Explorer.
 /// </summary>
 /// <remarks>
 /// The names are planned in the order the files are renamed. A name that is still held by another
-/// file of the batch is skipped, while a name an earlier file just left behind may be reused; that
-/// is what the shell does when it renames a selection with one name. It also keeps a batch from
-/// renaming one of its files onto the name of a file that has not moved yet: the records have
-/// unique paths, so such a duplicate would break the database update halfway through the batch.
-/// A file that already carries the typed name keeps it, even when it is not the first file.
+/// file of the batch is skipped, while a name an earlier file just left behind may be reused.
+/// That also keeps a batch from renaming one of its files onto the name of a file that has not
+/// moved yet: the records have unique paths, so such a duplicate would break the database update
+/// halfway through the batch.
 /// </remarks>
 public static class BatchRenameRules
 {
@@ -67,63 +66,23 @@ public static class BatchRenameRules
         // The entries still in the folders change while the batch is planned: a renamed file gives
         // its old name up and takes its new one, so a later file may move into the freed name.
         var occupied = BuildOccupiedNames(folderEntries);
-        var planned = new Target?[sources.Count];
 
-        // A typed "Holiday (7)" continues from 7 and has no unnumbered file; anything else gives the
-        // typed name to the file that already has it, or to the first file, and counts from 2.
+        // A typed "Holiday (7)" continues from 7; anything else starts at 1, so every file of the
+        // batch carries a number.
         var stem = name;
-        int? number = null;
-        var plainOwner = -1;
+        var number = 1;
 
         if (TryParseTrailingNumber(name, out var typedStem, out var typedNumber))
         {
             stem = typedStem;
             number = typedNumber;
         }
-        else
+
+        foreach (var source in sources)
         {
-            plainOwner = FindPlainOwner(sources, name);
-
-            if (plainOwner >= 0)
-            {
-                // A file that already has the typed name keeps it, wherever it is in the list.
-                var owner = sources[plainOwner];
-                var ownerName = name + Path.GetExtension(owner.FileName);
-                Assign(occupied, owner, ownerName);
-                planned[plainOwner] = new Target(owner.Folder, ownerName);
-                number = 2;
-            }
-        }
-
-        for (var index = 0; index < sources.Count; index++)
-        {
-            if (index == plainOwner)
-            {
-                continue;
-            }
-
-            var source = sources[index];
             var extension = Path.GetExtension(source.FileName);
-            string candidate;
-
-            if (number is null)
-            {
-                candidate = name + extension;
-
-                if (!IsTaken(occupied, source, candidate))
-                {
-                    Assign(occupied, source, candidate);
-                    planned[index] = new Target(source.Folder, candidate);
-                    number = 2;
-                    continue;
-                }
-
-                // The typed name belongs to another file, so this one and the rest are numbered.
-                number = 2;
-            }
-
-            var current = number.Value;
-            candidate = NumberedName(stem, current, extension);
+            var current = number;
+            var candidate = NumberedName(stem, current, extension);
 
             while (IsTaken(occupied, source, candidate))
             {
@@ -137,13 +96,8 @@ public static class BatchRenameRules
             }
 
             Assign(occupied, source, candidate);
-            planned[index] = new Target(source.Folder, candidate);
+            targets.Add(new Target(source.Folder, candidate));
             number = current == int.MaxValue ? current : current + 1;
-        }
-
-        foreach (var target in planned)
-        {
-            targets.Add(target ?? throw new InvalidOperationException("批量重命名没有为所有文件算出名称。"));
         }
 
         return targets;
@@ -228,26 +182,6 @@ public static class BatchRenameRules
         var names = NamesInFolder(occupied, source.Folder);
         names.Remove(source.FileName);
         names.Add(candidate);
-    }
-
-    /// <summary>
-    /// Finds the file that already carries the typed name. It keeps that name instead of being
-    /// renamed away while another file takes its place.
-    /// </summary>
-    private static int FindPlainOwner(IReadOnlyList<Source> sources, string name)
-    {
-        for (var index = 0; index < sources.Count; index++)
-        {
-            var source = sources[index];
-            var plainName = name + Path.GetExtension(source.FileName);
-
-            if (string.Equals(plainName, source.FileName, StringComparison.OrdinalIgnoreCase))
-            {
-                return index;
-            }
-        }
-
-        return -1;
     }
 
     private static string NumberedName(string stem, int number, string extension) =>

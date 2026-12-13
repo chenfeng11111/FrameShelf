@@ -64,12 +64,12 @@ public interface ILibraryOrganizer
 
     /// <summary>
     /// Renames several library files with one typed name, following the multi-selection rename of
-    /// Windows Explorer: the first file, in the given order, keeps the typed name and the rest get
-    /// " (2)", " (3)" …, each keeping its own extension, and a name that already ends in a
-    /// parenthesised number continues from that number. A name that is still taken in the folder is
-    /// skipped. Referenced files live outside the library and are counted as skipped; files that
-    /// are missing from disk are reported as failures. <paramref name="progress"/> receives the
-    /// number of records handled, including skipped and failed ones.
+    /// Windows Explorer: every file is numbered in the given order as "name (1)", "name (2)" …,
+    /// each keeping its own extension, and a name that already ends in a parenthesised number
+    /// continues from that number. A name that is still taken in the folder is skipped. Referenced
+    /// files live outside the library and are counted as skipped; files that are missing from disk
+    /// are reported as failures. <paramref name="progress"/> receives the number of records
+    /// handled, including skipped and failed ones.
     /// </summary>
     Task<BatchRenameResult> RenameMediaBatchAsync(
         Library library,

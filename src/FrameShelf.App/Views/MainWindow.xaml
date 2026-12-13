@@ -85,7 +85,7 @@
                   Margin="0,0,6,0"
                   Command="{Binding RenameSelectedCommand}"
                   Content="重命名…"
-                  ToolTip="重命名选中的库内文件（F2）；选中多个时，第一个用输入的名称，其余按当前顺序编号为「名称 (2)」「名称 (3)」…" />
+                  ToolTip="重命名选中的库内文件（F2）；选中多个时按当前顺序编号为「名称 (1)」「名称 (2)」…" />
           <Button Margin="0,0,6,0"
                   Command="{Binding MoveSelectedCommand}"
                   Content="移动到…"

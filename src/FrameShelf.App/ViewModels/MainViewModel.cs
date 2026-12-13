@@ -737,9 +737,8 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// Renames the selected library files. A single file keeps the typed name; two or more are
-    /// renamed the way Windows Explorer renames a multi-selection: one name is asked for, the first
-    /// file in display order gets it and the rest get "name (2)", "name (3)" …, each keeping its
-    /// extension.
+    /// renamed the way Windows Explorer renames a multi-selection: one name is asked for and the
+    /// files get "name (1)", "name (2)" … in display order, each keeping its extension.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task RenameSelectedAsync()
@@ -842,9 +841,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Renames several library files with one typed name. The first file in display order gets the
-    /// name and the rest are numbered, so a search result or "全部媒体" is numbered exactly as it
-    /// appears on screen.
+    /// Renames several library files with one typed name. The numbers follow the order the files
+    /// are shown in, so a search result or "全部媒体" is numbered exactly as it appears on screen.
     /// </summary>
     private async Task RenameBatchAsync(
         Library library,
@@ -856,7 +854,7 @@ public partial class MainViewModel : ObservableObject
             : items[0];
 
         var hint =
-            $"新文件名（{items.Count} 个文件将按当前顺序命名为“名称”“名称 (2)”“名称 (3)”…，扩展名各自保持不变）";
+            $"新文件名（{items.Count} 个文件将按当前顺序命名为“名称 (1)”“名称 (2)”“名称 (3)”…，扩展名各自保持不变）";
 
         var name = _dialogs.PromptText(
             "重命名文件",
