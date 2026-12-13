@@ -37,6 +37,13 @@
           <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
           <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
         </DataTrigger>
+        <!-- A row picked for a hand-made group; the thicker border keeps it visible even when it is
+             also the row the preview shows. -->
+        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="BorderThickness" Value="2" />
+          <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+        </DataTrigger>
       </Style.Triggers>
     </Style>
   </Window.Resources>
@@ -94,6 +101,7 @@
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
           </Grid.RowDefinitions>
 
           <!-- Scan controls. They stay over the list, never over the video: the native video window
@@ -270,7 +278,7 @@
                                           BorderBrush="{StaticResource DangerBrush}"
                                           BorderThickness="1"
                                           CornerRadius="5"
-                                          Visibility="{Binding IsVisuallyDifferent, Converter={StaticResource BoolToVisibility}}">
+                                          Visibility="{Binding ShowVisuallyDifferentBadge, Converter={StaticResource BoolToVisibility}}">
                                     <TextBlock FontSize="9"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource DangerBrush}"
@@ -330,6 +338,44 @@
               </StackPanel>
             </Border>
           </Grid>
+
+          <!-- Manual grouping: pick rows with Ctrl / Shift, merge them into one group even when the
+               durations or covers differ, and choose which copy of that group to keep. -->
+          <Border Grid.Row="2"
+                  Padding="10,7"
+                  BorderBrush="{StaticResource BorderBrush}"
+                  BorderThickness="0,1,0,0">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock VerticalAlignment="Center"
+                         FontSize="11"
+                         Foreground="{StaticResource TextMutedBrush}"
+                         Text="{Binding MergeHintText}"
+                         TextTrimming="CharacterEllipsis"
+                         ToolTip="{Binding MergeHintText}" />
+
+              <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Margin="8,0,6,0"
+                        AutomationProperties.AutomationId="MergeSelectedButton"
+                        Command="{Binding MergeSelectedCommand}"
+                        Content="合并所选"
+                        ToolTip="把选中的行合并为一个手动分组（封面或时长不同也可以合并）" />
+                <Button Margin="0,0,6,0"
+                        AutomationProperties.AutomationId="SetKeepButton"
+                        Command="{Binding SetKeepCommand}"
+                        Content="设为保留"
+                        ToolTip="把手动分组里当前预览的视频设为保留项，同组其余成员勾选待移出" />
+                <Button AutomationProperties.AutomationId="DissolveGroupButton"
+                        Command="{Binding DissolveSelectedCommand}"
+                        Content="取消合并"
+                        ToolTip="解散包含所选行的手动分组，恢复自动分组" />
+              </StackPanel>
+            </Grid>
+          </Border>
         </Grid>
       </Border>
 

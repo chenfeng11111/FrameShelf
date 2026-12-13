@@ -74,7 +74,13 @@ public enum DuplicateGroupVisualKind
     /// A video whose picture is unlike that of every other member of its length group (or whose
     /// picture is unknown). It is listed on its own so that nothing disappears from the result.
     /// </summary>
-    SinglePicture
+    SinglePicture,
+
+    /// <summary>
+    /// A group the user merged by hand, usually because the covers differ although the videos are
+    /// copies. It is kept as it is when the tolerance changes and while the window is open.
+    /// </summary>
+    Manual
 }
 
 /// <summary>Videos whose lengths are close enough to be considered possible copies of each other.</summary>

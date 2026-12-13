@@ -149,7 +149,11 @@ public partial class DuplicateVideosDialog : Window
             return;
         }
 
-        viewModel.SelectItem(item);
+        var modifiers = Keyboard.Modifiers;
+        viewModel.HandleRowClick(
+            item,
+            (modifiers & ModifierKeys.Control) == ModifierKeys.Control,
+            (modifiers & ModifierKeys.Shift) == ModifierKeys.Shift);
 
         if (e.ClickCount != 2)
         {

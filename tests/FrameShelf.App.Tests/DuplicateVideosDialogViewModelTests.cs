@@ -301,6 +301,152 @@ public sealed class DuplicateVideosDialogViewModelTests
     }
 
     [Fact]
+    public async Task MergingRowsMakesOneManualGroupOutOfDifferentPictures()
+    {
+        using var fixture = await Fixture.CreateAsync(FourVideos());
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        Assert.Equal(2, viewModel.Groups.Count);
+
+        var seaCopy = Find(viewModel, "sea - copy.mp4");
+        var forest = Find(viewModel, "forest.mp4");
+
+        viewModel.HandleRowClick(seaCopy, control: false, shift: false);
+        viewModel.HandleRowClick(forest, control: true, shift: false);
+
+        Assert.Equal(2, viewModel.SelectedRowCount);
+        Assert.True(viewModel.CanMergeSelection);
+
+        viewModel.MergeSelectedCommand.Execute(null);
+
+        var manual = Assert.Single(viewModel.Groups, group => group.IsManual);
+        Assert.Equal(DuplicateGroupVisualKind.Manual, manual.VisualKind);
+        Assert.Equal(["sea - copy.mp4", "forest.mp4"], manual.Items.Select(item => item.FileName));
+        Assert.Contains("手动合并", manual.HeaderText);
+        Assert.Contains("手动合并", manual.DetailText);
+
+        // The larger file is kept; the other one is checked for removal even though its cover differs.
+        var keep = Assert.Single(manual.Items, item => item.IsSuggestedKeep);
+        Assert.Equal("sea - copy.mp4", keep.FileName);
+        Assert.False(keep.IsChecked);
+
+        var copy = Assert.Single(manual.Items, item => !item.IsSuggestedKeep);
+        Assert.True(copy.IsVisuallyDifferent);
+        Assert.False(copy.ShowVisuallyDifferentBadge);
+        Assert.True(copy.IsChecked);
+
+        // The leftovers of the two picture pairs stay visible, each on its own and without a
+        // "keep" badge: they have no copy left in their group.
+        Assert.Equal(3, viewModel.Groups.Count);
+        var singles = viewModel.Groups.Where(group => group.VisualKind == DuplicateGroupVisualKind.SinglePicture).ToList();
+        Assert.Equal(2, singles.Count);
+        Assert.All(singles, group => Assert.DoesNotContain(group.Items, item => item.IsSuggestedKeep));
+    }
+
+    [Fact]
+    public async Task ChoosingAnotherCopyToKeepSwapsWhichOneIsRemoved()
+    {
+        using var fixture = await Fixture.CreateAsync(FourVideos());
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        viewModel.HandleRowClick(Find(viewModel, "sea - copy.mp4"), control: false, shift: false);
+        viewModel.HandleRowClick(Find(viewModel, "forest.mp4"), control: true, shift: false);
+        viewModel.MergeSelectedCommand.Execute(null);
+
+        var manual = Assert.Single(viewModel.Groups, group => group.IsManual);
+        var other = Assert.Single(manual.Items, item => !item.IsSuggestedKeep);
+
+        viewModel.SelectItem(other);
+        Assert.True(viewModel.CanSetKeepCurrent);
+
+        viewModel.SetKeepCommand.Execute(null);
+
+        manual = Assert.Single(viewModel.Groups, group => group.IsManual);
+        var keep = Assert.Single(manual.Items, item => item.IsSuggestedKeep);
+        var removed = Assert.Single(manual.Items, item => !item.IsSuggestedKeep);
+
+        Assert.Equal("forest.mp4", keep.FileName);
+        Assert.False(keep.IsChecked);
+        Assert.Equal("sea - copy.mp4", removed.FileName);
+        Assert.True(removed.IsChecked);
+        Assert.Equal("forest.mp4", viewModel.CurrentItem!.FileName);
+
+        viewModel.RemoveSelectedCommand.Execute(null);
+        Assert.Equal(["sea - copy.mp4"], viewModel.Result!.Remove.Select(record => record.FileName));
+    }
+
+    [Fact]
+    public async Task DissolvingAManualGroupRestoresTheAutomaticGroups()
+    {
+        using var fixture = await Fixture.CreateAsync(FourVideos());
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        viewModel.HandleRowClick(Find(viewModel, "sea - copy.mp4"), control: false, shift: false);
+        viewModel.HandleRowClick(Find(viewModel, "forest.mp4"), control: true, shift: false);
+        viewModel.MergeSelectedCommand.Execute(null);
+
+        var manual = Assert.Single(viewModel.Groups, group => group.IsManual);
+        viewModel.HandleRowClick(manual.Items[0], control: false, shift: false);
+        Assert.True(viewModel.CanDissolveSelection);
+
+        viewModel.DissolveSelectedCommand.Execute(null);
+
+        Assert.Equal(2, viewModel.Groups.Count);
+        Assert.All(viewModel.Groups, group => Assert.Equal(DuplicateGroupVisualKind.SamePicture, group.VisualKind));
+        Assert.DoesNotContain(viewModel.Groups, group => group.IsManual);
+    }
+
+    [Fact]
+    public async Task AManualGroupSurvivesAToleranceChange()
+    {
+        using var fixture = await Fixture.CreateAsync(FourVideos());
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        viewModel.HandleRowClick(Find(viewModel, "sea - copy.mp4"), control: false, shift: false);
+        viewModel.HandleRowClick(Find(viewModel, "forest.mp4"), control: true, shift: false);
+        viewModel.MergeSelectedCommand.Execute(null);
+
+        // The strict tolerance would not group anything by length, but the hand-made group stays.
+        viewModel.SelectedTolerance = viewModel.ToleranceOptions[0];
+
+        var manual = Assert.Single(viewModel.Groups, group => group.IsManual);
+        Assert.Equal(2, manual.Items.Count);
+    }
+
+    [Fact]
+    public async Task SelectionSupportsCtrlAndShiftLikeTheBrowser()
+    {
+        using var fixture = await Fixture.CreateAsync(FourVideos());
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        var rows = viewModel.Groups.SelectMany(group => group.Items).ToList();
+
+        viewModel.HandleRowClick(rows[0], control: false, shift: false);
+        Assert.Equal(1, viewModel.SelectedRowCount);
+
+        viewModel.HandleRowClick(rows[2], control: true, shift: false);
+        Assert.Equal(2, viewModel.SelectedRowCount);
+
+        viewModel.HandleRowClick(rows[3], control: false, shift: true);
+
+        // Shift replaces the selection with the range from the anchor, like the browser does.
+        Assert.Equal(2, viewModel.SelectedRowCount);
+        Assert.True(rows[2].IsSelected);
+        Assert.True(rows[3].IsSelected);
+        Assert.False(rows[0].IsSelected);
+
+        // A plain click replaces the whole selection.
+        viewModel.HandleRowClick(rows[1], control: false, shift: false);
+        Assert.Equal(1, viewModel.SelectedRowCount);
+        Assert.True(rows[1].IsSelected);
+    }
+
+    [Fact]
     public async Task ThePreviewPanelHidesTheMarkerStrip()
     {
         using var fixture = await Fixture.CreateAsync(
@@ -329,6 +475,18 @@ public sealed class DuplicateVideosDialogViewModelTests
         Assert.Contains("查重失败", viewModel.EmptyMessage);
         Assert.Contains("数据库损坏", viewModel.DetailText);
     }
+
+    private static DuplicateItemViewModel Find(DuplicateVideosDialogViewModel viewModel, string fileName) =>
+        viewModel.Groups.SelectMany(group => group.Items).Single(item => item.FileName == fileName);
+
+    /// <summary>Four videos of about the same length: two copies of the sea clip and two of the forest clip.</summary>
+    private static DuplicateCandidate[] FourVideos() =>
+    [
+        Candidate(1, "sea.mp4", 10_000, size: 900, hash: 0UL),
+        Candidate(2, "sea - copy.mp4", 10_100, size: 800, hash: 0UL),
+        Candidate(3, "forest.mp4", 10_200, size: 700, hash: ulong.MaxValue),
+        Candidate(4, "forest - copy.mp4", 10_300, size: 600, hash: ulong.MaxValue)
+    ];
 
     private static DuplicateCandidate Candidate(
         long id,

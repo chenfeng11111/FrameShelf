@@ -18,20 +18,24 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
     private readonly DuplicateCandidate _candidate;
     private readonly DuplicateCandidate? _suggestedKeep;
     private readonly bool _isAlone;
+    private readonly bool _isManualGroup;
 
     /// <summary>
     /// Creates the row of a candidate. <paramref name="keep"/> is the member of its picture cluster
     /// the dialog suggests keeping, or null when the candidate matched no other picture and is listed
-    /// on its own.
+    /// on its own. <paramref name="isManualGroup"/> marks a group the user merged by hand: its copies
+    /// are checked even when their covers differ, because the user already decided they are copies.
     /// </summary>
     public DuplicateItemViewModel(
         DuplicateCandidate candidate,
         DuplicateCandidate? keep,
-        bool isAlone = false)
+        bool isAlone = false,
+        bool isManualGroup = false)
     {
         _candidate = candidate ?? throw new ArgumentNullException(nameof(candidate));
         _suggestedKeep = keep;
         _isAlone = isAlone;
+        _isManualGroup = isManualGroup;
 
         if (!isAlone && keep is not null
             && candidate.VisualHash is { } hash && keep.VisualHash is { } keepHash)
@@ -43,8 +47,11 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
         // videos of the same length that show something else are exactly the false positive the
         // visual comparison is meant to keep out of the removal set. Without a picture to judge, the
         // duration-only behaviour is kept. A candidate that matches no other picture is never
-        // checked: there is no copy to remove.
-        _isChecked = !isAlone && !candidate.IsSuggestedKeep && !IsVisuallyDifferent;
+        // checked: there is no copy to remove. A hand-made group is the user's decision, so its
+        // copies stay checked even when their covers differ.
+        _isChecked = !isAlone
+            && !candidate.IsSuggestedKeep
+            && (isManualGroup || !IsVisuallyDifferent);
     }
 
     public MediaRecord Record => _candidate.Record;
@@ -97,6 +104,12 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
     public bool IsVisuallyDifferent =>
         ImageSimilarityPercent is { } percent
         && percent < ThumbnailFingerprint.SimilarityThresholdPercent;
+
+    /// <summary>
+    /// Whether the red "picture differs" badge is shown. A hand-made group hides it: the user merged
+    /// those videos knowing that their covers do not match.
+    /// </summary>
+    public bool ShowVisuallyDifferentBadge => !_isManualGroup && IsVisuallyDifferent;
 
     /// <summary>Line shown for the picture of a copy; the suggested copy itself is the reference.</summary>
     public string ImageSimilarityText
@@ -172,6 +185,10 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
     /// <summary>True for the row the preview panel currently shows.</summary>
     [ObservableProperty]
     private bool _isCurrent;
+
+    /// <summary>True while the row is part of the multi-selection used to merge groups by hand.</summary>
+    [ObservableProperty]
+    private bool _isSelected;
 
     partial void OnThumbnailChanged(ImageSource? value) => OnPropertyChanged(nameof(HasThumbnail));
 

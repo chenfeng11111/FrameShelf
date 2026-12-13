@@ -22,19 +22,22 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
 
         VisualKind = group.VisualKind;
         IsAlone = group.VisualKind == DuplicateGroupVisualKind.SinglePicture;
+        IsManual = group.VisualKind == DuplicateGroupVisualKind.Manual;
 
         var keep = IsAlone
             ? null
             : group.Items.FirstOrDefault(item => item.IsSuggestedKeep) ?? group.Items[0];
 
         Items = group.Items
-            .Select(candidate => new DuplicateItemViewModel(candidate, keep, IsAlone))
+            .Select(candidate => new DuplicateItemViewModel(candidate, keep, IsAlone, IsManual))
             .ToList();
 
         var length = FormatHelpers.FormatDuration(TimeSpan.FromMilliseconds(group.AnchorMs));
         HeaderText = IsAlone
             ? $"{length} · 1 个"
-            : $"{length}（{DescribeTolerance(toleranceMs)}）· {Items.Count} 个";
+            : IsManual
+                ? $"{length} · 手动合并 · {Items.Count} 个"
+                : $"{length}（{DescribeTolerance(toleranceMs)}）· {Items.Count} 个";
 
         DetailText = DescribeDetail(group, picturesCompared);
         AnchorMs = group.AnchorMs;
@@ -58,12 +61,20 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
     /// <summary>True for a video that matched no other picture and is therefore listed on its own.</summary>
     public bool IsAlone { get; }
 
+    /// <summary>True for a group the user merged by hand; its keep can be chosen freely.</summary>
+    public bool IsManual { get; }
+
     /// <summary>Groups are expanded when the window opens, so the thumbnails are the first thing seen.</summary>
     [ObservableProperty]
     private bool _isExpanded = true;
 
     private string DescribeDetail(DuplicateGroup group, bool picturesCompared)
     {
+        if (VisualKind == DuplicateGroupVisualKind.Manual)
+        {
+            return $"手动合并 · {DescribeDelta(group.MaxDeltaMs)}";
+        }
+
         if (VisualKind == DuplicateGroupVisualKind.SamePicture)
         {
             return $"{DescribeDelta(group.MaxDeltaMs)} · 画面一致";

@@ -46,6 +46,12 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     private bool _disposed;
     private bool _ready;
 
+    /// <summary>Groups the user merged by hand; they override the automatic grouping until dissolved.</summary>
+    private readonly List<ManualGroup> _manualGroups = [];
+
+    /// <summary>The row a Shift range starts from, the last one clicked without Ctrl.</summary>
+    private DuplicateItemViewModel? _selectionAnchor;
+
     /// <summary>Creates the dialog state and starts the first scan.</summary>
     /// <param name="library">The open library, used to resolve the paths of the videos.</param>
     /// <param name="folder">Library-relative folder selected in the tree.</param>
@@ -167,6 +173,33 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
     public bool CanRevealCurrent => CurrentItem is not null;
 
+    /// <summary>Rows selected with Ctrl / Shift, the candidates of the next manual merge.</summary>
+    public int SelectedRowCount => SelectedRows.Count;
+
+    public string MergeHintText => SelectedRowCount == 0
+        ? "Ctrl / Shift 点击可多选行，再点「合并所选」；合并后可用「设为保留」指定保留项"
+        : $"已选 {SelectedRowCount} 行";
+
+    /// <summary>At least two rows are needed to build a group out of them.</summary>
+    public bool CanMergeSelection => !IsScanning && SelectedRowCount >= 2;
+
+    /// <summary>True when at least one selected row belongs to a hand-made group.</summary>
+    public bool CanDissolveSelection =>
+        !IsScanning && Groups.Any(group => group.IsManual && group.Items.Any(item => item.IsSelected));
+
+    /// <summary>
+    /// True when the row shown in the preview can become the kept copy of its hand-made group. Only
+    /// hand-made groups allow that: an automatic group keeps the largest file as its suggestion.
+    /// </summary>
+    public bool CanSetKeepCurrent =>
+        !IsScanning
+        && CurrentItem is { } item
+        && FindManualGroup(item.Id) is { } manual
+        && manual.KeepId != item.Id;
+
+    private List<DuplicateItemViewModel> SelectedRows =>
+        Groups.SelectMany(group => group.Items).Where(item => item.IsSelected).ToList();
+
     /// <summary>Waits for the scan that was started when the dialog was created (used by tests).</summary>
     public Task WaitForScanAsync() => _scanRun;
 
@@ -238,6 +271,148 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         SelectItem(items[target]);
         return true;
     }
+
+    /// <summary>
+    /// Handles a click on a row: the preview always follows the clicked row, and Ctrl / Shift build
+    /// the multi-selection the manual merge works on, the same way the browser selects cards.
+    /// </summary>
+    public void HandleRowClick(DuplicateItemViewModel item, bool control, bool shift)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        var rows = Groups.SelectMany(group => group.Items).ToList();
+
+        if (!rows.Contains(item))
+        {
+            return;
+        }
+
+        if (shift && _selectionAnchor is { } anchor && rows.Contains(anchor))
+        {
+            if (!control)
+            {
+                foreach (var row in rows)
+                {
+                    row.IsSelected = false;
+                }
+            }
+
+            var start = rows.IndexOf(anchor);
+            var end = rows.IndexOf(item);
+
+            if (start > end)
+            {
+                (start, end) = (end, start);
+            }
+
+            for (var index = start; index <= end; index++)
+            {
+                rows[index].IsSelected = true;
+            }
+        }
+        else if (control)
+        {
+            item.IsSelected = !item.IsSelected;
+            _selectionAnchor = item;
+        }
+        else
+        {
+            foreach (var row in rows)
+            {
+                row.IsSelected = false;
+            }
+
+            item.IsSelected = true;
+            _selectionAnchor = item;
+        }
+
+        SelectItem(item);
+        NotifySelectionState();
+    }
+
+    /// <summary>Merges the selected rows into one hand-made group, regardless of their durations.</summary>
+    [RelayCommand(CanExecute = nameof(CanMergeSelection))]
+    private void MergeSelected()
+    {
+        var selected = SelectedRows;
+
+        if (selected.Count < 2)
+        {
+            return;
+        }
+
+        var ids = selected.Select(item => item.Id).Distinct().ToList();
+
+        // Extending an existing hand-made group keeps the copy the user already chose there.
+        var existing = _manualGroups.FirstOrDefault(group => ids.All(group.MediaIds.Contains));
+        var previousKeep = existing?.KeepId;
+
+        foreach (var manual in _manualGroups)
+        {
+            manual.MediaIds.RemoveAll(ids.Contains);
+        }
+
+        _manualGroups.RemoveAll(manual => manual.MediaIds.Count < 2);
+
+        var target = existing is not null && _manualGroups.Contains(existing) ? existing : new ManualGroup();
+
+        if (!_manualGroups.Contains(target))
+        {
+            _manualGroups.Add(target);
+        }
+
+        foreach (var id in ids)
+        {
+            if (!target.MediaIds.Contains(id))
+            {
+                target.MediaIds.Add(id);
+            }
+        }
+
+        // 0 means "no choice yet": the rebuild then proposes the largest file of the group.
+        target.KeepId = previousKeep is { } keep && ids.Contains(keep) ? keep : 0;
+
+        RebuildGroups();
+
+        var kept = Groups
+            .SelectMany(group => group.Items)
+            .FirstOrDefault(item => item.Id == target.KeepId);
+
+        SelectItem(kept ?? Groups.FirstOrDefault()?.Items.FirstOrDefault());
+        NotifySelectionState();
+    }
+
+    /// <summary>Dissolves every hand-made group that contains a selected row.</summary>
+    [RelayCommand(CanExecute = nameof(CanDissolveSelection))]
+    private void DissolveSelected()
+    {
+        var ids = SelectedRows.Select(item => item.Id).ToHashSet();
+
+        if (ids.Count == 0 || _manualGroups.RemoveAll(group => group.MediaIds.Any(ids.Contains)) == 0)
+        {
+            return;
+        }
+
+        RebuildGroups();
+        NotifySelectionState();
+    }
+
+    /// <summary>Makes the row shown in the preview the kept copy of its hand-made group.</summary>
+    [RelayCommand(CanExecute = nameof(CanSetKeepCurrent))]
+    private void SetKeep()
+    {
+        if (CurrentItem is not { } item || FindManualGroup(item.Id) is not { } manual)
+        {
+            return;
+        }
+
+        manual.KeepId = item.Id;
+        RebuildGroups(selectId: item.Id);
+        NotifySelectionState();
+    }
+
+    private ManualGroup? FindManualGroup(long mediaId) =>
+        _manualGroups.FirstOrDefault(group => group.MediaIds.Contains(mediaId));
 
     [RelayCommand]
     private void SelectAllButKeep()
@@ -494,16 +669,20 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
         OnPropertyChanged(nameof(HasGroups));
         OnPropertyChanged(nameof(HasDetailText));
+        _selectionAnchor = null;
         SelectItem(null);
         UpdateSelectionSummary();
+        NotifySelectionState();
         UpdateEmptyState();
     }
 
     /// <summary>
-    /// Rebuilds the groups from the candidates of the last scan. Called after a scan finished and
-    /// whenever the tolerance changes, which keeps the disk out of the loop for the latter.
+    /// Rebuilds the groups from the candidates of the last scan and the hand-made groups. Called after
+    /// a scan finished, whenever the tolerance changes, and after every manual merge; only the last
+    /// case needs the disk-free regrouping.
     /// </summary>
-    private void RebuildGroups()
+    /// <param name="selectId">Row to show in the preview afterwards, or null for the first row.</param>
+    private void RebuildGroups(long? selectId = null)
     {
         foreach (var item in Groups.SelectMany(group => group.Items))
         {
@@ -512,14 +691,17 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
         // When the pictures were compared, the length groups are split by picture: two different
         // clips with the same length become two groups, and a clip that matches nothing is listed
-        // alone so it does not disappear from the result.
+        // alone so it does not disappear from the result. Hand-made groups override all of that.
         var picturesCompared = _result?.ComparedThumbnails ?? CompareThumbnails;
-        var groups = DuplicateScanRules.Group(
+        var automaticGroups = DuplicateScanRules.Group(
             _candidates,
             SelectedTolerance.ToleranceMs,
             picturesCompared);
 
+        var groups = ApplyManualGroups(automaticGroups);
+
         Groups.Clear();
+        _selectionAnchor = null;
 
         foreach (var group in groups)
         {
@@ -539,8 +721,120 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         OnPropertyChanged(nameof(HasGroups));
         UpdateEmptyState();
         UpdateSelectionSummary();
+        NotifySelectionState();
 
-        SelectItem(Groups.FirstOrDefault()?.Items.FirstOrDefault());
+        var selected = selectId is { } id
+            ? Groups.SelectMany(group => group.Items).FirstOrDefault(item => item.Id == id)
+            : null;
+
+        SelectItem(selected ?? Groups.FirstOrDefault()?.Items.FirstOrDefault());
+    }
+
+    /// <summary>
+    /// Puts the hand-made groups in front of the automatic ones and removes their members from the
+    /// automatic groups they came from. Ids that are no longer part of the scan (the folder changed)
+    /// are dropped, and a group that falls below two members disappears. The kept copy of a hand-made
+    /// group is the one the user chose, or the largest file when nothing was chosen yet.
+    /// </summary>
+    private List<DuplicateGroup> ApplyManualGroups(IReadOnlyList<DuplicateGroup> automaticGroups)
+    {
+        if (_manualGroups.Count == 0)
+        {
+            return [.. automaticGroups];
+        }
+
+        var candidatesById = _candidates.ToDictionary(candidate => candidate.Record.Id);
+
+        foreach (var manual in _manualGroups)
+        {
+            manual.MediaIds.RemoveAll(id => !candidatesById.ContainsKey(id));
+        }
+
+        _manualGroups.RemoveAll(manual => manual.MediaIds.Count < 2);
+
+        var claimed = new HashSet<long>();
+        var groups = new List<DuplicateGroup>();
+
+        foreach (var manual in _manualGroups)
+        {
+            var items = manual.MediaIds
+                .Distinct()
+                .Select(id => candidatesById[id])
+                .OrderBy(candidate => candidate.DurationMs)
+                .ThenBy(candidate => candidate.Record.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (items.Count < 2)
+            {
+                continue;
+            }
+
+            var keep = items.FirstOrDefault(candidate => candidate.Record.Id == manual.KeepId)
+                ?? DuplicateScanRules.PickSuggestedKeep(items);
+
+            foreach (var candidate in items)
+            {
+                candidate.IsSuggestedKeep = ReferenceEquals(candidate, keep);
+            }
+
+            manual.KeepId = keep.Record.Id;
+            claimed.UnionWith(items.Select(candidate => candidate.Record.Id));
+
+            groups.Add(new DuplicateGroup
+            {
+                Items = items,
+                VisualKind = DuplicateGroupVisualKind.Manual
+            });
+        }
+
+        foreach (var group in automaticGroups)
+        {
+            var remaining = group.Items
+                .Where(candidate => !claimed.Contains(candidate.Record.Id))
+                .ToList();
+
+            if (remaining.Count == 0)
+            {
+                continue;
+            }
+
+            if (remaining.Count == group.Items.Count)
+            {
+                groups.Add(group);
+                continue;
+            }
+
+            // The group lost members to a hand-made group: re-pick its kept copy among the rest.
+            if (remaining.Count == 1)
+            {
+                // A single leftover has no copy left in its group, so it is not a "keep" candidate.
+                remaining[0].IsSuggestedKeep = false;
+
+                groups.Add(new DuplicateGroup
+                {
+                    Items = remaining,
+                    VisualKind = DuplicateGroupVisualKind.SinglePicture
+                });
+
+                continue;
+            }
+
+            var keep = remaining.FirstOrDefault(candidate => candidate.IsSuggestedKeep)
+                ?? DuplicateScanRules.PickSuggestedKeep(remaining);
+
+            foreach (var candidate in remaining)
+            {
+                candidate.IsSuggestedKeep = ReferenceEquals(candidate, keep);
+            }
+
+            groups.Add(new DuplicateGroup
+            {
+                Items = remaining,
+                VisualKind = group.VisualKind
+            });
+        }
+
+        return groups;
     }
 
     private void UpdateSummary()
@@ -647,6 +941,21 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         RevealCommand.NotifyCanExecuteChanged();
         OpenExternalCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanCancelScan));
+        NotifySelectionState();
+    }
+
+    /// <summary>Refreshes the texts and the availability of the manual grouping commands.</summary>
+    private void NotifySelectionState()
+    {
+        OnPropertyChanged(nameof(SelectedRowCount));
+        OnPropertyChanged(nameof(MergeHintText));
+        OnPropertyChanged(nameof(CanMergeSelection));
+        OnPropertyChanged(nameof(CanDissolveSelection));
+        OnPropertyChanged(nameof(CanSetKeepCurrent));
+
+        MergeSelectedCommand.NotifyCanExecuteChanged();
+        DissolveSelectedCommand.NotifyCanExecuteChanged();
+        SetKeepCommand.NotifyCanExecuteChanged();
     }
 
     private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -707,5 +1016,14 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         OnPropertyChanged(nameof(CanRemoveSelection));
         UpdateCommandStates();
         UpdateEmptyState();
+    }
+
+    /// <summary>A group the user merged by hand, kept by media id so it survives a rescan.</summary>
+    private sealed class ManualGroup
+    {
+        public List<long> MediaIds { get; } = [];
+
+        /// <summary>Id of the copy to keep; 0 means "not chosen yet", the rebuild proposes one.</summary>
+        public long KeepId { get; set; }
     }
 }
