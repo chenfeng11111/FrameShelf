@@ -242,12 +242,10 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     [RelayCommand]
     private void SelectAllButKeep()
     {
-        foreach (var group in Groups)
+        foreach (var item in Groups.SelectMany(group => group.Items))
         {
-            foreach (var item in group.Items)
-            {
-                item.IsChecked = !item.IsSuggestedKeep;
-            }
+            // A video without a matching picture has no copy to remove.
+            item.IsChecked = !item.IsAlone && !item.IsSuggestedKeep;
         }
     }
 
@@ -512,13 +510,23 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             item.PropertyChanged -= OnItemPropertyChanged;
         }
 
-        var groups = DuplicateScanRules.GroupByDuration(_candidates, SelectedTolerance.ToleranceMs);
+        // When the pictures were compared, the length groups are split by picture: two different
+        // clips with the same length become two groups, and a clip that matches nothing is listed
+        // alone so it does not disappear from the result.
+        var picturesCompared = _result?.ComparedThumbnails ?? CompareThumbnails;
+        var groups = DuplicateScanRules.Group(
+            _candidates,
+            SelectedTolerance.ToleranceMs,
+            picturesCompared);
 
         Groups.Clear();
 
         foreach (var group in groups)
         {
-            var viewModel = new DuplicateGroupViewModel(group, SelectedTolerance.ToleranceMs);
+            var viewModel = new DuplicateGroupViewModel(
+                group,
+                SelectedTolerance.ToleranceMs,
+                picturesCompared);
 
             foreach (var item in viewModel.Items)
             {
@@ -542,7 +550,9 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             return;
         }
 
-        var duplicated = Groups.Sum(group => group.Items.Count);
+        var duplicateGroups = Groups.Where(group => group.Items.Count >= 2).ToList();
+        var duplicated = duplicateGroups.Sum(group => group.Items.Count);
+        var alone = Groups.Count - duplicateGroups.Count;
 
         var visual = _result.ComparedThumbnails
             ? _result.FingerprintMissingCount > 0
@@ -550,9 +560,11 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
                 : $" · 画面比对 {_result.FingerprintedCount} 个"
             : string.Empty;
 
+        var aloneText = alone > 0 ? $" · 画面不同 {alone} 个" : string.Empty;
+
         SummaryText = _result.VideoCount == 0
             ? "这个文件夹里没有视频。"
-            : $"视频 {_result.VideoCount} 个 · 已比对 {_result.ComparedCount} 个 · 疑似重复 {Groups.Count} 组（{duplicated} 个视频）{visual}";
+            : $"视频 {_result.VideoCount} 个 · 已比对 {_result.ComparedCount} 个 · 疑似重复 {duplicateGroups.Count} 组（{duplicated} 个视频）{aloneText}{visual}";
 
         var skipped = new List<string>();
 

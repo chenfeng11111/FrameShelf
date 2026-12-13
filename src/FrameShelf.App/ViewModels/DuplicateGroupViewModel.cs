@@ -6,54 +6,40 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One group of the duplicate dialog: the videos whose lengths are within the tolerance, with the
-/// header that says how long they are and how far apart they are.
+/// One group of the duplicate dialog: the videos whose lengths and, when they were compared, whose
+/// pictures match. A length group that holds two different clips is split into one group per picture,
+/// and a video whose picture matches nothing is shown as a group of its own.
 /// </summary>
 public sealed partial class DuplicateGroupViewModel : ObservableObject
 {
-    /// <summary>Builds the rows of a group; <paramref name="toleranceMs"/> is only used in the texts.</summary>
-    public DuplicateGroupViewModel(DuplicateGroup group, long toleranceMs)
+    /// <summary>
+    /// Builds the rows of a group; <paramref name="toleranceMs"/> is only used in the texts and
+    /// <paramref name="picturesCompared"/> tells whether the scan asked for the picture comparison.
+    /// </summary>
+    public DuplicateGroupViewModel(DuplicateGroup group, long toleranceMs, bool picturesCompared)
     {
         ArgumentNullException.ThrowIfNull(group);
 
-        var keep = group.Items.FirstOrDefault(item => item.IsSuggestedKeep) ?? group.Items[0];
+        VisualKind = group.VisualKind;
+        IsAlone = group.VisualKind == DuplicateGroupVisualKind.SinglePicture;
+
+        var keep = IsAlone
+            ? null
+            : group.Items.FirstOrDefault(item => item.IsSuggestedKeep) ?? group.Items[0];
 
         Items = group.Items
-            .Select(candidate => new DuplicateItemViewModel(candidate, keep))
+            .Select(candidate => new DuplicateItemViewModel(candidate, keep, IsAlone))
             .ToList();
 
         var length = FormatHelpers.FormatDuration(TimeSpan.FromMilliseconds(group.AnchorMs));
-        HeaderText = $"{length}（{DescribeTolerance(toleranceMs)}）· {Items.Count} 个";
+        HeaderText = IsAlone
+            ? $"{length} · 1 个"
+            : $"{length}（{DescribeTolerance(toleranceMs)}）· {Items.Count} 个";
 
-        var knownPictures = Items.Count(item => item.ImageSimilarityPercent is not null);
-        var differentPictures = Items.Count(item => item.IsVisuallyDifferent);
-
-        var parts = new List<string>
-        {
-            group.MaxDeltaMs == 0
-                ? "时长完全相同"
-                : string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"最大差 {group.MaxDeltaMs / 1000.0:0.0#} 秒")
-        };
-
-        if (differentPictures > 0)
-        {
-            parts.Add($"{differentPictures} 个画面不同");
-        }
-        else if (knownPictures == Items.Count)
-        {
-            parts.Add("画面一致");
-        }
-        else if (knownPictures > 0)
-        {
-            parts.Add("画面部分未知");
-        }
-
-        DetailText = string.Join(" · ", parts);
+        DetailText = DescribeDetail(group, picturesCompared);
         AnchorMs = group.AnchorMs;
 
-        // Every row shows its checkbox, so the preview of the group opens on its first row.
+        // The preview of the group opens on its first row.
         Items[0].IsCurrent = true;
     }
 
@@ -66,9 +52,46 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
 
     public IReadOnlyList<DuplicateItemViewModel> Items { get; }
 
+    /// <summary>How the pictures of the members relate; drives the texts and the default checks.</summary>
+    public DuplicateGroupVisualKind VisualKind { get; }
+
+    /// <summary>True for a video that matched no other picture and is therefore listed on its own.</summary>
+    public bool IsAlone { get; }
+
     /// <summary>Groups are expanded when the window opens, so the thumbnails are the first thing seen.</summary>
     [ObservableProperty]
     private bool _isExpanded = true;
+
+    private string DescribeDetail(DuplicateGroup group, bool picturesCompared)
+    {
+        if (VisualKind == DuplicateGroupVisualKind.SamePicture)
+        {
+            return $"{DescribeDelta(group.MaxDeltaMs)} · 画面一致";
+        }
+
+        if (VisualKind == DuplicateGroupVisualKind.SinglePicture)
+        {
+            return group.Items[0].VisualHash is null
+                ? "没有可比对的缩略图"
+                : "画面与同长度的视频不同 · 未找到重复";
+        }
+
+        // The length group was not split: either the picture comparison was turned off, or none of
+        // its members had a thumbnail. Only the second case is worth pointing out.
+        var parts = new List<string> { DescribeDelta(group.MaxDeltaMs) };
+
+        if (picturesCompared && group.Items.All(item => item.VisualHash is null))
+        {
+            parts.Add("画面未知");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string DescribeDelta(long maxDeltaMs) =>
+        maxDeltaMs == 0
+            ? "时长完全相同"
+            : string.Create(CultureInfo.InvariantCulture, $"最大差 {maxDeltaMs / 1000.0:0.0#} 秒");
 
     private static string DescribeTolerance(long toleranceMs) =>
         toleranceMs <= 0

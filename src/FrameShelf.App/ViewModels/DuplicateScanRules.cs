@@ -1,4 +1,5 @@
 using FrameShelf.App.Models;
+using FrameShelf.App.Services;
 
 namespace FrameShelf.App.ViewModels;
 
@@ -183,12 +184,125 @@ public static class DuplicateScanRules
     }
 
     /// <summary>
+    /// Groups the candidates by length and, when the pictures were compared, splits every length
+    /// group into the pictures that actually match each other. Two different clips that happen to
+    /// have the same length therefore end up in two groups instead of one, and a video whose picture
+    /// matches nothing is listed on its own (<see cref="DuplicateGroupVisualKind.SinglePicture"/>)
+    /// instead of disappearing.
+    /// </summary>
+    public static IReadOnlyList<DuplicateGroup> Group(
+        IEnumerable<DuplicateCandidate> candidates,
+        long toleranceMs,
+        bool comparePictures)
+    {
+        var durationGroups = GroupByDuration(candidates, toleranceMs);
+
+        if (!comparePictures)
+        {
+            return durationGroups;
+        }
+
+        var groups = new List<DuplicateGroup>();
+
+        foreach (var group in durationGroups)
+        {
+            groups.AddRange(SplitByPicture(group));
+        }
+
+        return groups;
+    }
+
+    /// <summary>
+    /// Splits one length group into picture clusters. The first member of a cluster is its anchor and
+    /// only a video whose fingerprint is similar to that anchor joins it, so a chain of "each looks a
+    /// bit like the next one" does not merge different scenes into one cluster. Members without a
+    /// fingerprint cannot be compared and are listed alone. A length group in which nothing could be
+    /// hashed is returned unchanged, so turning the picture comparison on never hides duration
+    /// duplicates when no thumbnail is available at all.
+    /// </summary>
+    public static IReadOnlyList<DuplicateGroup> SplitByPicture(DuplicateGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+
+        if (group.Items.Count < 2 || group.Items.All(item => item.VisualHash is null))
+        {
+            return [group];
+        }
+
+        foreach (var item in group.Items)
+        {
+            item.IsSuggestedKeep = false;
+        }
+
+        var clusters = new List<List<DuplicateCandidate>>();
+        var unknown = new List<DuplicateCandidate>();
+
+        foreach (var item in group.Items)
+        {
+            if (item.VisualHash is not { } hash)
+            {
+                unknown.Add(item);
+                continue;
+            }
+
+            var cluster = clusters.FirstOrDefault(candidate =>
+                ThumbnailFingerprint.IsSimilar(candidate[0].VisualHash!.Value, hash));
+
+            if (cluster is null)
+            {
+                clusters.Add([item]);
+            }
+            else
+            {
+                cluster.Add(item);
+            }
+        }
+
+        var groups = new List<DuplicateGroup>();
+
+        // Pairs (the actual copies) come first, the unmatched single pictures after them.
+        foreach (var cluster in clusters.OrderByDescending(cluster => cluster.Count))
+        {
+            if (cluster.Count >= 2)
+            {
+                PickSuggestedKeep(cluster).IsSuggestedKeep = true;
+
+                groups.Add(new DuplicateGroup
+                {
+                    Items = cluster,
+                    VisualKind = DuplicateGroupVisualKind.SamePicture
+                });
+            }
+            else
+            {
+                groups.Add(new DuplicateGroup
+                {
+                    Items = cluster,
+                    VisualKind = DuplicateGroupVisualKind.SinglePicture
+                });
+            }
+        }
+
+        foreach (var item in unknown)
+        {
+            groups.Add(new DuplicateGroup
+            {
+                Items = [item],
+                VisualKind = DuplicateGroupVisualKind.SinglePicture
+            });
+        }
+
+        return groups;
+    }
+
+    /// <summary>
     /// Builds the candidates of a result and re-groups them with another tolerance, without touching
     /// the disk. Used when the user changes the tolerance of an open dialog.
     /// </summary>
     public static IReadOnlyList<DuplicateGroup> Regroup(
         IEnumerable<VideoDurationEntry> entries,
         long toleranceMs,
+        bool comparePictures,
         out IReadOnlyList<DuplicateCandidate> candidates)
     {
         ArgumentNullException.ThrowIfNull(entries);
@@ -206,6 +320,6 @@ public static class DuplicateScanRules
             .ToList();
 
         candidates = built;
-        return GroupByDuration(built, toleranceMs);
+        return Group(built, toleranceMs, comparePictures);
     }
 }

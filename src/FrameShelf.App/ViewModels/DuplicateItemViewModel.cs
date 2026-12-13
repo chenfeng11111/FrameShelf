@@ -16,15 +16,25 @@ namespace FrameShelf.App.ViewModels;
 public sealed partial class DuplicateItemViewModel : ObservableObject
 {
     private readonly DuplicateCandidate _candidate;
-    private readonly DuplicateCandidate _suggestedKeep;
+    private readonly DuplicateCandidate? _suggestedKeep;
+    private readonly bool _isAlone;
 
-    /// <summary>Creates the row of a candidate that belongs to <paramref name="keep"/>'s group.</summary>
-    public DuplicateItemViewModel(DuplicateCandidate candidate, DuplicateCandidate keep)
+    /// <summary>
+    /// Creates the row of a candidate. <paramref name="keep"/> is the member of its picture cluster
+    /// the dialog suggests keeping, or null when the candidate matched no other picture and is listed
+    /// on its own.
+    /// </summary>
+    public DuplicateItemViewModel(
+        DuplicateCandidate candidate,
+        DuplicateCandidate? keep,
+        bool isAlone = false)
     {
         _candidate = candidate ?? throw new ArgumentNullException(nameof(candidate));
-        _suggestedKeep = keep ?? throw new ArgumentNullException(nameof(keep));
+        _suggestedKeep = keep;
+        _isAlone = isAlone;
 
-        if (candidate.VisualHash is { } hash && keep.VisualHash is { } keepHash)
+        if (!isAlone && keep is not null
+            && candidate.VisualHash is { } hash && keep.VisualHash is { } keepHash)
         {
             ImageSimilarityPercent = ThumbnailFingerprint.SimilarityPercent(hash, keepHash);
         }
@@ -32,8 +42,9 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
         // Everything but the suggested copy starts checked, unless the pictures clearly differ: two
         // videos of the same length that show something else are exactly the false positive the
         // visual comparison is meant to keep out of the removal set. Without a picture to judge, the
-        // duration-only behaviour is kept.
-        _isChecked = !candidate.IsSuggestedKeep && !IsVisuallyDifferent;
+        // duration-only behaviour is kept. A candidate that matches no other picture is never
+        // checked: there is no copy to remove.
+        _isChecked = !isAlone && !candidate.IsSuggestedKeep && !IsVisuallyDifferent;
     }
 
     public MediaRecord Record => _candidate.Record;
@@ -66,6 +77,9 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 
     public bool IsSuggestedKeep => _candidate.IsSuggestedKeep;
 
+    /// <summary>True when this video matched no other picture and is listed on its own.</summary>
+    public bool IsAlone => _isAlone;
+
     public string SuggestedText => IsSuggestedKeep ? "建议保留" : string.Empty;
 
     /// <summary>
@@ -89,6 +103,13 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
     {
         get
         {
+            if (IsAlone)
+            {
+                return _candidate.VisualHash is null
+                    ? "画面未知 · 未找到相似画面"
+                    : "画面与同长度的视频不同";
+            }
+
             if (IsSuggestedKeep)
             {
                 return string.Empty;
@@ -109,6 +130,16 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
     {
         get
         {
+            if (IsAlone)
+            {
+                return "无重复";
+            }
+
+            if (_suggestedKeep is null)
+            {
+                return string.Empty;
+            }
+
             if (IsSuggestedKeep)
             {
                 return "组内最大 · 建议保留";

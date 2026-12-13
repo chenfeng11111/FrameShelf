@@ -94,7 +94,11 @@ public sealed class DuplicateScanService : IDuplicateScanService
         // in-memory step, so the window can keep showing the progress until it is done.
         progress?.Report(new DuplicateScanProgress(DuplicateScanStage.Grouping, 0, 0));
 
-        var groups = DuplicateScanRules.Regroup(comparable, options.ToleranceMs, out var candidates);
+        var groups = DuplicateScanRules.Regroup(
+            comparable,
+            options.ToleranceMs,
+            options.CompareThumbnails,
+            out var candidates);
 
         return new DuplicateScanResult
         {

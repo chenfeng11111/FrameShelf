@@ -188,24 +188,35 @@ public sealed class DuplicateVideosDialogViewModelTests
         using var viewModel = fixture.CreateViewModel();
         await viewModel.WaitForScanAsync();
 
-        var group = Assert.Single(viewModel.Groups);
-        var keep = group.Items.Single(item => item.IsSuggestedKeep);
-        var copy = group.Items.Single(item => item.FileName == "copy.mp4");
-        var other = group.Items.Single(item => item.FileName == "other-scene.mp4");
+        // The length group is split by picture: the copy pair and the lone different clip.
+        Assert.Equal(2, viewModel.Groups.Count);
+
+        var pair = viewModel.Groups[0];
+        var lone = viewModel.Groups[1];
+
+        Assert.Equal(DuplicateGroupVisualKind.SamePicture, pair.VisualKind);
+        Assert.Contains("画面一致", pair.DetailText);
+
+        var keep = pair.Items.Single(item => item.IsSuggestedKeep);
+        var copy = pair.Items.Single(item => item.FileName == "copy.mp4");
 
         Assert.Equal(100, copy.ImageSimilarityPercent);
         Assert.Equal("画面 100% 相似", copy.ImageSimilarityText);
         Assert.True(copy.IsChecked);
+        Assert.False(keep.IsChecked);
 
-        Assert.Equal(0, other.ImageSimilarityPercent);
-        Assert.True(other.IsVisuallyDifferent);
-        Assert.False(other.IsImageSimilar);
-        Assert.Contains("画面仅", other.ImageSimilarityText);
+        Assert.Equal(DuplicateGroupVisualKind.SinglePicture, lone.VisualKind);
+        Assert.Contains("未找到重复", lone.DetailText);
+
+        var other = Assert.Single(lone.Items);
+        Assert.True(other.IsAlone);
+        Assert.Equal("画面与同长度的视频不同", other.ImageSimilarityText);
+        Assert.Equal("无重复", other.RelativeSizeText);
         Assert.False(other.IsChecked);
 
-        Assert.Contains("1 个画面不同", group.DetailText);
+        Assert.Contains("疑似重复 1 组", viewModel.SummaryText);
+        Assert.Contains("画面不同 1 个", viewModel.SummaryText);
         Assert.Equal("已选 1 项 · 可释放约 500 B", viewModel.SelectionText);
-        Assert.False(keep.IsChecked);
     }
 
     [Fact]
@@ -383,16 +394,24 @@ public sealed class DuplicateVideosDialogViewModelTests
         }
 
         /// <summary>The result a fake scan returns for the given candidates.</summary>
-        public static DuplicateScanResult BuildResult(int comparedCount, params DuplicateCandidate[] candidates) => new()
+        public static DuplicateScanResult BuildResult(int comparedCount, params DuplicateCandidate[] candidates)
         {
-            Groups = DuplicateScanRules.GroupByDuration(candidates, 1_000),
-            Candidates = candidates,
-            VideoCount = candidates.Length,
-            ComparedCount = comparedCount,
-            UnreadableCount = Math.Max(0, candidates.Length - comparedCount),
-            MissingCount = 0,
-            ToleranceMs = 1_000
-        };
+            var fingerprinted = candidates.Count(candidate => candidate.VisualHash is not null);
+
+            return new DuplicateScanResult
+            {
+                Groups = DuplicateScanRules.GroupByDuration(candidates, 1_000),
+                Candidates = candidates,
+                VideoCount = candidates.Length,
+                ComparedCount = comparedCount,
+                UnreadableCount = Math.Max(0, candidates.Length - comparedCount),
+                MissingCount = 0,
+                FingerprintedCount = fingerprinted,
+                FingerprintMissingCount = candidates.Length - fingerprinted,
+                ComparedThumbnails = fingerprinted > 0,
+                ToleranceMs = 1_000
+            };
+        }
 
         public DuplicateVideosDialogViewModel CreateViewModel() => new(
             Library,

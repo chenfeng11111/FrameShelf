@@ -61,6 +61,22 @@ public sealed class DuplicateCandidate
     public bool IsSuggestedKeep { get; set; }
 }
 
+/// <summary>How the members of a group relate by their picture.</summary>
+public enum DuplicateGroupVisualKind
+{
+    /// <summary>Pictures were not compared; the group only holds videos of a similar length.</summary>
+    NotCompared,
+
+    /// <summary>Every member shows the same picture, so they are copies of one clip.</summary>
+    SamePicture,
+
+    /// <summary>
+    /// A video whose picture is unlike that of every other member of its length group (or whose
+    /// picture is unknown). It is listed on its own so that nothing disappears from the result.
+    /// </summary>
+    SinglePicture
+}
+
 /// <summary>Videos whose lengths are close enough to be considered possible copies of each other.</summary>
 /// <remarks>
 /// <see cref="Items"/> is ordered by length, so <see cref="AnchorMs"/> is the shortest member and the
@@ -70,6 +86,9 @@ public sealed class DuplicateCandidate
 public sealed class DuplicateGroup
 {
     public required IReadOnlyList<DuplicateCandidate> Items { get; init; }
+
+    /// <summary>Whether the members share a picture; decided after the thumbnails were compared.</summary>
+    public DuplicateGroupVisualKind VisualKind { get; init; } = DuplicateGroupVisualKind.NotCompared;
 
     /// <summary>Length of the shortest member, in milliseconds.</summary>
     public long AnchorMs => Items.Count == 0 ? 0 : Items[0].DurationMs;

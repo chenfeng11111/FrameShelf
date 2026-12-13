@@ -260,10 +260,21 @@ public sealed class DuplicateScanServiceTests
         Assert.Equal(3, result.FingerprintedCount);
         Assert.Equal(0, result.FingerprintMissingCount);
 
-        var group = Assert.Single(result.Groups);
-        Assert.Equal(3, group.Items.Count);
+        // a and b show the same picture (a gradient), c shows a different one (a checkerboard), so the
+        // length group is split into the copy pair and the lone different picture.
+        Assert.Equal(2, result.Groups.Count);
 
-        var hashes = group.Items.ToDictionary(item => item.Record.FileName, item => item.VisualHash);
+        var samePicture = result.Groups[0];
+        Assert.Equal(DuplicateGroupVisualKind.SamePicture, samePicture.VisualKind);
+        Assert.Equal(["a.mp4", "b.mp4"], samePicture.Items.Select(item => item.Record.FileName));
+
+        var lone = result.Groups[1];
+        Assert.Equal(DuplicateGroupVisualKind.SinglePicture, lone.VisualKind);
+        Assert.Equal("c.mp4", Assert.Single(lone.Items).Record.FileName);
+
+        var hashes = samePicture.Items
+            .Concat(lone.Items)
+            .ToDictionary(item => item.Record.FileName, item => item.VisualHash);
         Assert.NotNull(hashes["a.mp4"]);
         Assert.NotNull(hashes["b.mp4"]);
         Assert.NotNull(hashes["c.mp4"]);

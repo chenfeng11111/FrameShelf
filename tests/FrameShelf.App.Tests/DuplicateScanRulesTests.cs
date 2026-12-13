@@ -168,10 +168,10 @@ public sealed class DuplicateScanRulesTests
             Entry("b.mp4", 10_500, size: 900)
         };
 
-        var strict = DuplicateScanRules.Regroup(entries, 0, out _);
+        var strict = DuplicateScanRules.Regroup(entries, 0, comparePictures: false, out _);
         Assert.Empty(strict);
 
-        var loose = DuplicateScanRules.Regroup(entries, 1_000, out var candidates);
+        var loose = DuplicateScanRules.Regroup(entries, 1_000, comparePictures: false, out var candidates);
         Assert.Equal(2, candidates.Count);
         var group = Assert.Single(loose);
         Assert.Equal("b.mp4", Assert.Single(group.Items, item => item.IsSuggestedKeep).Record.FileName);
@@ -213,14 +213,98 @@ public sealed class DuplicateScanRulesTests
         Assert.Equal(["c.mp4", "d.mp4"], narrow.Select(entry => entry.Record.FileName));
     }
 
+    [Fact]
+    public void ALongGroupIsSplitIntoGroupsOfMatchingPictures()
+    {
+        // Four videos of about the same length, but two pairs: two different clips, each duplicated.
+        var groups = DuplicateScanRules.Group(
+        [
+            Candidate("a1.mp4", 10_000, hash: 0UL),
+            Candidate("a2.mp4", 10_100, hash: 0UL),
+            Candidate("b1.mp4", 10_200, hash: ulong.MaxValue),
+            Candidate("b2.mp4", 10_300, hash: ulong.MaxValue)
+        ],
+        1_000,
+        comparePictures: true);
+
+        Assert.Equal(2, groups.Count);
+        Assert.All(groups, group => Assert.Equal(DuplicateGroupVisualKind.SamePicture, group.VisualKind));
+        Assert.Equal(["a1.mp4", "a2.mp4"], groups[0].Items.Select(item => item.Record.FileName));
+        Assert.Equal(["b1.mp4", "b2.mp4"], groups[1].Items.Select(item => item.Record.FileName));
+        Assert.All(groups, group => Assert.Single(group.Items, item => item.IsSuggestedKeep));
+        Assert.All(groups, group => Assert.InRange(group.MaxDeltaMs, 0, 1_000));
+    }
+
+    [Fact]
+    public void APictureThatMatchesNothingGetsItsOwnGroupAndIsNotSuggested()
+    {
+        var groups = DuplicateScanRules.Group(
+        [
+            Candidate("a1.mp4", 10_000, hash: 0UL),
+            Candidate("a2.mp4", 10_100, hash: 0UL),
+            Candidate("odd.mp4", 10_200, hash: ulong.MaxValue),
+            Candidate("unknown.mp4", 10_300)
+        ],
+        1_000,
+        comparePictures: true);
+
+        Assert.Equal(3, groups.Count);
+
+        Assert.Equal(DuplicateGroupVisualKind.SamePicture, groups[0].VisualKind);
+        Assert.Equal(2, groups[0].Items.Count);
+
+        Assert.Equal(DuplicateGroupVisualKind.SinglePicture, groups[1].VisualKind);
+        Assert.Equal("odd.mp4", Assert.Single(groups[1].Items).Record.FileName);
+        Assert.False(groups[1].Items[0].IsSuggestedKeep);
+
+        Assert.Equal(DuplicateGroupVisualKind.SinglePicture, groups[2].VisualKind);
+        Assert.Equal("unknown.mp4", Assert.Single(groups[2].Items).Record.FileName);
+        Assert.False(groups[2].Items[0].IsSuggestedKeep);
+    }
+
+    [Fact]
+    public void WithoutAnyPictureTheLengthGroupIsKeptTogether()
+    {
+        var groups = DuplicateScanRules.Group(
+        [
+            Candidate("a.mp4", 10_000),
+            Candidate("b.mp4", 10_100),
+            Candidate("c.mp4", 10_200)
+        ],
+        1_000,
+        comparePictures: true);
+
+        var group = Assert.Single(groups);
+        Assert.Equal(DuplicateGroupVisualKind.NotCompared, group.VisualKind);
+        Assert.Equal(3, group.Items.Count);
+    }
+
+    [Fact]
+    public void TurningThePictureComparisonOffKeepsOneLengthGroup()
+    {
+        var groups = DuplicateScanRules.Group(
+        [
+            Candidate("a.mp4", 10_000, hash: 0UL),
+            Candidate("b.mp4", 10_100, hash: ulong.MaxValue)
+        ],
+        1_000,
+        comparePictures: false);
+
+        var group = Assert.Single(groups);
+        Assert.Equal(DuplicateGroupVisualKind.NotCompared, group.VisualKind);
+        Assert.Equal(2, group.Items.Count);
+    }
+
     private static DuplicateCandidate Candidate(
         string fileName,
         long durationMs,
         long size = 100,
-        MediaRecord? record = null) => new()
+        MediaRecord? record = null,
+        ulong? hash = null) => new()
     {
         Record = record ?? TestRecords.Library(fileName, fileName, sizeBytes: size, kind: MediaKind.Video),
-        DurationMs = durationMs
+        DurationMs = durationMs,
+        VisualHash = hash
     };
 
     private static VideoDurationEntry Entry(string fileName, long durationMs, long size = 100) => new()
