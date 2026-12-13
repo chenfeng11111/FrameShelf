@@ -723,9 +723,9 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     }
 
     /// <summary>
-    /// 把手动分组排在自动分组之前，并把它们的成员从原属的自动分组中移除。已不属于本次查重的 id
-    /// （文件夹变了）会被丢弃，成员少于两个的分组会消失。手动分组的保留项是用户选择的那一个；尚未
-    /// 选择时为文件最大的那个。
+    /// 把手动分组按“组内最短时长”排进自动分组之间（即所选文件中最上面那一行的位置），并把它们的成员
+    /// 从原属的自动分组中移除。已不属于本次查重的 id（文件夹变了）会被丢弃，成员少于两个的分组会消失。
+    /// 手动分组的保留项是用户选择的那一个；尚未选择时为文件最大的那个。
     /// </summary>
     private List<DuplicateGroup> ApplyManualGroups(IReadOnlyList<DuplicateGroup> automaticGroups)
     {
@@ -744,7 +744,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         _manualGroups.RemoveAll(manual => manual.MediaIds.Count < 2);
 
         var claimed = new HashSet<long>();
-        var groups = new List<DuplicateGroup>();
+        var manualGroups = new List<DuplicateGroup>();
 
         foreach (var manual in _manualGroups)
         {
@@ -771,12 +771,14 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             manual.KeepId = keep.Record.Id;
             claimed.UnionWith(items.Select(candidate => candidate.Record.Id));
 
-            groups.Add(new DuplicateGroup
+            manualGroups.Add(new DuplicateGroup
             {
                 Items = items,
                 VisualKind = DuplicateGroupVisualKind.Manual
             });
         }
+
+        var automaticLeftovers = new List<DuplicateGroup>();
 
         foreach (var group in automaticGroups)
         {
@@ -791,7 +793,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
             if (remaining.Count == group.Items.Count)
             {
-                groups.Add(group);
+                automaticLeftovers.Add(group);
                 continue;
             }
 
@@ -801,7 +803,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
                 // 只剩一个成员时，组内已没有与它对应的副本，因此它不能作为保留项。
                 remaining[0].IsSuggestedKeep = false;
 
-                groups.Add(new DuplicateGroup
+                automaticLeftovers.Add(new DuplicateGroup
                 {
                     Items = remaining,
                     VisualKind = DuplicateGroupVisualKind.SinglePicture
@@ -818,14 +820,20 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
                 candidate.IsSuggestedKeep = ReferenceEquals(candidate, keep);
             }
 
-            groups.Add(new DuplicateGroup
+            automaticLeftovers.Add(new DuplicateGroup
             {
                 Items = remaining,
                 VisualKind = group.VisualKind
             });
         }
 
-        return groups;
+        // 按组内最短时长排序，让手动组落在“所选文件中最上面那一行”的位置（结果列表本身按
+        // 时长升序），而不是固定排到最前面。时长相同的组保持原顺序，手动组排在自动组之前。
+        return manualGroups
+            .Concat(automaticLeftovers)
+            .OrderBy(group => group.AnchorMs)
+            .ThenBy(group => group.VisualKind == DuplicateGroupVisualKind.Manual ? 0 : 1)
+            .ToList();
     }
 
     private void UpdateSummary()

@@ -301,6 +301,43 @@ public sealed class DuplicateVideosDialogViewModelTests
     }
 
     [Fact]
+    public async Task AManualGroupStaysAtThePositionOfItsTopmostRow()
+    {
+        using var fixture = await Fixture.CreateAsync(FourVideos());
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        // 第二行（10.1 秒）与第三行（10.2 秒）合并：合并组应停在第二行的位置，即第一条剩余项之后。
+        viewModel.HandleRowClick(Find(viewModel, "sea - copy.mp4"), control: false, shift: false);
+        viewModel.HandleRowClick(Find(viewModel, "forest.mp4"), control: true, shift: false);
+        viewModel.MergeSelectedCommand.Execute(null);
+
+        Assert.Equal(3, viewModel.Groups.Count);
+        Assert.Equal("sea.mp4", viewModel.Groups[0].Items[0].FileName);
+        Assert.True(viewModel.Groups[1].IsManual);
+        Assert.Equal(
+            ["sea - copy.mp4", "forest.mp4"],
+            viewModel.Groups[1].Items.Select(item => item.FileName));
+        Assert.Equal("forest - copy.mp4", viewModel.Groups[2].Items[0].FileName);
+    }
+
+    [Fact]
+    public async Task MergingTheFirstRowsKeepsTheGroupAtTheTop()
+    {
+        using var fixture = await Fixture.CreateAsync(FourVideos());
+        using var viewModel = fixture.CreateViewModel();
+        await viewModel.WaitForScanAsync();
+
+        // 第一行参与合并时，合并组回到列表最上面。
+        viewModel.HandleRowClick(Find(viewModel, "sea.mp4"), control: false, shift: false);
+        viewModel.HandleRowClick(Find(viewModel, "forest.mp4"), control: true, shift: false);
+        viewModel.MergeSelectedCommand.Execute(null);
+
+        Assert.True(viewModel.Groups[0].IsManual);
+        Assert.Equal(["sea.mp4", "forest.mp4"], viewModel.Groups[0].Items.Select(item => item.FileName));
+    }
+
+    [Fact]
     public async Task MergingRowsMakesOneManualGroupOutOfDifferentPictures()
     {
         using var fixture = await Fixture.CreateAsync(FourVideos());
