@@ -13,6 +13,7 @@ public sealed class AppServices : IDisposable
         ThumbnailService = new ThumbnailService(Settings);
         DuplicateScanService = new DuplicateScanService(MetadataService, ThumbnailService);
         Settings.Load();
+        Dialogs = new DialogService(Settings);
     }
 
     public IFolderScanner FolderScanner { get; } = new FolderScanner();
@@ -32,7 +33,7 @@ public sealed class AppServices : IDisposable
     /// <summary>Compares the videos of one folder by duration for the duplicate window.</summary>
     public IDuplicateScanService DuplicateScanService { get; }
 
-    public IDialogService Dialogs { get; } = new DialogService();
+    public IDialogService Dialogs { get; }
 
     public void Dispose()
     {

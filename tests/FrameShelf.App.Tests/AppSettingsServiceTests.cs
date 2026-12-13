@@ -144,6 +144,75 @@ public sealed class AppSettingsServiceTests
     }
 
     [Fact]
+    public void DialogSizesRoundTrip()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+
+        var first = new AppSettingsService(path);
+        first.Load();
+        first.Current.DialogSizes["duplicateVideos"] = new WindowSize { Width = 1440, Height = 960 };
+        first.Current.DialogSizes["moveTo"] = new WindowSize { Width = 520, Height = 600 };
+
+        first.Save();
+
+        var second = new AppSettingsService(path);
+        second.Load();
+
+        Assert.Equal(2, second.Current.DialogSizes.Count);
+        Assert.Equal(1440, second.Current.DialogSizes["duplicateVideos"].Width);
+        Assert.Equal(960, second.Current.DialogSizes["duplicateVideos"].Height);
+        Assert.Equal(520, second.Current.DialogSizes["moveTo"].Width);
+        Assert.Equal(600, second.Current.DialogSizes["moveTo"].Height);
+    }
+
+    [Fact]
+    public void UnusableDialogSizesAreDropped()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        File.WriteAllText(path, """
+            {
+              "dialogSizes": {
+                "duplicateVideos": { "width": 1440, "height": 960 },
+                "": { "width": 700, "height": 500 },
+                "  ": { "width": 700, "height": 500 },
+                "zeroWidth": { "width": 0, "height": 900 },
+                "zeroHeight": { "width": 1360, "height": 0 },
+                "negative": { "width": -1360, "height": 900 },
+                "absurd": { "width": 1000000000, "height": 900 }
+              }
+            }
+            """);
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        var size = Assert.Single(service.Current.DialogSizes);
+        Assert.True(service.Current.DialogSizes.ContainsKey("duplicateVideos"));
+        Assert.Equal(1440, size.Value.Width);
+        Assert.Equal(960, size.Value.Height);
+    }
+
+    [Fact]
+    public void DialogSizesAreKeyedWithoutCase()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+
+        var first = new AppSettingsService(path);
+        first.Load();
+        first.Current.DialogSizes["duplicateVideos"] = new WindowSize { Width = 1440, Height = 960 };
+        first.Save();
+
+        var second = new AppSettingsService(path);
+        second.Load();
+
+        Assert.True(second.Current.DialogSizes.ContainsKey("duplicatevideos"));
+        Assert.Equal(1440, second.Current.DialogSizes["DUPLICATEVIDEOS"].Width);
+    }
+
+    [Fact]
     public void RecentLibrariesAreOrderedDeduplicatedAndLimited()
     {
         using var workspace = new TempDirectory();

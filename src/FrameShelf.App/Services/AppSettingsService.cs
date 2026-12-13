@@ -14,6 +14,9 @@ public sealed class AppSettingsService : IAppSettingsService
 {
     private const int MaxRecentLibraries = 10;
 
+    /// <summary>Upper bound for a stored dialog size: anything larger is a corrupted value.</summary>
+    private const double MaxStoredWindowSize = 100_000;
+
     private static readonly JsonSerializerOptions SettingsJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -203,7 +206,48 @@ public sealed class AppSettingsService : IAppSettingsService
         }
 
         settings.RecentLibraries = sanitizedRecent;
+        settings.DialogSizes = SanitizeDialogSizes(settings.DialogSizes);
     }
+
+    /// <summary>
+    /// Keeps the dialog sizes that can be applied at all. A size that no longer fits the screen is
+    /// not rejected here: the work area is only known when the dialog is opened, so the clamp
+    /// happens there.
+    /// </summary>
+    private static Dictionary<string, WindowSize> SanitizeDialogSizes(
+        Dictionary<string, WindowSize>? sizes)
+    {
+        var sanitized = new Dictionary<string, WindowSize>(StringComparer.OrdinalIgnoreCase);
+
+        if (sizes is null)
+        {
+            return sanitized;
+        }
+
+        foreach (var (key, size) in sizes)
+        {
+            if (string.IsNullOrWhiteSpace(key) || size is null)
+            {
+                continue;
+            }
+
+            if (!IsUsableSize(size.Width) || !IsUsableSize(size.Height))
+            {
+                continue;
+            }
+
+            sanitized[key.Trim()] = new WindowSize
+            {
+                Width = size.Width,
+                Height = size.Height
+            };
+        }
+
+        return sanitized;
+    }
+
+    private static bool IsUsableSize(double value) =>
+        double.IsFinite(value) && value > 0 && value <= MaxStoredWindowSize;
 
     private static double SanitizeSize(double value, double defaultValue, double minimum) =>
         double.IsFinite(value) ? Math.Max(value, minimum) : defaultValue;
@@ -224,6 +268,7 @@ public sealed class AppSettingsService : IAppSettingsService
         target.PlaybackRate = source.PlaybackRate;
         target.ThumbnailCacheLimitBytes = source.ThumbnailCacheLimitBytes;
         target.RecentLibraries = source.RecentLibraries;
+        target.DialogSizes = source.DialogSizes;
     }
 
     private static double SanitizeRatio(double value, double defaultValue = 0.6) =>

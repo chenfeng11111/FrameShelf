@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using FrameShelf.App.Helpers;
 using FrameShelf.App.Models;
 using FrameShelf.App.ViewModels;
 using FrameShelf.App.Views;
@@ -13,6 +14,17 @@ namespace FrameShelf.App.Services;
 /// </summary>
 public sealed class DialogService : IDialogService
 {
+    private readonly IAppSettingsService _settings;
+
+    /// <summary>
+    /// Creates the service. The resizable dialogs remember the size they were closed with in the
+    /// application settings, so that they reopen that way - also after a restart.
+    /// </summary>
+    public DialogService(IAppSettingsService settings)
+    {
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+    }
+
     /// <inheritdoc />
     public string? PickFolder(string title, string? initialDirectory = null)
     {
@@ -99,6 +111,8 @@ public sealed class DialogService : IDialogService
             Owner = MainWindow
         };
 
+        DialogSizeMemory.Attach(dialog, _settings, DialogSizeKeys.ImportMedia);
+
         void OnCloseRequested() => dialog.DialogResult = true;
 
         viewModel.CloseRequested += OnCloseRequested;
@@ -126,6 +140,8 @@ public sealed class DialogService : IDialogService
             Title = title
         };
 
+        DialogSizeMemory.Attach(dialog, _settings, DialogSizeKeys.MoveTo);
+
         return dialog.ShowDialog() == true ? viewModel.Result : null;
     }
 
@@ -139,6 +155,8 @@ public sealed class DialogService : IDialogService
             DataContext = viewModel,
             Owner = MainWindow
         };
+
+        DialogSizeMemory.Attach(dialog, _settings, DialogSizeKeys.DuplicateVideos);
 
         void OnCloseRequested() => dialog.DialogResult = true;
 
@@ -179,6 +197,8 @@ public sealed class DialogService : IDialogService
             DataContext = viewModel,
             Owner = MainWindow
         };
+
+        DialogSizeMemory.Attach(dialog, _settings, DialogSizeKeys.TagPicker);
 
         return dialog.ShowDialog() == true ? viewModel.Result : null;
     }

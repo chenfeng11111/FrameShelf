@@ -47,6 +47,13 @@ public sealed class AppSettings
     public long ThumbnailCacheLimitBytes { get; set; } = DefaultThumbnailCacheLimitBytes;
 
     public List<RecentLibrary> RecentLibraries { get; set; } = [];
+
+    /// <summary>
+    /// Sizes of the resizable dialogs, keyed by a stable id per dialog. A dialog reopened after a
+    /// restart gets the size it was closed with; the size is clamped to the window minimum and to
+    /// the work area when it is applied.
+    /// </summary>
+    public Dictionary<string, WindowSize> DialogSizes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class RecentLibrary
@@ -56,4 +63,12 @@ public sealed class RecentLibrary
     public string Name { get; set; } = string.Empty;
 
     public DateTimeOffset LastOpened { get; set; }
+}
+
+/// <summary>The outer size of a window, in device-independent pixels.</summary>
+public sealed class WindowSize
+{
+    public double Width { get; set; }
+
+    public double Height { get; set; }
 }
