@@ -427,48 +427,202 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             throw new InvalidOperationException($"文件“{newFileName}”已存在。");
         }
 
-        try
-        {
-            File.Move(sourcePath, targetPath);
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or NotSupportedException)
-        {
-            throw new InvalidOperationException(
-                $"无法重命名“{record.FileName}”：{exception.Message}",
-                exception);
-        }
+        return await RenameFileCoreAsync(
+                library,
+                store,
+                record,
+                sourcePath,
+                targetPath,
+                sourcePath,
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
 
-        try
+    /// <inheritdoc />
+    public Task<BatchRenameResult> RenameMediaBatchAsync(
+        Library library,
+        ILibraryStore store,
+        IReadOnlyList<MediaRecord> records,
+        string newName,
+        IProgress<MediaOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(library);
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(records);
+
+        // Listing the folders and moving the files are disk work, so the whole batch runs on the
+        // thread pool: renaming hundreds of files must not freeze the window. The store serialises
+        // its own work, and the caller's IProgress brings the reports back to the UI thread.
+        return Task.Run(
+            () => RenameMediaBatchCoreAsync(library, store, records, newName, progress, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<BatchRenameResult> RenameMediaBatchCoreAsync(
+        Library library,
+        ILibraryStore store,
+        IReadOnlyList<MediaRecord> records,
+        string newName,
+        IProgress<MediaOperationProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var skipped = 0;
+        var failed = 0;
+        var renamed = 0;
+        var completed = 0;
+        var errors = new List<string>();
+        var entries = new List<BatchRenameEntry>(records.Count);
+
+        progress?.Report(new MediaOperationProgress(records.Count, 0));
+
+        // The records that can be renamed at all. Referenced files are not ours to touch, and a
+        // file that is already gone cannot take a name, so neither of them is part of the plan.
+        foreach (var record in records)
         {
-            if (!library.TryGetRelativePath(targetPath, out var storedPath))
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (record.LocationKind != MediaLocationKind.Library)
             {
-                throw new InvalidOperationException("无法计算重命名后的文件路径。");
+                skipped++;
+                ReportProgress(progress, records.Count, ++completed);
+                continue;
             }
 
-            await store
-                .RenameMediaAsync(record.Id, storedPath, newFileName, cancellationToken)
-                .ConfigureAwait(false);
+            var sourcePath = Path.GetFullPath(record.ResolvePath(library.RootPath));
 
-            return storedPath;
+            if (!library.ContainsFile(sourcePath))
+            {
+                failed++;
+                errors.Add($"{record.FileName}：源文件不在资源库内。");
+                ReportProgress(progress, records.Count, ++completed);
+                continue;
+            }
+
+            if (!File.Exists(sourcePath))
+            {
+                failed++;
+                errors.Add($"{record.FileName}：文件不存在。");
+                ReportProgress(progress, records.Count, ++completed);
+                continue;
+            }
+
+            entries.Add(new BatchRenameEntry(
+                record,
+                sourcePath,
+                Path.GetDirectoryName(sourcePath) ?? library.RootPath));
         }
-        catch (Exception exception)
-        {
-            // A record that could not be updated must not point at a file that is no longer there.
-            var restored = TryMoveBack(targetPath, sourcePath);
 
-            if (exception is OperationCanceledException)
+        if (entries.Count == 0)
+        {
+            return new BatchRenameResult
+            {
+                SkippedCount = skipped,
+                FailedCount = failed,
+                Errors = errors
+            };
+        }
+
+        var baseName = (newName ?? string.Empty).Trim();
+
+        // The typed name is checked once per extension; the numbers only add a few characters,
+        // and every planned name is checked again below before a single file is touched.
+        foreach (var entry in entries)
+        {
+            ValidateFileName(baseName, Path.GetExtension(entry.Record.FileName));
+        }
+
+        var folderEntries = new Dictionary<string, IReadOnlyCollection<string>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in entries)
+        {
+            if (!folderEntries.ContainsKey(entry.Folder))
+            {
+                folderEntries[entry.Folder] = ListEntryNames(entry.Folder);
+            }
+        }
+
+        var sources = entries
+            .Select(entry => new BatchRenameRules.Source(entry.Folder, entry.Record.FileName))
+            .ToList();
+
+        var targets = BatchRenameRules.BuildTargets(sources, baseName, folderEntries);
+
+        // Every planned name is checked before a single file is touched, so a name that is too
+        // long for its extension rejects the whole batch instead of failing halfway through.
+        var targetPaths = new string[entries.Count];
+
+        for (var index = 0; index < entries.Count; index++)
+        {
+            ValidateFileName(
+                Path.GetFileNameWithoutExtension(targets[index].FileName),
+                Path.GetExtension(targets[index].FileName));
+
+            var targetPath = Path.GetFullPath(
+                Path.Combine(entries[index].Folder, targets[index].FileName));
+
+            if (!library.ContainsFile(targetPath))
+            {
+                throw new ArgumentException("目标文件不在资源库内。", nameof(newName));
+            }
+
+            targetPaths[index] = targetPath;
+        }
+
+        for (var index = 0; index < entries.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // The plan never takes a name that a file further down the batch still holds, and a file
+            // that already carries its target name is left alone; renaming in this order therefore
+            // cannot overwrite a file or make two records share a path.
+            if (string.Equals(entries[index].SourcePath, targetPaths[index], StringComparison.Ordinal))
+            {
+                renamed++;
+                ReportProgress(progress, records.Count, ++completed);
+                continue;
+            }
+
+            try
+            {
+                await RenameFileCoreAsync(
+                        library,
+                        store,
+                        entries[index].Record,
+                        entries[index].SourcePath,
+                        targetPaths[index],
+                        entries[index].SourcePath,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                renamed++;
+            }
+            catch (OperationCanceledException)
             {
                 throw;
             }
-
-            throw new InvalidOperationException(
-                restored
-                    ? $"文件“{newFileName}”的记录更新失败，已恢复原名：{exception.Message}"
-                    : $"文件已改名为“{newFileName}”，但记录更新失败，且无法恢复原名：{exception.Message}",
-                exception);
+            catch (Exception exception) when (exception is InvalidOperationException
+                or IOException
+                or UnauthorizedAccessException
+                or NotSupportedException
+                or DbException)
+            {
+                failed++;
+                errors.Add(exception.Message);
+            }
+            finally
+            {
+                ReportProgress(progress, records.Count, ++completed);
+            }
         }
+
+        return new BatchRenameResult
+        {
+            RenamedCount = renamed,
+            SkippedCount = skipped,
+            FailedCount = failed,
+            Errors = errors
+        };
     }
 
     /// <inheritdoc />
@@ -805,4 +959,88 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             return false;
         }
     }
+
+    /// <summary>
+    /// Moves a library file and rewrites its record. When the record cannot be written, the file is
+    /// moved back to <paramref name="restorePath"/> — the name it had before the operation — so it
+    /// never ends up somewhere the database does not know about.
+    /// </summary>
+    private static async Task<string> RenameFileCoreAsync(
+        Library library,
+        ILibraryStore store,
+        MediaRecord record,
+        string sourcePath,
+        string targetPath,
+        string restorePath,
+        CancellationToken cancellationToken)
+    {
+        var newFileName = Path.GetFileName(targetPath);
+
+        try
+        {
+            File.Move(sourcePath, targetPath);
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            throw new InvalidOperationException(
+                $"无法重命名“{record.FileName}”：{exception.Message}",
+                exception);
+        }
+
+        try
+        {
+            if (!library.TryGetRelativePath(targetPath, out var storedPath))
+            {
+                throw new InvalidOperationException("无法计算重命名后的文件路径。");
+            }
+
+            await store
+                .RenameMediaAsync(record.Id, storedPath, newFileName, cancellationToken)
+                .ConfigureAwait(false);
+
+            return storedPath;
+        }
+        catch (Exception exception)
+        {
+            // A record that could not be updated must not point at a file that is no longer there.
+            var restored = TryMoveBack(targetPath, restorePath);
+
+            if (exception is OperationCanceledException)
+            {
+                throw;
+            }
+
+            throw new InvalidOperationException(
+                restored
+                    ? $"文件“{newFileName}”的记录更新失败，已恢复原名：{exception.Message}"
+                    : $"文件已改名为“{newFileName}”，但记录更新失败，且无法恢复原名：{exception.Message}",
+                exception);
+        }
+    }
+
+    /// <summary>Lists the file and folder names of a directory, which every rename of a file in it must avoid.</summary>
+    private static IReadOnlyCollection<string> ListEntryNames(string directory)
+    {
+        try
+        {
+            return Directory
+                .EnumerateFileSystemEntries(directory)
+                .Select(Path.GetFileName)
+                .OfType<string>()
+                .ToList();
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            throw new InvalidOperationException(
+                $"无法读取文件夹“{Path.GetFileName(directory)}”：{exception.Message}",
+                exception);
+        }
+    }
+
+    /// <summary>One file of a batch rename: its record, where it is now and the folder it lives in.</summary>
+    private sealed record BatchRenameEntry(MediaRecord Record, string SourcePath, string Folder);
 }

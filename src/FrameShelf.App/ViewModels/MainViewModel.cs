@@ -735,32 +735,55 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Renames the selected library file, keeping its extension.</summary>
+    /// <summary>
+    /// Renames the selected library files. A single file keeps the typed name; two or more are
+    /// renamed the way Windows Explorer renames a multi-selection: one name is asked for, the first
+    /// file in display order gets it and the rest get "name (2)", "name (3)" …, each keeping its
+    /// extension.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
-    private async Task RenameMediaAsync(MediaItemViewModel? item)
+    private async Task RenameSelectedAsync()
     {
         var library = _currentLibrary;
         var store = _store;
-
-        item ??= Browse.PrimarySelected;
+        var items = Browse.SelectedItems;
 
         if (library is null || store is null || IsBusy)
         {
             return;
         }
 
-        if (item is null)
+        if (items.Count == 0)
         {
             SetStatus("请先选择要重命名的媒体。");
             return;
         }
 
-        if (item.Record.LocationKind != MediaLocationKind.Library)
+        var renamable = items
+            .Where(item => item.Record.LocationKind == MediaLocationKind.Library)
+            .ToList();
+
+        if (renamable.Count == 0)
         {
             _dialogs.ShowError("外部引用的文件保留在原位置，不能重命名。", "重命名文件");
             return;
         }
 
+        if (renamable.Count == 1)
+        {
+            await RenameSingleAsync(library, store, renamable[0]);
+            return;
+        }
+
+        await RenameBatchAsync(library, store, renamable);
+    }
+
+    /// <summary>Renames one library file to the typed name, keeping its extension.</summary>
+    private async Task RenameSingleAsync(
+        Library library,
+        ILibraryStore store,
+        MediaItemViewModel item)
+    {
         if (!File.Exists(item.FilePath))
         {
             item.IsMissing = true;
@@ -814,6 +837,93 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Renames several library files with one typed name. The first file in display order gets the
+    /// name and the rest are numbered, so a search result or "全部媒体" is numbered exactly as it
+    /// appears on screen.
+    /// </summary>
+    private async Task RenameBatchAsync(
+        Library library,
+        ILibraryStore store,
+        IReadOnlyList<MediaItemViewModel> items)
+    {
+        var primary = Browse.PrimarySelected is { } selected && items.Contains(selected)
+            ? selected
+            : items[0];
+
+        var hint =
+            $"新文件名（{items.Count} 个文件将按当前顺序命名为“名称”“名称 (2)”“名称 (3)”…，扩展名各自保持不变）";
+
+        var name = _dialogs.PromptText(
+            "重命名文件",
+            hint,
+            Path.GetFileNameWithoutExtension(primary.FileName));
+
+        if (name is null)
+        {
+            return;
+        }
+
+        // The preview may hold one of the files open; stop it before the files are renamed.
+        Preview.Stop();
+        IsBusy = true;
+        SetStatus($"正在重命名 {items.Count} 项…");
+        ShowOperationProgress($"正在重命名 0/{items.Count}", 0, items.Count);
+
+        try
+        {
+            var progress = new DispatcherProgress<MediaOperationProgress>(
+                update => ShowOperationProgress(
+                    $"正在重命名 {update.Completed}/{update.Total}",
+                    update.Completed,
+                    update.Total));
+
+            var result = await _libraryOrganizer.RenameMediaBatchAsync(
+                library,
+                store,
+                items.Select(item => item.Record).ToList(),
+                name,
+                progress);
+
+            await ReloadAllAsync(preserveSelection: true);
+
+            var message = $"已重命名 {result.RenamedCount} 项。";
+
+            if (result.SkippedCount > 0)
+            {
+                message += $"跳过 {result.SkippedCount} 项外部引用。";
+            }
+
+            if (result.FailedCount > 0)
+            {
+                message += $"失败 {result.FailedCount} 项。";
+                _dialogs.ShowError(
+                    "以下文件未能重命名：\n" + string.Join('\n', result.Errors),
+                    "重命名文件");
+            }
+
+            SetStatus(message);
+        }
+        catch (Exception exception) when (exception is ArgumentException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException
+            or NotSupportedException
+            or DbException)
+        {
+            // A file may already have been renamed even though the batch reported an error; the
+            // organizer restores what it can, but reloading keeps the browser in step with the disk.
+            await ReloadAllAsync();
+            SetStatus($"重命名失败：{exception.Message}");
+            _dialogs.ShowError($"重命名失败：{exception.Message}", "重命名文件");
+        }
+        finally
+        {
+            ClearOperationProgress();
             IsBusy = false;
         }
     }
@@ -1403,8 +1513,8 @@ public partial class MainViewModel : ObservableObject
     private void OnBrowseMoveRequested(object? sender, EventArgs e) =>
         MoveSelectedCommand.Execute(null);
 
-    private void OnBrowseRenameRequested(object? sender, MediaItemViewModel item) =>
-        RenameMediaCommand.Execute(item);
+    private void OnBrowseRenameRequested(object? sender, EventArgs e) =>
+        RenameSelectedCommand.Execute(null);
 
     /// <summary>
     /// Opens the import dialog with the dropped files and folders already in its source list, so the
@@ -1798,7 +1908,7 @@ public partial class MainViewModel : ObservableObject
         RenameFolderCommand.NotifyCanExecuteChanged();
         PinFolderCommand.NotifyCanExecuteChanged();
         MoveSelectedCommand.NotifyCanExecuteChanged();
-        RenameMediaCommand.NotifyCanExecuteChanged();
+        RenameSelectedCommand.NotifyCanExecuteChanged();
         RemoveSelectedCommand.NotifyCanExecuteChanged();
         FindDuplicatesCommand.NotifyCanExecuteChanged();
     }

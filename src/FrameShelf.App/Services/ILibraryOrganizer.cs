@@ -63,6 +63,23 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Renames several library files with one typed name, following the multi-selection rename of
+    /// Windows Explorer: the first file, in the given order, keeps the typed name and the rest get
+    /// " (2)", " (3)" …, each keeping its own extension, and a name that already ends in a
+    /// parenthesised number continues from that number. A name that is still taken in the folder is
+    /// skipped. Referenced files live outside the library and are counted as skipped; files that
+    /// are missing from disk are reported as failures. <paramref name="progress"/> receives the
+    /// number of records handled, including skipped and failed ones.
+    /// </summary>
+    Task<BatchRenameResult> RenameMediaBatchAsync(
+        Library library,
+        ILibraryStore store,
+        IReadOnlyList<MediaRecord> records,
+        string newName,
+        IProgress<MediaOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Deletes a library folder with everything inside it — files and subfolders — and removes the
     /// records of the media it contained. Referenced files are never touched. A folder that is
     /// already gone from disk is removed from the library as well. Returns the number of removed

@@ -100,8 +100,8 @@ public partial class BrowseViewModel : ObservableObject
     /// <summary>Raised when Ctrl+M asks to move the selection into another folder.</summary>
     public event EventHandler? MoveRequested;
 
-    /// <summary>Raised when F2 asks to rename the primary selection.</summary>
-    public event EventHandler<MediaItemViewModel>? RenameRequested;
+    /// <summary>Raised when F2 asks to rename the selected media.</summary>
+    public event EventHandler? RenameRequested;
 
     /// <summary>Raised when files or folders were dropped onto the browser and have to be imported.</summary>
     public event EventHandler<IReadOnlyList<string>>? ImportRequested;
@@ -682,9 +682,9 @@ public partial class BrowseViewModel : ObservableObject
 
         if (key == Key.F2)
         {
-            if (PrimarySelected is { } selected)
+            if (SelectedItems.Count > 0)
             {
-                RenameRequested?.Invoke(this, selected);
+                RenameRequested?.Invoke(this, EventArgs.Empty);
                 return true;
             }
 

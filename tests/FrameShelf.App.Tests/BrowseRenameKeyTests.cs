@@ -9,13 +9,17 @@ namespace FrameShelf.App.Tests;
 public sealed class BrowseRenameKeyTests
 {
     [Fact]
-    public async Task F2AsksToRenameThePrimarySelection()
+    public async Task F2AsksToRenameTheSelection()
     {
         using var workspace = new TempDirectory();
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
-        await store.AddMediaAsync([TestRecords.Library("a.jpg", "a.jpg")]);
+        await store.AddMediaAsync(
+        [
+            TestRecords.Library("a.jpg", "a.jpg"),
+            TestRecords.Library("b.jpg", "b.jpg")
+        ]);
 
         using var thumbnailLoader = new ThumbnailLoader(new NullThumbnailService());
         var browse = new BrowseViewModel(thumbnailLoader, new FakeSettings());
@@ -26,14 +30,19 @@ public sealed class BrowseRenameKeyTests
         // Without a selection the key is left for the rest of the window.
         Assert.False(browse.HandleKey(Key.F2, control: false, shift: false));
 
-        var selected = Assert.Single(browse.Items);
-        browse.HandleItemClick(selected, control: false, shift: false);
+        var raised = 0;
+        browse.RenameRequested += (_, _) => raised++;
 
-        MediaItemViewModel? requested = null;
-        browse.RenameRequested += (_, item) => requested = item;
-
+        // One file and several files both ask the main view model to rename the selection; it is
+        // the number of selected files that decides between the single and the batch flow.
+        browse.HandleItemClick(browse.Items[0], control: false, shift: false);
         Assert.True(browse.HandleKey(Key.F2, control: false, shift: false));
-        Assert.Same(selected, requested);
+
+        browse.HandleItemClick(browse.Items[1], control: true, shift: false);
+        Assert.Equal(2, browse.SelectedItems.Count);
+        Assert.True(browse.HandleKey(Key.F2, control: false, shift: false));
+
+        Assert.Equal(2, raised);
     }
 
     private sealed class FakeSettings : IAppSettingsService

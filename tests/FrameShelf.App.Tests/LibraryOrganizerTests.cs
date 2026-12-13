@@ -941,4 +941,220 @@ public sealed class LibraryOrganizerTests
             ],
             progress.Values);
     }
+
+    [Fact]
+    public async Task RenameBatchNamesTheFilesInOrderAndUpdatesTheRecords()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var first = workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "a");
+        var second = workspace.CreateFile(Path.Combine("Library", "照片", "b.jpg"), "b");
+        var third = workspace.CreateFile(Path.Combine("Library", "照片", "c.jpg"), "c");
+
+        var records = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("照片", "b.jpg"), "b.jpg"),
+            TestRecords.Library(Path.Combine("照片", "c.jpg"), "c.jpg")
+        ]);
+
+        var progress = new InlineProgress<MediaOperationProgress>();
+        var result = await _organizer.RenameMediaBatchAsync(library, store, records, "  假期  ", progress);
+
+        Assert.Equal(3, result.RenamedCount);
+        Assert.Equal(0, result.SkippedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.Empty(result.Errors);
+
+        var folder = Path.Combine(library.RootPath, "照片");
+        Assert.False(File.Exists(first));
+        Assert.False(File.Exists(second));
+        Assert.False(File.Exists(third));
+        Assert.Equal("a", await File.ReadAllTextAsync(Path.Combine(folder, "假期.jpg")));
+        Assert.Equal("b", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (2).jpg")));
+        Assert.Equal("c", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (3).jpg")));
+
+        var stored = (await store.QueryMediaAsync(new MediaQuery())).ToDictionary(record => record.Id);
+
+        Assert.Equal("假期.jpg", stored[records[0].Id].FileName);
+        Assert.Equal("假期 (2).jpg", stored[records[1].Id].FileName);
+        Assert.Equal("假期 (3).jpg", stored[records[2].Id].FileName);
+        Assert.All(stored.Values, record => Assert.Equal("照片", record.Folder));
+        Assert.Equal(
+            [
+                new MediaOperationProgress(3, 0),
+                new MediaOperationProgress(3, 1),
+                new MediaOperationProgress(3, 2),
+                new MediaOperationProgress(3, 3)
+            ],
+            progress.Values);
+    }
+
+    [Fact]
+    public async Task RenameBatchSkipsReferencedFiles()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "照片", "b.jpg"), "b");
+        var referencedPath = workspace.CreateFile(Path.Combine("外部", "ref.jpg"), "referenced");
+
+        var records = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg"),
+            TestRecords.Referenced(referencedPath),
+            TestRecords.Library(Path.Combine("照片", "b.jpg"), "b.jpg")
+        ]);
+
+        var result = await _organizer.RenameMediaBatchAsync(library, store, records, "假期");
+
+        Assert.Equal(2, result.RenamedCount);
+        Assert.Equal(1, result.SkippedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.True(File.Exists(referencedPath));
+
+        var folder = Path.Combine(library.RootPath, "照片");
+        Assert.True(File.Exists(Path.Combine(folder, "假期.jpg")));
+        Assert.True(File.Exists(Path.Combine(folder, "假期 (2).jpg")));
+
+        var referenced = (await store.QueryMediaAsync(new MediaQuery())).Single(record => record.Id == records[1].Id);
+        Assert.Equal(referencedPath, referenced.StoredPath);
+    }
+
+    [Fact]
+    public async Task RenameBatchReportsMissingFilesWithoutRenumberingTheRest()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "照片", "b.jpg"), "b");
+
+        var records = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("照片", "gone.jpg"), "gone.jpg"),
+            TestRecords.Library(Path.Combine("照片", "b.jpg"), "b.jpg")
+        ]);
+
+        var result = await _organizer.RenameMediaBatchAsync(library, store, records, "假期");
+
+        Assert.Equal(2, result.RenamedCount);
+        Assert.Equal(1, result.FailedCount);
+        Assert.Contains("gone.jpg", Assert.Single(result.Errors), StringComparison.Ordinal);
+
+        // The missing file does not take a name: the remaining files stay consecutive.
+        var folder = Path.Combine(library.RootPath, "照片");
+        Assert.True(File.Exists(Path.Combine(folder, "假期.jpg")));
+        Assert.True(File.Exists(Path.Combine(folder, "假期 (2).jpg")));
+    }
+
+    [Fact]
+    public async Task RenameBatchSkipsNamesThatAreAlreadyInUse()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "a");
+        workspace.CreateFile(Path.Combine("Library", "照片", "b.jpg"), "b");
+        var existing = workspace.CreateFile(Path.Combine("Library", "照片", "假期 (1).jpg"), "existing");
+
+        var records = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("照片", "b.jpg"), "b.jpg")
+        ]);
+
+        var result = await _organizer.RenameMediaBatchAsync(library, store, records, "假期");
+
+        Assert.Equal(2, result.RenamedCount);
+
+        var folder = Path.Combine(library.RootPath, "照片");
+        Assert.Equal("existing", await File.ReadAllTextAsync(existing));
+        Assert.Equal("a", await File.ReadAllTextAsync(Path.Combine(folder, "假期.jpg")));
+        Assert.Equal("b", await File.ReadAllTextAsync(Path.Combine(folder, "假期 (2).jpg")));
+    }
+
+    [Fact]
+    public async Task RenameBatchSkipsTheNamesOfFilesThatAreStillWaiting()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "照片", "a (1).jpg"), "one");
+        workspace.CreateFile(Path.Combine("Library", "照片", "a (2).jpg"), "two");
+
+        var records = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a (1).jpg"), "a (1).jpg"),
+            TestRecords.Library(Path.Combine("照片", "a (2).jpg"), "a (2).jpg")
+        ]);
+
+        // The display order makes the two files want each other's names. A name that is still held
+        // by a file that has not been renamed yet is skipped, so neither file is overwritten and no
+        // two records briefly share a path.
+        var result = await _organizer.RenameMediaBatchAsync(
+            library,
+            store,
+            [records[1], records[0]],
+            "a (1)");
+
+        Assert.Equal(2, result.RenamedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.Empty(result.Errors);
+
+        var folder = Path.Combine(library.RootPath, "照片");
+        Assert.Equal("two", await File.ReadAllTextAsync(Path.Combine(folder, "a (3).jpg")));
+        Assert.Equal("one", await File.ReadAllTextAsync(Path.Combine(folder, "a (4).jpg")));
+        Assert.Equal(2, Directory.GetFiles(folder).Length);
+
+        var renamed = (await store.QueryMediaAsync(new MediaQuery())).ToDictionary(record => record.Id);
+        Assert.Equal("a (3).jpg", renamed[records[1].Id].FileName);
+        Assert.Equal("a (4).jpg", renamed[records[0].Id].FileName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("a\\b")]
+    [InlineData("a/b")]
+    [InlineData("a:b")]
+    [InlineData("..")]
+    [InlineData("末尾.")]
+    [InlineData("CON")]
+    public async Task RenameBatchRejectsInvalidNamesBeforeTouchingTheFiles(string name)
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var first = workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "a");
+        var second = workspace.CreateFile(Path.Combine("Library", "照片", "b.jpg"), "b");
+
+        var records = await store.AddMediaAsync(
+        [
+            TestRecords.Library(Path.Combine("照片", "a.jpg"), "a.jpg"),
+            TestRecords.Library(Path.Combine("照片", "b.jpg"), "b.jpg")
+        ]);
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(
+            () => _organizer.RenameMediaBatchAsync(library, store, records, name));
+
+        Assert.True(File.Exists(first));
+        Assert.True(File.Exists(second));
+
+        var stored = (await store.QueryMediaAsync(new MediaQuery()))
+            .OrderBy(record => record.FileName, StringComparer.Ordinal)
+            .Select(record => record.FileName)
+            .ToArray();
+
+        Assert.Equal(["a.jpg", "b.jpg"], stored);
+    }
 }
