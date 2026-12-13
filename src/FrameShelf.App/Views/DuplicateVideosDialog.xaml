@@ -23,7 +23,8 @@
         Loaded="Window_Loaded"
         PreviewKeyDown="Window_PreviewKeyDown">
   <Window.Resources>
-    <!-- 结果列表中的一行。当前行即预览区正在显示的那一行。 -->
+    <!-- 结果列表中的一行。保留项用强调色底表示“留着”，已勾选待移出的项用警示色底表示“将删除”，
+         两者都比普通行更醒目；预览中的行由行右侧的「预览中」标记说明，不再占用底色。 -->
     <Style x:Key="DuplicateRowStyle" TargetType="Border">
       <Setter Property="Margin" Value="0,3,0,0" />
       <Setter Property="Padding" Value="7" />
@@ -33,15 +34,20 @@
       <Setter Property="CornerRadius" Value="7" />
       <Setter Property="SnapsToDevicePixels" Value="True" />
       <Style.Triggers>
-        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
-          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+        <!-- 保留项：蓝色底 + 蓝边框，与「建议保留」标签、行首的蓝色竖条一致。 -->
+        <DataTrigger Binding="{Binding IsSuggestedKeep}" Value="True">
           <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
         </DataTrigger>
-        <!-- 为手动分组选中的一行；即使它同时也是预览区显示的那一行，加粗的边框也能让它保持可见。 -->
+        <!-- 待移出（已勾选）：红色底 + 红边框，与行首的红色竖条一致；勾选覆盖保留项的颜色。 -->
+        <DataTrigger Binding="{Binding IsChecked}" Value="True">
+          <Setter Property="Background" Value="{StaticResource DangerSoftBrush}" />
+          <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}" />
+        </DataTrigger>
+        <!-- 为手动分组选中的一行：加粗的蓝框；底色仍表示保留或待移出。 -->
         <DataTrigger Binding="{Binding IsSelected}" Value="True">
           <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
           <Setter Property="BorderThickness" Value="2" />
-          <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
         </DataTrigger>
       </Style.Triggers>
     </Style>
@@ -194,11 +200,34 @@
                                   <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <CheckBox Grid.Column="0"
+                                <!-- 行首竖条：蓝色 = 保留，红色 = 待移出。勾选会覆盖保留的颜色，所以把勾选放在后面。 -->
+                                <StackPanel Grid.Column="0"
+                                            Margin="0,0,9,0"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Stretch">
+                                  <Border Width="3"
                                           Margin="0,0,9,0"
-                                          VerticalAlignment="Center"
-                                          IsChecked="{Binding IsChecked, Mode=TwoWay}"
-                                          ToolTip="勾选后会随「移出资源库」一起处理" />
+                                          CornerRadius="1.5"
+                                          ToolTip="蓝色：保留；红色：随「移出资源库」一起移出">
+                                    <Border.Style>
+                                      <Style TargetType="Border">
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Style.Triggers>
+                                          <DataTrigger Binding="{Binding IsSuggestedKeep}" Value="True">
+                                            <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+                                          </DataTrigger>
+                                          <DataTrigger Binding="{Binding IsChecked}" Value="True">
+                                            <Setter Property="Background" Value="{StaticResource DangerBrush}" />
+                                          </DataTrigger>
+                                        </Style.Triggers>
+                                      </Style>
+                                    </Border.Style>
+                                  </Border>
+
+                                  <CheckBox VerticalAlignment="Center"
+                                            IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                            ToolTip="勾选后会随「移出资源库」一起处理" />
+                                </StackPanel>
 
                                 <!-- 与浏览区卡片相同的缩略图：使用缓存中 480 像素的图像，
                                      加载完成前以文件类型作为占位。 -->
@@ -268,7 +297,7 @@
                                     <TextBlock FontSize="9"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextPrimaryBrush}"
-                                               Text="建议保留" />
+                                               Text="{Binding KeepBadgeText}" />
                                   </Border>
 
                                   <Border Margin="0,4,0,0"
@@ -283,6 +312,14 @@
                                                Foreground="{StaticResource DangerBrush}"
                                                Text="画面不同" />
                                   </Border>
+
+                                  <!-- 预览区当前显示哪一行，由这个标记说明（底色用于表示保留 / 待移出）。 -->
+                                  <TextBlock Margin="0,4,0,0"
+                                             HorizontalAlignment="Right"
+                                             FontSize="9"
+                                             Foreground="{StaticResource TextMutedBrush}"
+                                             Text="预览中"
+                                             Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVisibility}}" />
                                 </StackPanel>
                               </Grid>
                             </Border>

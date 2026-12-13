@@ -26,6 +26,7 @@ public sealed class DuplicateVideosDialogViewModelTests
         // 建议保留的副本保持未勾选，另一个则勾选以待移除。
         Assert.False(group.Items[0].IsChecked);
         Assert.True(group.Items[0].IsSuggestedKeep);
+        Assert.Equal("建议保留", group.Items[0].KeepBadgeText);
         Assert.True(group.Items[1].IsChecked);
 
         // 这里不涉及缩略图：画面未知，由时长决定。
@@ -366,6 +367,7 @@ public sealed class DuplicateVideosDialogViewModelTests
         // 较大的文件会被保留；另一个即使封面不同，也会被勾选以待移除。
         var keep = Assert.Single(manual.Items, item => item.IsSuggestedKeep);
         Assert.Equal("sea - copy.mp4", keep.FileName);
+        Assert.Equal("保留", keep.KeepBadgeText);
         Assert.False(keep.IsChecked);
 
         var copy = Assert.Single(manual.Items, item => !item.IsSuggestedKeep);

@@ -85,6 +85,9 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 
     public string SuggestedText => IsSuggestedKeep ? "建议保留" : string.Empty;
 
+    /// <summary>标签文字：手动合并组里是用户自己选的，所以只写「保留」。</summary>
+    public string KeepBadgeText => _isManualGroup ? "保留" : "建议保留";
+
     /// <summary>
     /// 该缩略图与建议保留的那份副本的缩略图的相似百分比；两者中有一个没有可比对的画面时为 null。
     /// </summary>
