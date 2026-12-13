@@ -1,7 +1,7 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Technical metadata extracted from a media file and stored in the library.
+/// 从媒体文件提取并保存在资源库中的技术元数据。
 /// </summary>
 public sealed class MediaMetadata
 {
@@ -15,10 +15,10 @@ public sealed class MediaMetadata
 
     public string? AudioCodec { get; init; }
 
-    /// <summary>Overall bit rate in bits per second.</summary>
+    /// <summary>整体码率，单位为比特每秒。</summary>
     public long? Bitrate { get; init; }
 
-    /// <summary>Frames per second.</summary>
+    /// <summary>帧率，即每秒帧数。</summary>
     public double? FrameRate { get; init; }
 
     public DateTimeOffset ExtractedAt { get; init; } = DateTimeOffset.UtcNow;

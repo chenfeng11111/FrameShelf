@@ -4,30 +4,29 @@ using System.IO;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Bounds the disk space used by the thumbnails cached inside a library. When the cache grows beyond
-/// its limit the least recently used thumbnails are deleted first. The last access time is stored on
-/// the thumbnail file itself, so the order survives restarts and other processes touching the cache.
+/// 限制资源库内缓存的缩略图所占用的磁盘空间。当缓存超出上限时，优先删除最久未使用的缩略图。
+/// 最后访问时间记录在缩略图文件本身上，因此这一顺序在重启、以及其它进程触及缓存之后依然有效。
 /// </summary>
 /// <remarks>
-/// The size of each cache directory is tracked in memory between calls, so checking the limit is
-/// cheap; the directory is only listed when a trim is actually needed or the size is unknown yet.
+/// 每个缓存目录的大小在两次调用之间以内存方式跟踪，因此检查上限的开销很小；只有当确实需要
+/// 清理、或大小仍然未知时，才会列出目录内容。
 /// </remarks>
 public sealed class ThumbnailCache
 {
     /// <summary>
-    /// Share of the limit a trim leaves free. Trimming exactly to the limit would list the whole
-    /// directory again for every thumbnail written afterwards.
+    /// 清理后留空的空间占上限的比例。若恰好清理到上限，之后每写入一张缩略图都要重新
+    /// 列出整个目录。
     /// </summary>
     private const double TrimTargetRatio = 0.9;
 
-    /// <summary>How long the recorded access time is reused before it is written to the file again.</summary>
+    /// <summary>已记录的访问时间可复用多久，之后才重新写入文件。</summary>
     private static readonly TimeSpan AccessWriteInterval = TimeSpan.FromMinutes(1);
 
     private readonly ConcurrentDictionary<string, CacheUsage> _usages = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _trimGate = new(1, 1);
 
     /// <summary>
-    /// Records that a thumbnail was used, so that it is kept longer than a thumbnail nobody looks at.
+    /// 记录某个缩略图被使用过，使它比无人查看的缩略图保留得更久。
     /// </summary>
     public void Touch(string thumbnailPath)
     {
@@ -49,11 +48,11 @@ public sealed class ThumbnailCache
             or ArgumentException
             or NotSupportedException)
         {
-            // An access time that cannot be written only makes the entry look older.
+            // 访问时间写不进去，只会让该条目看起来更旧。
         }
     }
 
-    /// <summary>Records the change in cached bytes after a thumbnail was added or replaced.</summary>
+    /// <summary>记录新增或替换缩略图之后缓存字节数的变化。</summary>
     public void Track(string directory, long deltaBytes)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
@@ -64,7 +63,7 @@ public sealed class ThumbnailCache
         }
     }
 
-    /// <summary>Returns the number of bytes currently held by the cache of the directory.</summary>
+    /// <summary>返回该目录的缓存当前占用的字节数。</summary>
     public long GetSize(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
@@ -75,10 +74,10 @@ public sealed class ThumbnailCache
     }
 
     /// <summary>
-    /// Deletes the least recently used thumbnails when the cache is larger than
-    /// <paramref name="limitBytes"/>. Returns the number of deleted thumbnails.
+    /// 当缓存超过 <paramref name="limitBytes"/> 时删除最久未使用的缩略图。
+    /// 返回删除的缩略图数量。
     /// </summary>
-    /// <remarks>A limit of zero or less means the cache is not bounded.</remarks>
+    /// <remarks>上限为零或更小表示不限制缓存大小。</remarks>
     public Task<int> EnforceLimitAsync(
         string directory,
         long limitBytes,
@@ -91,11 +90,11 @@ public sealed class ThumbnailCache
             return Task.FromResult(0);
         }
 
-        // The listing and the deletions are disk work and never run on the caller's thread.
+        // 列目录和删除都属于磁盘操作，绝不在调用方线程上执行。
         return Task.Run(
             async () =>
             {
-                // A trim by another caller may have finished while this one was queued.
+                // 在本次调用排队期间，另一次调用发起的清理可能已经完成。
                 if (!NeedsTrim(directory, limitBytes))
                 {
                     return 0;
@@ -107,8 +106,8 @@ public sealed class ThumbnailCache
     }
 
     /// <summary>
-    /// Lists the cache and deletes the least recently used thumbnails until it fits into
-    /// <paramref name="limitBytes"/>. Returns the number of deleted thumbnails.
+    /// 列出缓存内容并删除最久未使用的缩略图，直到总大小不超过 <paramref name="limitBytes"/>。
+    /// 返回删除的缩略图数量。
     /// </summary>
     public async Task<int> TrimAsync(
         string directory,
@@ -140,7 +139,7 @@ public sealed class ThumbnailCache
             var target = (long)(limitBytes * TrimTargetRatio);
             var deleted = 0;
 
-            // Oldest access time first: the thumbnails nobody looked at for the longest time go away.
+            // 访问时间最旧的排在前面：最久无人查看的缩略图最先被删除。
             foreach (var entry in entries
                          .OrderBy(entry => entry.LastAccessUtc)
                          .ThenBy(entry => entry.Path, StringComparer.Ordinal))
@@ -160,7 +159,7 @@ public sealed class ThumbnailCache
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    // A thumbnail that is in use stays in the cache; the next trim tries again.
+                    // 正在被使用的缩略图会留在缓存中；下次清理时再重试。
                 }
             }
 
@@ -199,7 +198,7 @@ public sealed class ThumbnailCache
             or IOException
             or UnauthorizedAccessException)
         {
-            // A cache that cannot be listed is treated as empty.
+            // 无法列出的缓存按空缓存处理。
         }
 
         return entries;

@@ -1,17 +1,17 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Outcome of renaming a batch of library files with one name.
+/// 用同一个名字批量重命名资源库文件的结果。
 /// </summary>
 public sealed class BatchRenameResult
 {
-    /// <summary>Files that were renamed on disk and whose records were updated.</summary>
+    /// <summary>已在磁盘上重命名、且记录已更新的文件。</summary>
     public int RenamedCount { get; init; }
 
-    /// <summary>Items left alone because they are referenced files outside the library.</summary>
+    /// <summary>因属于资源库之外的外部引用而保持原样的条目。</summary>
     public int SkippedCount { get; init; }
 
-    /// <summary>Files that could not be renamed, e.g. because they are missing from disk.</summary>
+    /// <summary>无法重命名的文件，例如因为文件已从磁盘上丢失。</summary>
     public int FailedCount { get; init; }
 
     public IReadOnlyList<string> Errors { get; init; } = [];

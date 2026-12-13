@@ -7,8 +7,8 @@ using Microsoft.VisualBasic.FileIO;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Folder-level organisation of a library. Folders are ordinary directories inside the library
-/// folder; moving a file moves it on disk and updates its database record.
+/// 资源库的文件夹级组织。文件夹就是资源库文件夹内的普通目录；移动文件时既会在磁盘上
+/// 移动该文件，也会更新它的数据库记录。
 /// </summary>
 public sealed class LibraryOrganizer : ILibraryOrganizer
 {
@@ -26,20 +26,20 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
     private readonly Action<string> _deleteFile;
     private readonly Action<string> _deleteDirectory;
 
-    /// <summary>Creates an organizer that sends deleted files and folders to the Recycle Bin.</summary>
+    /// <summary>创建一个组织器，把删除的文件和文件夹移入回收站。</summary>
     public LibraryOrganizer()
         : this(RecycleFile, RecycleDirectory)
     {
     }
 
-    /// <summary>Creates an organizer that removes folders with <paramref name="deleteDirectory"/>. Intended for tests.</summary>
+    /// <summary>创建一个组织器，用 <paramref name="deleteDirectory"/> 删除文件夹。仅供测试使用。</summary>
     internal LibraryOrganizer(Action<string> deleteDirectory)
         : this(RecycleFile, deleteDirectory)
     {
     }
 
     /// <summary>
-    /// Creates an organizer with explicit file and folder removal. Intended for tests.
+    /// 创建一个组织器，由调用方显式指定文件和文件夹的删除方式。仅供测试使用。
     /// </summary>
     internal LibraryOrganizer(Action<string> deleteFile, Action<string> deleteDirectory)
     {
@@ -92,7 +92,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
 
                 folders.Add(relative);
 
-                // Junctions and symbolic links can point back into the tree; they are listed but not entered.
+                // 目录联接和符号链接可能指回目录树自身；它们会被列出，但不会进入其中。
                 if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0)
                 {
                     pending.Push(directory);
@@ -189,8 +189,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             throw new ArgumentException("目标文件夹不在资源库内。", nameof(newName));
         }
 
-        // On Windows a rename that only changes the case reports the target as existing because
-        // both paths point at the same folder; that case still has to be allowed.
+        // 在 Windows 上，仅改变大小写的重命名会把目标报告为已存在，因为两个路径指向同一个
+        // 文件夹；这种情况仍然必须放行。
         var caseOnlyChange = string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase);
 
         if (!caseOnlyChange && (Directory.Exists(targetPath) || File.Exists(targetPath)))
@@ -232,7 +232,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         }
         catch (Exception exception)
         {
-            // Records that could not be updated must not point at a folder that no longer exists.
+            // 未能更新的记录不能指向已不存在的文件夹。
             var restored = TryMoveDirectoryBack(targetPath, sourcePath);
 
             if (exception is OperationCanceledException)
@@ -350,8 +350,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             }
             finally
             {
-                // A skipped or failed file counts as handled too: the number only says how much of
-                // the list is behind the operation, not how much of it succeeded.
+                // 被跳过或失败的文件也计为已处理：这个数字只表示列表中已有多少项完成本次操作，
+                // 并不表示其中有多少项成功。
                 ReportProgress(progress, records.Count, ++completed);
             }
         }
@@ -413,8 +413,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             throw new ArgumentException("目标文件不在资源库内。", nameof(newName));
         }
 
-        // On Windows a rename that only changes the case reports the target as existing because
-        // both paths point at the same file; that case still has to be allowed.
+        // 在 Windows 上，仅改变大小写的重命名会把目标报告为已存在，因为两个路径指向同一个
+        // 文件；这种情况仍然必须放行。
         var caseOnlyChange = string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase);
 
         if (!caseOnlyChange && Directory.Exists(targetPath))
@@ -451,9 +451,9 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(records);
 
-        // Listing the folders and moving the files are disk work, so the whole batch runs on the
-        // thread pool: renaming hundreds of files must not freeze the window. The store serialises
-        // its own work, and the caller's IProgress brings the reports back to the UI thread.
+        // 列出文件夹和移动文件都属于磁盘操作，因此整批处理放在线程池上运行：
+        // 重命名数百个文件不能让窗口卡住。存储层会自行串行化其工作，
+        // 而调用方传入的 IProgress 负责把进度报告送回 UI 线程。
         return Task.Run(
             () => RenameMediaBatchCoreAsync(library, store, records, newName, progress, cancellationToken),
             cancellationToken);
@@ -476,8 +476,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
 
         progress?.Report(new MediaOperationProgress(records.Count, 0));
 
-        // The records that can be renamed at all. Referenced files are not ours to touch, and a
-        // file that is already gone cannot take a name, so neither of them is part of the plan.
+        // 先挑出可以重命名的记录。外部引用的文件不归我们改动，
+        // 已经消失的文件也无法被赋予新名字，因此这两类都不纳入本次计划。
         foreach (var record in records)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -525,8 +525,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
 
         var baseName = (newName ?? string.Empty).Trim();
 
-        // The typed name is checked once per extension; the numbers only add a few characters,
-        // and every planned name is checked again below before a single file is touched.
+        // 用户输入的名称按扩展名各校验一次；追加的编号只会多出几个字符，
+        // 而且下面在真正改动任何文件之前，还会把计划中的每个名称再校验一遍。
         foreach (var entry in entries)
         {
             ValidateFileName(baseName, Path.GetExtension(entry.Record.FileName));
@@ -548,8 +548,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
 
         var targets = BatchRenameRules.BuildTargets(sources, baseName, folderEntries);
 
-        // Every planned name is checked before a single file is touched, so a name that is too
-        // long for its extension rejects the whole batch instead of failing halfway through.
+        // 在改动任何文件之前，会先把计划中的每个名称校验一遍，这样某个名称对它的扩展名来说
+        // 过长时，会直接拒绝整批处理，而不是执行到一半才失败。
         var targetPaths = new string[entries.Count];
 
         for (var index = 0; index < entries.Count; index++)
@@ -573,9 +573,9 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // The plan never takes a name that a file further down the batch still holds, and a file
-            // that already carries its target name is left alone; renaming in this order therefore
-            // cannot overwrite a file or make two records share a path.
+            // 该计划绝不会占用批次中后续文件仍持有的名称，
+            // 已经使用目标名称的文件则保持不动；因此按这个顺序重命名
+            // 既不会覆盖文件，也不会让两条记录共用同一路径。
             if (string.Equals(entries[index].SourcePath, targetPaths[index], StringComparison.Ordinal))
             {
                 renamed++;
@@ -651,13 +651,13 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             throw new ArgumentException("目标文件夹不在资源库内。", nameof(folder));
         }
 
-        // A folder that was moved or deleted outside the app is already gone from disk; only the
-        // records are left, so the folder is removed from the library without touching the disk.
+        // 在应用之外被移动或删除的文件夹在磁盘上已经不存在，只剩记录，
+        // 因此从资源库中移除该文件夹时不再触碰磁盘。
         if (Directory.Exists(fullPath))
         {
-            // The folder goes first: records that cannot be removed afterwards stay visible as lost
-            // entries, while removing the records first would leave files on disk that are no longer
-            // part of the library.
+            // 先删除文件夹：之后若记录无法移除，它们会以「丢失」条目的
+            // 形式继续显示；而如果先移除记录，磁盘上会留下
+            // 已不属于资源库的文件。
             await Task.Run(() => DeleteDirectory(fullPath), cancellationToken).ConfigureAwait(false);
         }
 
@@ -698,8 +698,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
 
                             try
                             {
-                                // A library file that is no longer on disk was moved or deleted outside
-                                // the app; only its record is left, so it is removable like a deleted one.
+                                // 已不在磁盘上的资源库文件是在应用之外被移动或删除的；
+                                // 它只剩记录，因此可以和已删除的文件一样被移除。
                                 if (File.Exists(path))
                                 {
                                     _deleteFile(path);
@@ -708,7 +708,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
                             catch (Exception exception) when (exception is FileNotFoundException
                                 or DirectoryNotFoundException)
                             {
-                                // The file disappeared between the existence check and the deletion.
+                                // 文件在存在性检查与删除之间消失了。
                             }
                             catch (Exception exception) when (exception is IOException
                                 or UnauthorizedAccessException
@@ -736,7 +736,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             cancellationToken);
     }
 
-    /// <summary>Reports how much of a media list a batch operation has handled so far.</summary>
+    /// <summary>报告批处理目前已经处理到媒体列表的多少。</summary>
     private static void ReportProgress(
         IProgress<MediaOperationProgress>? progress,
         int total,
@@ -773,7 +773,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                // A thumbnail that stays behind is only unused cache.
+                // 残留的缩略图只是一份未被使用的缓存。
             }
         }
     }
@@ -807,7 +807,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             throw new ArgumentException("文件名不能包含 \\ / : * ? \" < > | 等字符。", nameof(baseName));
         }
 
-        // Windows reserves the name before the first dot, so "CON" and "CON.txt" are both invalid.
+        // Windows 保留第一个点之前的名称，因此“CON”和“CON.txt”都无效。
         var stem = baseName.Split('.', 2)[0];
 
         if (ReservedFileNames.Contains(stem))
@@ -866,8 +866,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
     }
 
     /// <summary>
-    /// Moves a directory. Windows refuses a move whose target differs only in case, so such a rename
-    /// hops through a temporary folder in the same parent.
+    /// 移动目录。Windows 会拒绝目标仅大小写不同的移动，因此这种重命名会先经由同一父目录下的
+    /// 临时文件夹中转。
     /// </summary>
     private static void MoveDirectory(string sourcePath, string targetPath)
     {
@@ -911,8 +911,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
                 return false;
             }
 
-            // A case-only rename still sees the original path as existing, because both names point
-            // at the same folder; moving it back is allowed in that case.
+            // 仅改变大小写的重命名仍会把原路径视为已存在，因为两个名称指向同一个文件夹；
+            // 这种情况下允许移回原位。
             var sameDirectory = string.Equals(movedPath, originalPath, StringComparison.OrdinalIgnoreCase);
 
             if (!sameDirectory && Directory.Exists(originalPath))
@@ -927,7 +927,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
             or UnauthorizedAccessException
             or NotSupportedException)
         {
-            // The folder stays in the target location; the error is reported to the caller.
+            // 文件夹会留在目标位置；错误会报告给调用方。
             return false;
         }
     }
@@ -941,8 +941,8 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
                 return false;
             }
 
-            // A rename that only changed the case still sees the original path as existing, because
-            // both names point at the same file; moving it back is allowed in that case.
+            // 仅改变大小写的重命名仍会把原路径视为已存在，因为两个名称指向同一个文件；
+            // 这种情况下允许移回原位。
             var sameFile = string.Equals(movedPath, originalPath, StringComparison.OrdinalIgnoreCase);
 
             if (!sameFile && File.Exists(originalPath))
@@ -955,15 +955,15 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // The file stays in the target folder; the error is reported to the caller.
+            // 文件会留在目标文件夹中；错误会报告给调用方。
             return false;
         }
     }
 
     /// <summary>
-    /// Moves a library file and rewrites its record. When the record cannot be written, the file is
-    /// moved back to <paramref name="restorePath"/> — the name it had before the operation — so it
-    /// never ends up somewhere the database does not know about.
+    /// 移动资源库中的文件并重写它的记录。当记录无法写入时，文件会被移回
+    /// <paramref name="restorePath"/>，也就是操作前使用的名称，从而绝不会停留在
+    /// 数据库不知晓的位置。
     /// </summary>
     private static async Task<string> RenameFileCoreAsync(
         Library library,
@@ -1004,7 +1004,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         }
         catch (Exception exception)
         {
-            // A record that could not be updated must not point at a file that is no longer there.
+            // 未能更新的记录不能指向已不存在的文件。
             var restored = TryMoveBack(targetPath, restorePath);
 
             if (exception is OperationCanceledException)
@@ -1020,7 +1020,7 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         }
     }
 
-    /// <summary>Lists the file and folder names of a directory, which every rename of a file in it must avoid.</summary>
+    /// <summary>列出目录中的文件和文件夹名称，对该目录中文件做任何重命名时都必须避开这些名称。</summary>
     private static IReadOnlyCollection<string> ListEntryNames(string directory)
     {
         try
@@ -1041,6 +1041,6 @@ public sealed class LibraryOrganizer : ILibraryOrganizer
         }
     }
 
-    /// <summary>One file of a batch rename: its record, where it is now and the folder it lives in.</summary>
+    /// <summary>批量重命名中的一个文件：它的记录、当前所在位置以及它所属的文件夹。</summary>
     private sealed record BatchRenameEntry(MediaRecord Record, string SourcePath, string Folder);
 }

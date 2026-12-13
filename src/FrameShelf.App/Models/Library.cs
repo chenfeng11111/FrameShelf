@@ -3,7 +3,7 @@ using System.IO;
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// An opened library: a folder that holds the media collection and all of its data.
+/// 一个已打开的资源库：存放媒体集合及其全部数据的文件夹。
 /// </summary>
 public sealed class Library
 {
@@ -12,7 +12,7 @@ public sealed class Library
     public const string DatabaseFileName = "library.db";
     public const string ThumbnailDirectoryName = "thumbnails";
 
-    /// <summary>Format version written by this build; libraries created by newer builds are rejected.</summary>
+    /// <summary>本版本写入的格式版本；由更新版本创建的资源库会被拒绝。</summary>
     public const int CurrentFormatVersion = 1;
 
     public Library(string rootPath, string name)
@@ -23,12 +23,12 @@ public sealed class Library
         Name = name;
     }
 
-    /// <summary>Absolute path of the library folder.</summary>
+    /// <summary>资源库文件夹的绝对路径。</summary>
     public string RootPath { get; }
 
     public string Name { get; }
 
-    /// <summary>Hidden directory that holds all library data.</summary>
+    /// <summary>存放全部资源库数据的隐藏目录。</summary>
     public string DataDirectory => Path.Combine(RootPath, DataDirectoryName);
 
     public string ManifestPath => Path.Combine(DataDirectory, ManifestFileName);
@@ -40,7 +40,7 @@ public sealed class Library
     public string ResolvePath(MediaRecord record) => record.ResolvePath(RootPath);
 
     /// <summary>
-    /// Returns true when the path is inside the library folder and outside the data directory.
+    /// 当路径位于资源库文件夹内、且不在数据目录中时返回 true。
     /// </summary>
     public bool ContainsFile(string fullPath) =>
         TryGetRelativePath(fullPath, out var relative)
@@ -48,16 +48,15 @@ public sealed class Library
         && !IsDataPath(relative);
 
     /// <summary>
-    /// Returns true when the path is the library folder itself or a folder inside it,
-    /// excluding the data directory.
+    /// 当路径为资源库文件夹本身或其内部的某个文件夹（不含数据目录）时返回 true。
     /// </summary>
     public bool ContainsFolder(string fullPath) =>
         TryGetRelativePath(fullPath, out var relative)
         && !IsDataPath(relative);
 
     /// <summary>
-    /// Gets the library-relative path of a file inside the library folder
-    /// (for example <c>旅行\2024\a.jpg</c>). Returns false for paths outside the library.
+    /// 获取资源库文件夹内某个文件相对资源库的路径
+    /// （例如 <c>旅行\2024\a.jpg</c>）。路径在资源库之外时返回 false。
     /// </summary>
     public bool TryGetRelativePath(string fullPath, out string relativePath)
     {

@@ -5,8 +5,8 @@ namespace FrameShelf.App.Services;
 public interface IFolderScanner
 {
     /// <summary>
-    /// Enumerates supported image and video files in a folder. Used to collect import candidates.
-    /// The library data directory is never entered.
+    /// 枚举文件夹中受支持的图片和视频文件，用于收集导入候选。
+    /// 不会进入资源库数据目录。
     /// </summary>
     Task<IReadOnlyList<MediaItem>> ScanAsync(
         string folderPath,

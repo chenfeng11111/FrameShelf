@@ -1,16 +1,16 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Outcome of deleting the files of media items from disk so that their records can be removed.
+/// 从磁盘删除媒体项的文件、以便移除其记录的结果。
 /// </summary>
 public sealed class MediaRemovalResult
 {
     /// <summary>
-    /// Ids whose record can be removed: the file was deleted now, was already gone from disk, or the
-    /// item is an external reference whose file is never touched.
+    /// 记录可以被移除的 id：文件刚刚被删除、此前已不在磁盘上，或者该媒体项是外部引用、
+    /// 其文件永远不会被改动。
     /// </summary>
     public IReadOnlyList<long> RemovableIds { get; init; } = [];
 
-    /// <summary>Files that could not be deleted, formatted as "file name：reason"; their records stay.</summary>
+    /// <summary>无法删除的文件，格式为「文件名：原因」；这些文件的记录会保留。</summary>
     public IReadOnlyList<string> Failures { get; init; } = [];
 }

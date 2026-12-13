@@ -36,8 +36,8 @@
               ToolTip="播放 / 暂停动图"
               Visibility="{Binding IsAnimatedImage, Converter={StaticResource BoolToVisibility}}" />
 
-      <!-- Playback speed. Like the progress and volume sliders it stays out of the keyboard focus:
-           a focused drop-down would keep the arrow keys for itself and stop them from scrubbing. -->
+      <!-- 播放速度。与进度滑块和音量滑块一样，它不参与键盘焦点：
+           获得焦点的下拉框会独占方向键，导致无法用方向键拖动进度。 -->
       <StackPanel DockPanel.Dock="Right"
                   VerticalAlignment="Center"
                   Orientation="Horizontal"
@@ -131,9 +131,8 @@
                 Style="{StaticResource ToolbarButtonStyle}"
                 ToolTip="播放 / 暂停" />
 
-        <!-- Both sliders stay out of the keyboard focus on purpose: a Slider takes focus on mouse
-             down, and a focused slider keeps ← / → for its own value, so after dragging the volume
-             the arrow keys would change the volume instead of scrubbing the video. -->
+        <!-- 两个滑块都刻意不参与键盘焦点：Slider 会在鼠标按下时获取焦点，而获得焦点的滑块会
+             把 ← / → 用于调整自身数值，因此拖动过音量之后，方向键会改变音量而不是拖动视频。 -->
         <Slider x:Name="SeekSlider"
                 Grid.Column="1"
                 MinWidth="80"
@@ -149,7 +148,7 @@
                 ToolTip="播放进度（← / → 快退 / 快进 5 秒）"
                 Value="{Binding SeekValue, Mode=TwoWay}" />
 
-        <!-- Dots for the progress markers; the canvas is transparent for clicks except on a dot. -->
+        <!-- 进度标记圆点；画布对点击透明，只有圆点本身可点击。 -->
         <Canvas x:Name="MarkerLayer"
                 Grid.Column="1"
                 Height="20"
@@ -186,7 +185,7 @@
       </Grid>
     </Border>
 
-    <!-- Progress markers: add one at the current position, edit its note, click to jump. -->
+    <!-- 进度标记：在当前位置添加标记、编辑其备注，点击即可跳转。 -->
     <Border Grid.Row="3"
             Margin="12,2,12,10"
             Visibility="{Binding ShowMarkers, Converter={StaticResource BoolToVisibility}}">

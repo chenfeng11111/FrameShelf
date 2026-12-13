@@ -5,13 +5,12 @@ using FrameShelf.App.ViewModels;
 namespace FrameShelf.App.Views;
 
 /// <summary>
-/// The "move to" picker. The view model preselects the folder that holds the files being moved; this
-/// class scrolls the tree down to it once the window is rendered, because a tree that is filled before
-/// it is shown does not scroll to its selected item on its own.
+/// 「移动到」选择框。视图模型会预先选中承载待移动文件的文件夹；本类在窗口渲染完成后把文件夹树
+/// 滚动到该处，因为在显示之前就已填充好的树不会自己滚动到选中项。
 /// </summary>
 public partial class MoveToDialog : Window
 {
-    /// <summary>True once the tree has been scrolled to the preselected folder.</summary>
+    /// <summary>文件夹树已滚动到预选文件夹后为 true。</summary>
     private bool _selectionShown;
 
     public MoveToDialog()
@@ -21,8 +20,8 @@ public partial class MoveToDialog : Window
     }
 
     /// <summary>
-    /// Brings the preselected folder into view. The first layout pass is over when the content is
-    /// rendered, so the containers of the opened path exist and can be measured against the viewport.
+    /// 把预选文件夹带入视野。内容渲染完成时第一次布局过程已经结束，因此已展开路径上的容器都已
+    /// 存在，可以对照视口进行测量。
     /// </summary>
     private void OnContentRendered(object? sender, EventArgs e)
     {

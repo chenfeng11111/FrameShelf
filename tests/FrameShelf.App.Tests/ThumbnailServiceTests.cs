@@ -44,7 +44,7 @@ public sealed class ThumbnailServiceTests
 
         File.SetLastWriteTimeUtc(thumbnailPath, DateTime.UtcNow.AddMinutes(-10));
 
-        // The media file was changed after the thumbnail was made.
+        // 缩略图生成之后，媒体文件又被修改过。
         File.SetLastWriteTimeUtc(mediaPath, DateTime.UtcNow.AddMinutes(-1));
 
         var generator = new StubGenerator();
@@ -111,8 +111,8 @@ public sealed class ThumbnailServiceTests
 
         var result = await service.GetThumbnailAsync(library, record);
 
-        // 400 cached bytes crossed the 250 byte limit: the two oldest entries are deleted while the
-        // thumbnail that was just generated and the more recently used one stay.
+        // 400 字节的缓存超出了 250 字节的上限：最旧的两个条目被删除，而刚刚生成的
+        // 缩略图和最近使用过的那个则保留。
         Assert.NotNull(result);
         Assert.True(File.Exists(result));
         Assert.False(File.Exists(Path.Combine(library.ThumbnailDirectory, "1.jpg")));
@@ -189,7 +189,7 @@ public sealed class ThumbnailServiceTests
 
         Assert.Null(result);
 
-        // The Shell is asked first, the fallback generator runs afterwards.
+        // 先询问 Shell，之后才运行备用生成器。
         Assert.Equal(1, shell.CallCount);
         Assert.Equal(1, fallback.CallCount);
         Assert.Empty(Directory.GetFiles(library.ThumbnailDirectory, "*.tmp"));
@@ -348,7 +348,7 @@ public sealed class ThumbnailServiceTests
 
         public TimeSpan Delay { get; set; }
 
-        /// <summary>Size of the thumbnails written by the stub; a valid JPEG is written when unset.</summary>
+        /// <summary>桩写出的缩略图大小；未设置时会写出一个有效的 JPEG。</summary>
         public int? PayloadSize { get; set; }
 
         public Task<bool> TryGenerateAsync(ThumbnailRequest request, CancellationToken cancellationToken)

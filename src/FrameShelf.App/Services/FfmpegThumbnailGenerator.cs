@@ -5,8 +5,8 @@ using System.IO;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Extracts a frame of a video with ffmpeg. The frame is scaled into a 480 pixel box without
-/// changing the aspect ratio and is never enlarged.
+/// 用 ffmpeg 提取视频的一帧。该帧会在不改动宽高比的前提下缩放到 480 像素的框内，
+/// 并且永远不会被放大。
 /// </summary>
 internal sealed class FfmpegThumbnailGenerator : IThumbnailGenerator
 {
@@ -29,7 +29,7 @@ internal sealed class FfmpegThumbnailGenerator : IThumbnailGenerator
             return false;
         }
 
-        // The first attempt seeks into the file; short clips may not have a frame there.
+        // 第一次尝试会跳到文件内部的某个位置；较短的片段在该位置可能没有帧。
         if (await RunAsync(executable, request, seekSeconds: 1, cancellationToken).ConfigureAwait(false))
         {
             return true;
@@ -76,7 +76,7 @@ internal sealed class FfmpegThumbnailGenerator : IThumbnailGenerator
         startInfo.ArgumentList.Add("-vf");
         startInfo.ArgumentList.Add(ScaleFilter);
 
-        // The cache writes into a ".tmp" file, so the muxer cannot be derived from the extension.
+        // 缓存写入的是 ".tmp" 文件，因此无法根据扩展名推断出封装器。
         startInfo.ArgumentList.Add("-f");
         startInfo.ArgumentList.Add("image2");
         startInfo.ArgumentList.Add("-update");
@@ -98,7 +98,7 @@ internal sealed class FfmpegThumbnailGenerator : IThumbnailGenerator
             or FileNotFoundException
             or PlatformNotSupportedException)
         {
-            // ffmpeg is not installed or cannot be started.
+            // ffmpeg 未安装或无法启动。
             return false;
         }
 
@@ -154,7 +154,7 @@ internal sealed class FfmpegThumbnailGenerator : IThumbnailGenerator
             or NotSupportedException
             or System.ComponentModel.Win32Exception)
         {
-            // The process already ended.
+            // 进程已经结束。
         }
     }
 
@@ -166,7 +166,7 @@ internal sealed class FfmpegThumbnailGenerator : IThumbnailGenerator
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
-            // The pipe was closed while ffmpeg was stopping.
+            // ffmpeg 停止过程中管道被关闭。
         }
     }
 }

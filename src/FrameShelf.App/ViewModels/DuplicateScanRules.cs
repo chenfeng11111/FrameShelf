@@ -3,19 +3,18 @@ using FrameShelf.App.Services;
 
 namespace FrameShelf.App.ViewModels;
 
-/// <summary>One choice of the tolerance selector: an allowed length difference and its label.</summary>
-/// <param name="ToleranceMs">Largest difference between the shortest and longest member of a group.</param>
-/// <param name="Label">Text shown in the selector.</param>
+/// <summary>容差选择框中的一个选项：允许的时长差与其显示文字。</summary>
+/// <param name="ToleranceMs">分组内最短与最长成员之间允许的最大差值。</param>
+/// <param name="Label">显示在选择框中的文字。</param>
 public sealed record DuplicateToleranceOption(long ToleranceMs, string Label);
 
 /// <summary>
-/// Rules of the duration based duplicate search. They are pure so that the grouping can be tested
-/// without a library, and so that the dialog can re-group the candidates it already has when the
-/// tolerance changes, without reading any file again.
+/// 按时长查重的规则。这里是纯逻辑，因此分组逻辑无需资源库即可测试，弹窗在容差变化时也能对已有的
+/// 候选重新分组，不必再次读取任何文件。
 /// </summary>
 public static class DuplicateScanRules
 {
-    /// <summary>The tolerances offered by the dialog; the second entry is the default.</summary>
+    /// <summary>弹窗提供的容差选项；第二项为默认值。</summary>
     public static IReadOnlyList<DuplicateToleranceOption> ToleranceOptions { get; } =
     [
         new(0, "严格（完全相同）"),
@@ -25,17 +24,17 @@ public static class DuplicateScanRules
         new(10000, "±10 秒")
     ];
 
-    /// <summary>The option the dialog starts with.</summary>
+    /// <summary>弹窗初始使用的选项。</summary>
     public static DuplicateToleranceOption DefaultTolerance =>
         ToleranceOptions.First(option => option.ToleranceMs == DuplicateScanOptions.DefaultToleranceMs);
 
     /// <summary>
-    /// Largest tolerance the dialog offers. A video whose length is that far from every other video
-    /// can never end up in a group, so its picture never has to be compared.
+    /// 弹窗提供的最大容差。若某个视频的时长与其他所有视频的差都超过该值，它永远进不了任何分组，
+    /// 因此其画面也无需比对。
     /// </summary>
     public static long MaxToleranceMs => ToleranceOptions.Max(option => option.ToleranceMs);
 
-    /// <summary>Returns the option that matches a tolerance, or the closest one below it.</summary>
+    /// <summary>返回与给定容差匹配的选项；没有完全匹配时返回不超过它的最大选项。</summary>
     public static DuplicateToleranceOption ResolveTolerance(long toleranceMs)
     {
         var match = ToleranceOptions.FirstOrDefault(option => option.ToleranceMs == toleranceMs);
@@ -52,11 +51,10 @@ public static class DuplicateScanRules
     }
 
     /// <summary>
-    /// Groups the candidates by length. A group starts at its shortest member and only takes videos
-    /// that are within <paramref name="toleranceMs"/> of that anchor, so a long run of videos whose
-    /// lengths each differ by less than the tolerance is not chained into one huge group. Candidates
-    /// without a usable duration never join a group. Groups need at least two members; each group is
-    /// ordered by length and carries the suggested item to keep.
+    /// 按时长给候选分组。分组从最短的成员开始，只纳入与该基准相差不超过
+    /// <paramref name="toleranceMs"/> 的视频，因此一串相邻时长差值都小于容差的视频不会连锁成一个
+    /// 大分组。没有可用时长的候选不会进入任何分组。分组至少需要两个成员；每个分组按时长排序，并带有
+    /// 建议保留的项。
     /// </summary>
     public static IReadOnlyList<DuplicateGroup> GroupByDuration(
         IEnumerable<DuplicateCandidate> candidates,
@@ -122,9 +120,8 @@ public static class DuplicateScanRules
     }
 
     /// <summary>
-    /// The member of a group the dialog proposes to keep: the largest file, because a re-encoded copy
-    /// is usually smaller than the original. Equal sizes prefer the library copy over the external
-    /// reference, then the one imported first, so the choice is stable.
+    /// 弹窗建议保留的组内成员：文件最大的那个，因为重新编码过的副本通常比原始文件小。大小相同时优先
+    /// 资源库内的副本而非外部引用，其次优先更早导入的那个，以保证选择稳定。
     /// </summary>
     public static DuplicateCandidate PickSuggestedKeep(IReadOnlyList<DuplicateCandidate> group)
     {
@@ -144,11 +141,9 @@ public static class DuplicateScanRules
     }
 
     /// <summary>
-    /// Returns the videos that share their length with at least one other video within
-    /// <paramref name="maxToleranceMs"/>, i.e. the only ones that can ever be part of a group. Only
-    /// those need a thumbnail fingerprint; a folder whose videos all have different lengths therefore
-    /// costs no thumbnail at all, and the ones that are hashed are still valid for every tolerance the
-    /// dialog offers.
+    /// 返回那些与至少一个其他视频的时长差在 <paramref name="maxToleranceMs"/> 之内的视频，也就是唯一
+    /// 可能进入分组的视频。只有它们需要缩略图指纹；因此若一个文件夹里所有视频时长都不同，就不会产生
+    /// 任何缩略图开销，而被计算过指纹的视频对弹窗提供的每种容差都依然有效。
     /// </summary>
     public static IReadOnlyList<VideoDurationEntry> PicturesThatCouldBeCompared(
         IReadOnlyList<VideoDurationEntry> entries,
@@ -162,8 +157,7 @@ public static class DuplicateScanRules
             .ThenBy(entry => entry.Record.Id)
             .ToList();
 
-        // The entries are compared by reference: they come from one result object, and a caller may
-        // build them before the database ids are assigned.
+        // 这些条目按引用比较：它们来自同一个结果对象，调用方可能在数据库 id 分配之前就构建好了它们。
         var needed = new HashSet<VideoDurationEntry>(ReferenceEqualityComparer.Instance);
 
         for (var index = 0; index < ordered.Count; index++)
@@ -184,11 +178,9 @@ public static class DuplicateScanRules
     }
 
     /// <summary>
-    /// Groups the candidates by length and, when the pictures were compared, splits every length
-    /// group into the pictures that actually match each other. Two different clips that happen to
-    /// have the same length therefore end up in two groups instead of one, and a video whose picture
-    /// matches nothing is listed on its own (<see cref="DuplicateGroupVisualKind.SinglePicture"/>)
-    /// instead of disappearing.
+    /// 先按时长给候选分组，若比对过画面，再把每个时长分组按画面真正相互匹配的情况拆分。这样两个恰好
+    /// 时长相同但内容不同的片段会分成两个分组而不是一个，画面与任何其他视频都对不上的视频也会单独列出
+    /// （<see cref="DuplicateGroupVisualKind.SinglePicture"/>），而不会消失。
     /// </summary>
     public static IReadOnlyList<DuplicateGroup> Group(
         IEnumerable<DuplicateCandidate> candidates,
@@ -213,12 +205,10 @@ public static class DuplicateScanRules
     }
 
     /// <summary>
-    /// Splits one length group into picture clusters. The first member of a cluster is its anchor and
-    /// only a video whose fingerprint is similar to that anchor joins it, so a chain of "each looks a
-    /// bit like the next one" does not merge different scenes into one cluster. Members without a
-    /// fingerprint cannot be compared and are listed alone. A length group in which nothing could be
-    /// hashed is returned unchanged, so turning the picture comparison on never hides duration
-    /// duplicates when no thumbnail is available at all.
+    /// 把一个时长分组拆成若干画面簇。每个簇的第一个成员是它的基准，只有指纹与该基准相似的视频才会
+    /// 加入，因此「每个都跟下一个有点像」这种链式关系不会把不同场景并进同一个簇。没有指纹的成员无法
+    /// 比对，会单独列出。若某个时长分组里没有任何成员能算出指纹，则原样返回该分组，这样在完全没有
+    /// 缩略图可用时，打开画面比对也不会隐藏按时长判定的重复。
     /// </summary>
     public static IReadOnlyList<DuplicateGroup> SplitByPicture(DuplicateGroup group)
     {
@@ -260,7 +250,7 @@ public static class DuplicateScanRules
 
         var groups = new List<DuplicateGroup>();
 
-        // Pairs (the actual copies) come first, the unmatched single pictures after them.
+        // 成对的分组（真正的副本）排在前面，未能匹配的单张画面排在后面。
         foreach (var cluster in clusters.OrderByDescending(cluster => cluster.Count))
         {
             if (cluster.Count >= 2)
@@ -296,8 +286,8 @@ public static class DuplicateScanRules
     }
 
     /// <summary>
-    /// Builds the candidates of a result and re-groups them with another tolerance, without touching
-    /// the disk. Used when the user changes the tolerance of an open dialog.
+    /// 基于一次查重结果构建候选，并用另一个容差重新分组，不访问磁盘。用于用户更改已打开弹窗的
+    /// 容差时。
     /// </summary>
     public static IReadOnlyList<DuplicateGroup> Regroup(
         IEnumerable<VideoDurationEntry> entries,

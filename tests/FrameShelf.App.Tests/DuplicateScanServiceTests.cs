@@ -27,7 +27,7 @@ public sealed class DuplicateScanServiceTests
             TestRecords.Library(Path.Combine("旅行", "b.mp4"), "b.mp4", kind: MediaKind.Video),
             TestRecords.Library(Path.Combine("旅行", "c.mp4"), "c.mp4", kind: MediaKind.Video),
             TestRecords.Library(Path.Combine("旅行", "broken.mp4"), "broken.mp4", kind: MediaKind.Video),
-            // Registered but never on disk: it cannot be compared and has to be reported, not read.
+            // 已登记但文件从不在磁盘上：它无法参与比较，只能被上报，而不会被读取。
             TestRecords.Library(Path.Combine("旅行", "gone.mp4"), "gone.mp4", kind: MediaKind.Video)
         ]);
 
@@ -54,7 +54,7 @@ public sealed class DuplicateScanServiceTests
         Assert.Equal(1, result.UnreadableCount);
         Assert.Equal(1, result.MissingCount);
 
-        // The broken file is opened once and recorded; the missing file is not opened at all.
+        // 损坏的文件会被打开一次并记录；缺失的文件则完全不会被打开。
         Assert.Equal(["broken.mp4"], metadata.Requested);
     }
 
@@ -94,7 +94,7 @@ public sealed class DuplicateScanServiceTests
         Assert.Equal(42_000, group.Items[0].DurationMs);
         Assert.Equal(TimeSpan.FromSeconds(42), (await store.GetMetadataAsync(inserted[0].Id))?.Duration);
 
-        // Measuring is reported first, the thumbnail pass comes next, the switch to grouping last.
+        // 首先上报测量阶段，然后是缩略图处理阶段，最后切换到分组。
         Assert.Equal(DuplicateScanStage.MeasuringDurations, progress.Values[0].Stage);
         Assert.Equal(
             new DuplicateScanProgress(DuplicateScanStage.MeasuringDurations, 2, 2),
@@ -102,7 +102,7 @@ public sealed class DuplicateScanServiceTests
         Assert.Contains(progress.Values, value => value.Stage == DuplicateScanStage.ComparingThumbnails);
         Assert.Equal(DuplicateScanStage.Grouping, progress.Values[^1].Stage);
 
-        // No thumbnail service produces an image here, so the pictures stay unknown.
+        // 这里没有缩略图服务能生成图像，因此画面保持未知。
         Assert.Equal(2, result.FingerprintMissingCount);
         Assert.Equal(0, result.FingerprintedCount);
     }
@@ -243,7 +243,7 @@ public sealed class DuplicateScanServiceTests
             await SaveDurationAsync(store, record.Id, TimeSpan.FromSeconds(10));
         }
 
-        // a and b show the same picture (a gradient), c shows a different one (a checkerboard).
+        // a 和 b 显示相同的画面（渐变），c 显示不同的画面（棋盘格）。
         var thumbnails = new WritingThumbnailService(Path.Combine(workspace.Path, "thumbs"));
         var service = new DuplicateScanService(
             new FakeMetadataService(_ => null),
@@ -260,8 +260,8 @@ public sealed class DuplicateScanServiceTests
         Assert.Equal(3, result.FingerprintedCount);
         Assert.Equal(0, result.FingerprintMissingCount);
 
-        // a and b show the same picture (a gradient), c shows a different one (a checkerboard), so the
-        // length group is split into the copy pair and the lone different picture.
+        // a 和 b 显示相同的画面（渐变），c 显示不同的画面（棋盘格），因此
+        // 时长分组被拆成重复的一对和单独的那张不同画面。
         Assert.Equal(2, result.Groups.Count);
 
         var samePicture = result.Groups[0];
@@ -407,7 +407,7 @@ public sealed class DuplicateScanServiceTests
         }
     }
 
-    /// <summary>Holds the first analysis so that a test can cancel the scan while it runs.</summary>
+    /// <summary>持有第一次分析，以便测试在扫描运行期间将其取消。</summary>
     private sealed class BlockingMetadataService : IMetadataService
     {
         private readonly TaskCompletionSource _release =
@@ -431,8 +431,8 @@ public sealed class DuplicateScanServiceTests
     }
 
     /// <summary>
-    /// Produces a thumbnail per record: a gradient for most files and a checkerboard for
-    /// <c>c.mp4</c>, so the pictures of two records can be equal and of the third one different.
+    /// 为每条记录生成一张缩略图：大多数文件是渐变图，<c>c.mp4</c>
+    /// 则是棋盘格，这样两条记录的画面可以相同，而第三条不同。
     /// </summary>
     private sealed class WritingThumbnailService : IThumbnailService
     {

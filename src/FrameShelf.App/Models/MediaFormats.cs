@@ -3,7 +3,7 @@ using System.IO;
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Supported image and video extensions, shared by the scanner, the importer and the file dialogs.
+/// 受支持的图片与视频扩展名，由扫描器、导入器和文件对话框共用。
 /// </summary>
 public static class MediaFormats
 {
@@ -20,15 +20,14 @@ public static class MediaFormats
     };
 
     /// <summary>
-    /// Image formats that can contain more than one frame. The preview plays them frame by frame
-    /// instead of showing only the first frame.
+    /// 可以包含多帧的图片格式。预览会逐帧播放，而不是只显示第一帧。
     /// </summary>
     public static IReadOnlySet<string> AnimatedImageExtensions { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ".gif", ".webp", ".png", ".avif"
     };
 
-    /// <summary>Returns the media kind for a path, or null when the extension is not supported.</summary>
+    /// <summary>返回路径对应的媒体类型；扩展名不受支持时返回 null。</summary>
     public static MediaKind? GetKind(string filePath)
     {
         var extension = Path.GetExtension(filePath);
@@ -41,11 +40,11 @@ public static class MediaFormats
         return VideoExtensions.Contains(extension) ? MediaKind.Video : null;
     }
 
-    /// <summary>Returns true when the file is an image format that may contain animation.</summary>
+    /// <summary>当文件为可能包含动画的图片格式时返回 true。</summary>
     public static bool SupportsAnimation(string filePath) =>
         AnimatedImageExtensions.Contains(Path.GetExtension(filePath));
 
-    /// <summary>Builds the filter string for <c>Microsoft.Win32.OpenFileDialog</c>.</summary>
+    /// <summary>为 <c>Microsoft.Win32.OpenFileDialog</c> 构建筛选字符串。</summary>
     public static string BuildOpenFileFilter()
     {
         static string Join(IEnumerable<string> extensions) =>

@@ -9,16 +9,16 @@ using Microsoft.Win32;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Creates the WPF dialogs used by the view models. Message boxes and file pickers are hosted here
-/// so that no view model references a window type.
+/// 创建视图模型所使用的 WPF 弹窗。消息框和文件选择框都托管在这里，
+/// 因此没有任何视图模型需要引用窗口类型。
 /// </summary>
 public sealed class DialogService : IDialogService
 {
     private readonly IAppSettingsService _settings;
 
     /// <summary>
-    /// Creates the service. The resizable dialogs remember the size they were closed with in the
-    /// application settings, so that they reopen that way - also after a restart.
+    /// 创建该服务。可调整大小的弹窗会在应用设置中记住关闭时的尺寸，
+    /// 以便再次打开时保持该尺寸 - 重启之后也是如此。
     /// </summary>
     public DialogService(IAppSettingsService settings)
     {
@@ -190,9 +190,9 @@ public sealed class DialogService : IDialogService
     }
 
     /// <summary>
-    /// Stores the divider of the duplicate window after it closed. The share comes from the star
-    /// weights, which the splitter rewrote when the user dragged it, so it does not change when the
-    /// window was too narrow for the minimum column widths.
+    /// 在重复项窗口关闭后保存其分隔条位置。占比取自星号权重，
+    /// 用户拖动分隔条时由分隔条重写这些权重，因此当窗口过窄、
+    /// 达不到最小列宽时该占比也不会变化。
     /// </summary>
     private void RememberDuplicateSplit(DuplicateVideosDialog dialog)
     {
@@ -204,7 +204,7 @@ public sealed class DialogService : IDialogService
         }
         catch (Exception)
         {
-            // Preferences are best effort; the dialog is already closed.
+            // 偏好设置只是尽力保存；此时弹窗已经关闭。
         }
     }
 

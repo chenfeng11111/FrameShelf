@@ -24,7 +24,7 @@ public sealed class MoveToDialogViewModelTests
     [Fact]
     public void SortingIsCaseInsensitiveAndIgnoresTheFullPathOrder()
     {
-        // Sorting by path would put "Zulu" before "alpha" because of the ordinal character order.
+        // 若按路径排序，由于序数字符顺序，「Zulu」会排在「alpha」之前。
         var dialog = new MoveToDialogViewModel(["Zulu", "alpha", "Beta"], initialFolder: null);
 
         var root = Assert.Single(dialog.Roots);
@@ -63,7 +63,7 @@ public sealed class MoveToDialogViewModelTests
 
         var root = Assert.Single(dialog.Roots);
 
-        // The root stays open so that the top-level folders are visible, every folder is collapsed.
+        // 根节点保持展开，以便看到顶层文件夹；其余每个文件夹都处于折叠状态。
         Assert.True(root.IsExpanded);
         Assert.All(EnumerateNodes(root.Children), node => Assert.False(node.IsExpanded));
     }
@@ -85,7 +85,7 @@ public sealed class MoveToDialogViewModelTests
         Assert.True(b.IsSelected);
         Assert.True(a.IsExpanded);
 
-        // The preselection itself and unrelated folders stay collapsed.
+        // 预选中的文件夹本身以及无关的文件夹都保持折叠。
         Assert.False(b.IsExpanded);
         Assert.False(x.IsExpanded);
     }
@@ -106,7 +106,7 @@ public sealed class MoveToDialogViewModelTests
     [Fact]
     public void FilesAtTheLibraryRootPreselectTheRootNode()
     {
-        // Files stored directly in the library have an empty folder; the picker opens at the root.
+        // 直接存放在资源库根部的文件其文件夹为空；选择器会打开在根节点。
         var dialog = new MoveToDialogViewModel(["a"], string.Empty);
 
         var root = Assert.Single(dialog.Roots);
@@ -127,7 +127,7 @@ public sealed class MoveToDialogViewModelTests
     [Fact]
     public void SourceFolderIgnoresAPrimaryThatIsNotPartOfTheMovedFiles()
     {
-        // The primary selection can be an external reference, which is skipped by the move.
+        // 主选中项可能是外部引用，移动时会被跳过。
         var moved = TestRecords.Library(Path.Combine("a", "one.jpg"), "one.jpg");
         var referenced = TestRecords.Referenced(@"C:\Elsewhere\two.jpg");
 
@@ -148,7 +148,7 @@ public sealed class MoveToDialogViewModelTests
         var a = root.Children.Single(node => node.Label == "a");
         var b = a.Children.Single();
 
-        // The tree view selects a node by setting IsSelected, which is what the dialog accepts.
+        // 文件夹树通过设置 IsSelected 来选中节点，弹窗接受的正是这个状态。
         a.IsSelected = false;
         b.IsSelected = true;
 

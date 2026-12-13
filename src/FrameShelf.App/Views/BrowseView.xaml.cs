@@ -9,18 +9,18 @@ namespace FrameShelf.App.Views;
 
 public partial class BrowseView : UserControl
 {
-    /// <summary>WPF reports one wheel notch as 120 units of <see cref="MouseWheelEventArgs.Delta"/>.</summary>
+    /// <summary>WPF 将一格滚轮上报为 <see cref="MouseWheelEventArgs.Delta"/> 的 120 个单位。</summary>
     private const int WheelDeltaPerRow = 120;
 
     private BrowseViewModel? _browse;
 
-    /// <summary>Wheel delta that has not been turned into a row yet, between -119 and 119.</summary>
+    /// <summary>尚未凑成一行的滚轮增量，取值范围在 -119 到 119 之间。</summary>
     private int _wheelDelta;
 
-    /// <summary>External paths of the drag that is currently over the list.</summary>
+    /// <summary>当前位于列表上方的拖放操作所携带的外部路径。</summary>
     private IReadOnlyList<string> _droppedPaths = [];
 
-    /// <summary>Hides the drop hint shortly after the last drag event of a drag that ended in the list.</summary>
+    /// <summary>在列表内结束的拖放操作发出最后一个事件后，稍等片刻再隐藏拖放提示。</summary>
     private readonly DispatcherTimer _dropHintTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
 
     public BrowseView()
@@ -63,12 +63,10 @@ public partial class BrowseView : UserControl
     }
 
     /// <summary>
-    /// Puts the requested row back on top after the list was rebuilt. The rebuild drops every row
-    /// container, and while the new rows are measured WPF counts a viewport that is taller than the
-    /// real one, so it clamps the offset of a list scrolled near its end to a smaller maximum. That
-    /// clamp is not undone when the viewport grows back, which shows up as the scroll bar stepping
-    /// forward whenever a file is deleted or renamed; applying the row again after the layout pass
-    /// keeps the list where the user left it.
+    /// 在列表重建之后把请求的行重新放回顶部。重建会丢弃所有行容器，而在测量新行时 WPF 会把
+    /// 视口算得比实际更高，于是它会将近乎滚到底部的列表偏移量压缩到一个更小的上限。视口恢复后
+    /// 这个压缩并不会被撤销，表现为每次删除或重命名文件时滚动条都会往前跳一格；在布局过程
+    /// 结束后再应用一次该行，列表就会停留在用户离开时的位置。
     /// </summary>
     private void OnScrollToRowRequested(int row)
     {
@@ -85,8 +83,8 @@ public partial class BrowseView : UserControl
                     return;
                 }
 
-                // CanContentScroll is on, so the offset counts rows. The scroll viewer coerces the
-                // row to the last one that still fits when the new list is shorter than before.
+                // 已开启 CanContentScroll，因此偏移量以行计数。当新列表比之前更短时，
+                // 滚动视图会把该行强制修正为最后一个仍能完整显示的行。
                 if (Math.Abs(scrollViewer.VerticalOffset - row) > 0.01)
                 {
                     scrollViewer.ScrollToVerticalOffset(row);
@@ -105,7 +103,7 @@ public partial class BrowseView : UserControl
             return;
         }
 
-        // Reserve room for the list padding and the vertical scroll bar.
+        // 为列表内边距和垂直滚动条预留空间。
         _browse.UpdateViewportWidth(Math.Max(0, RowList.ActualWidth - 44));
     }
 
@@ -116,7 +114,7 @@ public partial class BrowseView : UserControl
             return;
         }
 
-        // CanContentScroll is true, so VerticalOffset counts rows rather than pixels.
+        // CanContentScroll 为 true，因此 VerticalOffset 以行而不是像素计数。
         var topRow = Math.Max(0, (int)Math.Round(e.VerticalOffset));
         _browse.SetTopRow(topRow);
     }
@@ -159,18 +157,16 @@ public partial class BrowseView : UserControl
             return;
         }
 
-        // The default list step is SystemParameters.WheelScrollLines, three rows on a default
-        // Windows install. The grid moves exactly one row per notch instead, so the wheel always
-        // lands on a row boundary.
+        // 列表默认的滚动步长取自 SystemParameters.WheelScrollLines，在默认的 Windows 安装中
+        // 为三行。这里改为每格滚轮恰好移动一行，因此滚轮总是停在行的边界上。
         ScrollRows(e.Delta);
         e.Handled = true;
     }
 
     /// <summary>
-    /// Scrolls the row list by whole rows. One notch is 120 units, while precision touchpads send
-    /// smaller deltas in quick succession: the remainder is carried between events so a fast flick
-    /// still moves proportionally, and a direction change starts from zero rather than spending
-    /// the leftover delta the other way.
+    /// 按整行滚动行列表。一格滚轮是 120 个单位，而精密触摸板会连续发送更小的增量：余数会在
+    /// 多个事件之间累积，因此快速滑动仍然按比例移动；改变方向时从零重新开始，而不会把剩余的
+    /// 增量反向消耗掉。
     /// </summary>
     private void ScrollRows(int delta)
     {
@@ -195,9 +191,9 @@ public partial class BrowseView : UserControl
             return;
         }
 
-        // A positive delta means the wheel turned up, which moves toward the start of the list, the
-        // same direction as the default ListBox. CanContentScroll is on, so VerticalOffset counts
-        // rows and ScrollableHeight is the index of the last scrollable row.
+        // 正增量表示滚轮向上滚，即朝列表开头移动，方向与默认的 ListBox 一致。已开启
+        // CanContentScroll，因此 VerticalOffset 以行计数，ScrollableHeight 是最后一个可滚动行的
+        // 索引。
         var offset = Math.Clamp(
             scrollViewer.VerticalOffset - rows,
             0,
@@ -248,9 +244,8 @@ public partial class BrowseView : UserControl
     }
 
     /// <summary>
-    /// Files dragged in from outside the application are imported into the folder selected in the
-    /// tree. The payload is read when the drag enters the list, so that a drag over the cards does
-    /// not stat every dropped path again for each mouse move.
+    /// 从应用外部拖入的文件会导入到文件夹树中选中的文件夹。拖放负载在拖放进入列表时读取，
+    /// 这样在卡片上方拖动时，不必在每次鼠标移动时都重新读取每个被拖入路径的文件状态。
     /// </summary>
     private void DropArea_DragEnter(object sender, DragEventArgs e)
     {
@@ -260,10 +255,9 @@ public partial class BrowseView : UserControl
 
     private void DropArea_DragOver(object sender, DragEventArgs e) => ApplyDropState(e);
 
-    // WPF raises DragLeave followed by DragEnter while the pointer moves between the list and its
-    // cards, and a drag cancelled with Esc sends DragLeave without any follow-up event at all. So
-    // the hint is hidden a moment later instead of on the spot, and any further drag event cancels
-    // that.
+    // 当指针在列表与其中的卡片之间移动时，WPF 会先触发 DragLeave 再触发 DragEnter；而用 Esc
+    // 取消的拖放只会发出 DragLeave，之后没有任何后续事件。因此提示不在当下隐藏，而是稍后隐藏，
+    // 并且任何后续的拖放事件都会取消这次隐藏。
     private void DropArea_DragLeave(object sender, DragEventArgs e) => _dropHintTimer.Start();
 
     private void DropArea_Drop(object sender, DragEventArgs e)
@@ -271,8 +265,7 @@ public partial class BrowseView : UserControl
         e.Handled = true;
         ResetDrop();
 
-        // The payload of the drop itself is read again; the paths remembered from DragEnter only
-        // decide whether the hint is shown.
+        // 拖放本身会重新读取一次负载；在 DragEnter 时记住的路径只用于决定是否显示提示。
         var accepted = BrowseDropRules.AcceptedPaths(GetDroppedPaths(e));
 
         e.Effects = _browse is not null && _browse.HandleDrop(accepted)

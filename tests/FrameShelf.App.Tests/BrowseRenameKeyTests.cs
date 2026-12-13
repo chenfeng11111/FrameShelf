@@ -27,14 +27,14 @@ public sealed class BrowseRenameKeyTests
         browse.Attach(store, CancellationToken.None);
         await browse.ReloadAsync(preserveSelection: false);
 
-        // Without a selection the key is left for the rest of the window.
+        // 没有选中项时，该按键留给窗口的其他部分处理。
         Assert.False(browse.HandleKey(Key.F2, control: false, shift: false));
 
         var raised = 0;
         browse.RenameRequested += (_, _) => raised++;
 
-        // One file and several files both ask the main view model to rename the selection; it is
-        // the number of selected files that decides between the single and the batch flow.
+        // 单个文件和多个文件都会请求主视图模型重命名选中项；由选中文件的数量
+        // 决定走单个流程还是批量流程。
         browse.HandleItemClick(browse.Items[0], control: false, shift: false);
         Assert.True(browse.HandleKey(Key.F2, control: false, shift: false));
 

@@ -14,9 +14,8 @@ using SkiaSharp;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// The right-top panel: shows the selected image, plays its frames when the image is animated, or
-/// plays the selected video. The public surface below is the contract with <see cref="MainViewModel"/>
-/// and the views and must not change.
+/// 右上方面板：显示选中的图片，图片为动图时播放其帧，或播放选中的视频。
+/// 下面公开的成员是与 <see cref="MainViewModel"/> 及视图之间的约定，不得更改。
 /// </summary>
 public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 {
@@ -25,16 +24,16 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private const int MinDecodePixels = 512;
     private const int DefaultVolume = 80;
 
-    /// <summary>Shortest delay the animation timer schedules; frames shorter than this are shown at once.</summary>
+    /// <summary>动画定时器调度的最短延迟；短于该时长的帧会立即显示。</summary>
     private static readonly TimeSpan MinAnimationDelay = TimeSpan.FromMilliseconds(10);
 
-    /// <summary>Longest delay the animation timer schedules; longer frame delays keep the last frame.</summary>
+    /// <summary>动画定时器调度的最长延迟；帧延迟超过该时长时保留最后一帧。</summary>
     private static readonly TimeSpan MaxAnimationDelay = TimeSpan.FromSeconds(1);
 
-    /// <summary>How many seconds the left and right arrow keys move the playback position.</summary>
+    /// <summary>左右方向键每次移动播放位置的秒数。</summary>
     public const int SeekStepSeconds = 5;
 
-    /// <summary>How much one press of the up and down arrow keys changes the volume.</summary>
+    /// <summary>每按一次上下方向键改变音量的幅度。</summary>
     public const int VolumeStep = 5;
 
     private readonly DispatcherTimer _playbackTimer;
@@ -53,10 +52,10 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private int _markerVersion;
     private long _pendingSeekMs = -1;
 
-    /// <summary>Speed the player was last asked to run at; NaN forces the next apply.</summary>
+    /// <summary>播放器最后一次被要求使用的倍速；NaN 表示下次需要重新应用。</summary>
     private double _appliedPlaybackRate = double.NaN;
 
-    /// <summary>Speed shown by the selector; assigned by the constructor and never null afterwards.</summary>
+    /// <summary>选择框显示的倍速；由构造函数赋值，此后不会为 null。</summary>
     private PlaybackRateOption _selectedPlaybackRate;
 
     private SKBitmap? _image;
@@ -73,7 +72,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private bool _startupMuted;
     private bool _disposed;
 
-    /// <summary>Creates the preview panel using the services from the composition root.</summary>
+    /// <summary>使用组合根中的服务创建预览面板。</summary>
     public PreviewViewModel(AppServices services)
         : this(
             (services ?? throw new ArgumentNullException(nameof(services))).ThumbnailService,
@@ -82,7 +81,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     {
     }
 
-    /// <summary>Creates the preview panel with explicit dependencies. Intended for tests.</summary>
+    /// <summary>使用显式依赖创建预览面板，供测试使用。</summary>
     internal PreviewViewModel(
         IThumbnailService thumbnailService,
         IDialogService? dialogs = null,
@@ -94,8 +93,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         _dialogs = dialogs;
         _settings = settings;
 
-        // The selector and the applied speed are one choice: an unknown or missing saved speed falls
-        // back to the nearest offered one, so the player never gets a rate it would reject.
+        // 选择框与生效的倍速是同一个选择：保存的倍速未知或缺失时，回退到最接近的
+        // 可选倍速，这样播放器永远不会收到它会拒绝的倍速。
         PlaybackRateOptions =
         [
             .. PlaybackRates.Supported.Select(rate => new PlaybackRateOption(rate, PlaybackRates.Format(rate)))
@@ -118,41 +117,41 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         _animationTimer.Tick += OnAnimationTick;
     }
 
-    /// <summary>Raised when the image or its transform changed and the surface has to repaint.</summary>
+    /// <summary>图片或其变换发生变化、画布需要重绘时引发。</summary>
     public event Action? ImageChanged;
 
-    /// <summary>Raised when the media player was created and has to be attached to the video view.</summary>
+    /// <summary>媒体播放器已创建、需要挂接到视频视图时引发。</summary>
     public event Action? PlayerChanged;
 
-    /// <summary>Raised when the panel wants a message in the status bar, for example after a marker was added.</summary>
+    /// <summary>面板需要在状态栏显示消息时引发，例如添加进度标记之后。</summary>
     public event Action<string>? StatusRequested;
 
-    /// <summary>Progress markers of the shown video, ordered by position.</summary>
+    /// <summary>当前视频的进度标记，按位置排序。</summary>
     public ObservableCollection<MediaMarkerViewModel> Markers { get; } = [];
 
     /// <summary>
-    /// False hides the progress marker strip and stops marker editing; the duplicate window sets it
-    /// because it only compares copies and never attaches a store for markers.
+    /// 为 false 时隐藏进度标记条并停止标记编辑；查重窗口会把它设为 false，
+    /// 因为它只比较副本，从不为标记挂接存储。
     /// </summary>
     public bool MarkerEditingEnabled { get; set; } = true;
 
-    /// <summary>True when a video is selected; the marker strip is only shown for videos.</summary>
+    /// <summary>选中视频时为 true；进度标记条仅对视频显示。</summary>
     public bool ShowMarkers => MarkerEditingEnabled && IsVideo;
 
-    /// <summary>True when the shown video has at least one progress marker.</summary>
+    /// <summary>当前视频至少有一个进度标记时为 true。</summary>
     public bool HasMarkers => Markers.Count > 0;
 
-    /// <summary>True when a marker can be added, that is when the video player is prepared.</summary>
+    /// <summary>可以添加标记时为 true，即视频播放器已准备好。</summary>
     public bool CanAddMarker => IsVideo && _media is not null;
 
-    /// <summary>Hint shown while the shown video has no markers yet.</summary>
+    /// <summary>当前视频还没有任何进度标记时显示的提示。</summary>
     public string MarkerHintText =>
         "播放或点击进度条定位到需要的位置，再点「＋ 添加标记」记录当前进度并填写备注；点击标记即可跳转。";
 
-    /// <summary>Connects the store of the open library so that markers can be read and written.</summary>
+    /// <summary>连接已打开资源库的存储，以便读取和写入标记。</summary>
     public void AttachStore(ILibraryStore? store) => _store = store;
 
-    /// <summary>File name of the shown media, or a hint when nothing is selected.</summary>
+    /// <summary>当前媒体的文件名；未选择任何内容时显示提示文案。</summary>
     public string Title => _record?.FileName ?? "未选择媒体";
 
     public bool HasMedia => _record is not null;
@@ -161,71 +160,71 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     public bool IsVideo => _record?.Kind == MediaKind.Video;
 
-    /// <summary>True while the image surface is shown: an image, or the thumbnail of a video.</summary>
+    /// <summary>显示图片画布时为 true：图片本身，或视频的缩略图。</summary>
     public bool ShowImage => IsImage || (IsVideo && !ShowVideo);
 
-    /// <summary>True while the video view is shown, that is once playback was started.</summary>
+    /// <summary>显示视频视图时为 true，即播放已经开始之后。</summary>
     public bool ShowVideoView => IsVideo && ShowVideo;
 
-    /// <summary>True while nothing is selected.</summary>
+    /// <summary>未选择任何内容时为 true。</summary>
     public bool ShowHint => _record is null;
 
-    /// <summary>True while an animated image is shown and its frames can be played.</summary>
+    /// <summary>正在显示动图且可以播放其帧时为 true。</summary>
     public bool IsAnimatedImage => _animation is not null;
 
     public string HintText => "在中间选择一个图片或视频以预览。";
 
-    /// <summary>The decoded image or the current frame of an animated image, owned by this view model.</summary>
+    /// <summary>解码后的图片或动图的当前帧，由该视图模型负责释放。</summary>
     public SKBitmap? Image => _image;
 
-    /// <summary>Width of the image after applying its encoded orientation.</summary>
+    /// <summary>应用自身记录的图像方向之后，图片的宽度。</summary>
     public int DisplayWidth { get; private set; }
 
-    /// <summary>Height of the image after applying its encoded orientation.</summary>
+    /// <summary>应用自身记录的图像方向之后，图片的高度。</summary>
     public int DisplayHeight { get; private set; }
 
-    /// <summary>Maps the encoded pixels to display coordinates centered on the origin.</summary>
+    /// <summary>把编码像素映射到以原点为中心的显示坐标。</summary>
     public SKMatrix Orientation { get; private set; } = SKMatrix.Identity;
 
-    /// <summary>Zoom factor relative to "fit to panel"; 1 means fit.</summary>
+    /// <summary>相对于「适应面板」的缩放倍数；1 表示适应。</summary>
     public double Zoom { get; private set; } = 1;
 
-    /// <summary>Horizontal pan in device independent pixels.</summary>
+    /// <summary>水平平移量，单位为设备无关像素。</summary>
     public double OffsetX { get; private set; }
 
-    /// <summary>Vertical pan in device independent pixels.</summary>
+    /// <summary>垂直平移量，单位为设备无关像素。</summary>
     public double OffsetY { get; private set; }
 
-    /// <summary>The media player, created when the first video is shown.</summary>
+    /// <summary>媒体播放器，在显示第一个视频时创建。</summary>
     public MediaPlayer? Player => _player;
 
-    /// <summary>Label of the play / pause button.</summary>
+    /// <summary>播放 / 暂停按钮的文案。</summary>
     public string PlayButtonText => IsPlaying ? "暂停" : "播放";
 
-    /// <summary>Label of the button that plays or pauses an animated image.</summary>
+    /// <summary>播放或暂停动图的按钮文案。</summary>
     public string AnimationButtonText => IsAnimationPlaying ? "暂停动图" : "播放动图";
 
-    /// <summary>Set by the view while the user drags the seek slider.</summary>
+    /// <summary>用户拖动进度滑杆期间由视图置位。</summary>
     public bool IsSeeking { get; set; }
 
     [ObservableProperty]
     private bool _isLoading;
 
-    /// <summary>Error text shown inside the panel; null when everything is fine.</summary>
+    /// <summary>面板内显示的错误文本；一切正常时为 null。</summary>
     [ObservableProperty]
     private string? _message;
 
     [ObservableProperty]
     private bool _isPlaying;
 
-    /// <summary>True while the frames of an animated image are being played.</summary>
+    /// <summary>正在播放动图的帧时为 true。</summary>
     [ObservableProperty]
     private bool _isAnimationPlaying;
 
     [ObservableProperty]
     private bool _isMuted;
 
-    /// <summary>Seek position in thousandths of the length.</summary>
+    /// <summary>跳转位置，按总时长的千分比表示。</summary>
     [ObservableProperty]
     private double _seekValue;
 
@@ -236,13 +235,13 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private string _timeText = "00:00 / 00:00";
 
     /// <summary>
-    /// For videos: false while the thumbnail is shown, true once the video view takes over
-    /// (the user pressed play, or no thumbnail could be produced).
+    /// 对视频而言：显示缩略图时为 false，视频视图接管后为 true
+    /// （用户按下播放，或无法生成缩略图）。
     /// </summary>
     [ObservableProperty]
     private bool _showVideo;
 
-    /// <summary>Shows the given media item; null clears the panel.</summary>
+    /// <summary>显示指定的媒体项；传 null 清空面板。</summary>
     public void Show(Library? library, MediaRecord? record)
     {
         if (_disposed)
@@ -252,8 +251,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         if (IsSameMedia(library, record, _library, _record))
         {
-            // Reloading the browser hands over a new record object for the media that is already
-            // shown. Restarting the preview for it would cut playback on every filter or sort change.
+            // 重新加载浏览区时会为已经显示的媒体传入新的记录对象。
+            // 为此重启预览会在每次筛选或排序变化时中断播放。
             _record = record;
             return;
         }
@@ -287,7 +286,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         if (record.Kind == MediaKind.Video)
         {
-            // Markers are library data, so they are listed even while the file itself is missing.
+            // 标记属于资源库数据，因此即使文件本身缺失也会照常列出。
             _markerMediaId = record.Id;
             _ = LoadMarkersAsync(record.Id);
         }
@@ -306,8 +305,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         else
         {
-            // The player is prepared silently so that the length is known; the panel shows the
-            // thumbnail until the user starts playback.
+            // 播放器会静默地准备好，以便获知时长；在用户开始播放之前，
+            // 面板显示缩略图。
             StartPlayback(path);
             _ = LoadThumbnailAsync(library, record);
         }
@@ -315,13 +314,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanAddMarker));
     }
 
-    /// <summary>Stops playback and clears the panel when the library closes.</summary>
+    /// <summary>资源库关闭时停止播放并清空面板。</summary>
     public void Stop() => Show(null, null);
 
     /// <summary>
-    /// Returns true when both arguments describe the media that is already shown. Records are rebuilt
-    /// on every browser reload, so the identity of the shown media is its record id and stored path
-    /// inside the same library, not the object.
+    /// 当两个参数描述的是当前已显示的媒体时返回 true。每次重新加载浏览区都会重建记录，
+    /// 因此已显示媒体的身份是同一资源库内的记录 id 与存储路径，而非对象本身。
     /// </summary>
     internal static bool IsSameMedia(
         Library? library,
@@ -344,8 +342,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Loads the progress markers of a video from the library database into <see cref="Markers"/>.
-    /// Results for a media item that is no longer shown are dropped.
+    /// 从资源库数据库把视频的进度标记加载到 <see cref="Markers"/> 中。
+    /// 对已不再显示的媒体返回的结果会被丢弃。
     /// </summary>
     internal async Task LoadMarkersAsync(long mediaId)
     {
@@ -364,7 +362,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
             if (_disposed || _markerMediaId != mediaId || version != _markerVersion)
             {
-                // Another media item is shown now, or a marker was added or removed meanwhile.
+                // 此时已切换到另一个媒体项，或者期间添加/删除了标记。
                 return;
             }
 
@@ -379,15 +377,15 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            // The library was closed while the markers were loading.
+            // 加载标记期间资源库被关闭了。
         }
         catch (Exception)
         {
-            // Markers are an extra: a database that cannot be read still lets the video play.
+            // 标记只是附加功能：数据库读不出来时视频仍然可以播放。
         }
     }
 
-    /// <summary>Clears the marker list when another media item or no media item is shown.</summary>
+    /// <summary>切换到其他媒体项或没有媒体项时清空标记列表。</summary>
     private void ResetMarkers()
     {
         _markerMediaId = 0;
@@ -403,7 +401,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         NotifyMarkersChanged();
     }
 
-    /// <summary>Inserts a marker so that the list stays ordered by position.</summary>
+    /// <summary>插入标记，并保持列表按位置排序。</summary>
     private void InsertMarker(MediaMarkerViewModel marker)
     {
         var index = Markers.Count;
@@ -419,7 +417,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private void NotifyMarkersChanged() =>
         OnPropertyChanged(nameof(HasMarkers));
 
-    /// <summary>Reports the size of the image surface so that fit, zoom and pan can be computed.</summary>
+    /// <summary>报告图片画布的尺寸，以便计算适应、缩放与平移。</summary>
     public void SetViewportSize(double width, double height)
     {
         if (width <= 0 || height <= 0)
@@ -432,7 +430,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         ClampOffsets();
     }
 
-    /// <summary>Multiplies the zoom factor; values are clamped between fit and 8× fit.</summary>
+    /// <summary>乘以缩放倍数；取值被限制在适应与 8 倍适应之间。</summary>
     public void ZoomBy(double factor)
     {
         if (_image is null || _imageIsThumbnail || factor <= 0)
@@ -444,7 +442,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         ClampOffsets();
     }
 
-    /// <summary>Moves the image by the given amount of device independent pixels.</summary>
+    /// <summary>按给定的设备无关像素量平移图片。</summary>
     public void PanBy(double deltaX, double deltaY)
     {
         if (_image is null || _imageIsThumbnail)
@@ -457,7 +455,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         ClampOffsets();
     }
 
-    /// <summary>Switches between "fit to panel" and the original pixel size.</summary>
+    /// <summary>在「适应面板」与原始像素尺寸之间切换。</summary>
     public void ToggleFit()
     {
         if (_image is null || _imageIsThumbnail)
@@ -484,7 +482,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         ClampOffsets();
     }
 
-    /// <summary>Seeks to the given fraction of the length (0 to 1).</summary>
+    /// <summary>跳转到总时长的指定比例位置（0 到 1）。</summary>
     public void SeekTo(double fraction)
     {
         var player = _player;
@@ -494,7 +492,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // An explicit seek wins over a pending marker jump that could not be applied yet.
+        // 显式跳转优先于尚未能应用的待处理标记跳转。
         _pendingSeekMs = -1;
 
         try
@@ -503,11 +501,11 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            // Seeking can fail while the player is still opening the media.
+            // 播放器仍在打开媒体，此时跳转可能失败。
         }
     }
 
-    /// <summary>Moves the playback position by the given number of seconds, clamped to the media length.</summary>
+    /// <summary>按给定秒数移动播放位置，并限制在媒体时长范围内。</summary>
     public void SeekBy(double seconds)
     {
         var player = _player;
@@ -517,7 +515,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // An explicit seek wins over a pending marker jump that could not be applied yet.
+        // 显式跳转优先于尚未能应用的待处理标记跳转。
         _pendingSeekMs = -1;
 
         try
@@ -533,13 +531,13 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            // Seeking can fail while the player is still opening the media.
+            // 播放器仍在打开媒体，此时跳转可能失败。
         }
     }
 
     /// <summary>
-    /// Jumps to a position given in milliseconds, clamped to the media length. Returns false while
-    /// there is no player or its length is not known yet, so a marker can never crash the player.
+    /// 跳转到以毫秒给定的位置，并限制在媒体时长范围内。没有播放器或其时长未知时返回
+    /// false，因此标记绝不会让播放器崩溃。
     /// </summary>
     public bool SeekToPosition(long positionMs)
     {
@@ -562,19 +560,19 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             var target = Math.Clamp(positionMs, 0, Math.Max(0, length - 1));
             player.Time = target;
 
-            // Publish the new position immediately; the playback timer only refreshes it every 250 ms.
+            // 立即发布新位置；播放定时器每 250 毫秒才刷新一次。
             SeekValue = target / (double)length * 1000;
             TimeText = $"{FormatHelpers.FormatTime(target)} / {FormatHelpers.FormatTime(length)}";
             return true;
         }
         catch (Exception)
         {
-            // Seeking can fail while the player is still opening the media.
+            // 播放器仍在打开媒体，此时跳转可能失败。
             return false;
         }
     }
 
-    /// <summary>Position of the player in milliseconds, or -1 while the video is not prepared.</summary>
+    /// <summary>播放器的当前位置（毫秒）；视频尚未准备好时为 -1。</summary>
     private long GetCurrentPositionMs()
     {
         var player = _player;
@@ -593,23 +591,23 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            // The player is still opening the media.
+            // 播放器仍在打开媒体。
             return -1;
         }
     }
 
-    /// <summary>Raises the volume by one step; a muted player is unmuted so the change is audible.</summary>
+    /// <summary>把音量提高一档；静音的播放器会取消静音，以便听到变化。</summary>
     public void VolumeUp() => AdjustVolume(VolumeStep);
 
-    /// <summary>Lowers the volume by one step.</summary>
+    /// <summary>把音量降低一档。</summary>
     public void VolumeDown() => AdjustVolume(-VolumeStep);
 
-    /// <summary>Changes the volume by <paramref name="delta"/> and clamps it to 0-100.</summary>
+    /// <summary>按 <paramref name="delta"/> 调整音量，并限制在 0-100。</summary>
     public void AdjustVolume(int delta)
     {
         Volume = (int)Math.Clamp(Volume + (long)delta, 0, 100);
 
-        // Raising the volume is an explicit request to hear something, so it also cancels mute.
+        // 调高音量意味着明确希望听到声音，因此同时取消静音。
         if (delta > 0 && IsMuted)
         {
             IsMuted = false;
@@ -617,7 +615,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Returns the position a relative jump ends at, clamped to the media; an unknown current time counts as the start.
+    /// 返回相对跳转的终点位置，并限制在媒体范围内；当前时间未知时按起点计算。
     /// </summary>
     internal static long GetSeekTarget(long time, long length, double seconds)
     {
@@ -628,16 +626,15 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         return Math.Clamp(current + delta, 0, last);
     }
 
-    /// <summary>Speeds offered by the playback speed selector, slowest first.</summary>
+    /// <summary>播放速度选择框提供的倍速，从慢到快。</summary>
     public IReadOnlyList<PlaybackRateOption> PlaybackRateOptions { get; }
 
-    /// <summary>The speed applied to playback, as a multiple of normal speed.</summary>
+    /// <summary>应用于播放的倍速，即正常速度的倍数。</summary>
     public double PlaybackRate => SelectedPlaybackRate.Rate;
 
     /// <summary>
-    /// Speed shown by the selector and applied to the player. The value is always one of
-    /// <see cref="PlaybackRateOptions"/>; a clearing binding is answered with the current selection
-    /// so the selector never ends up empty.
+    /// 选择框显示并应用到播放器的倍速。取值始终是 <see cref="PlaybackRateOptions"/> 中的一项；
+    /// 绑定清空时会以当前选中项作答，因此选择框永远不会变空。
     /// </summary>
     public PlaybackRateOption SelectedPlaybackRate
     {
@@ -646,7 +643,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         {
             if (value is null)
             {
-                // The selector must never lose its selection: report the current one back to the binding.
+                // 选择框绝不能丢失选中项：把当前选中项回报给绑定。
                 OnPropertyChanged();
                 return;
             }
@@ -673,13 +670,13 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Switches to the next faster offered speed; the fastest speed stays.</summary>
+    /// <summary>切换到下一档更快的倍速；最快档保持不变。</summary>
     public void SpeedUp() => StepPlaybackRate(1);
 
-    /// <summary>Switches to the next slower offered speed; the slowest speed stays.</summary>
+    /// <summary>切换到下一档更慢的倍速；最慢档保持不变。</summary>
     public void SpeedDown() => StepPlaybackRate(-1);
 
-    /// <summary>Maps any speed to the offered option that represents it, the nearest one when unsupported.</summary>
+    /// <summary>把任意倍速映射到代表它的可选项，不支持时取最接近的一项。</summary>
     private PlaybackRateOption GetPlaybackRateOption(double rate)
     {
         var normalized = PlaybackRates.Normalize(rate);
@@ -695,7 +692,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         return PlaybackRateOptions.First(option => option.Rate == PlaybackRates.Normal);
     }
 
-    /// <summary>Moves the selection one step through the offered speeds, staying on the first and last.</summary>
+    /// <summary>在各档倍速之间移动选择，到首尾时保持不变。</summary>
     private void StepPlaybackRate(int delta)
     {
         var index = 0;
@@ -714,9 +711,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Pushes <see cref="PlaybackRate"/> to the player. LibVLC only accepts a rate once an input is
-    /// open, so the selection change, the first playing event and the playback timer all apply it;
-    /// the timer retries while the player still reports an unchanged rate.
+    /// 把 <see cref="PlaybackRate"/> 推送给播放器。LibVLC 只在其输入打开后才接受倍速，
+    /// 因此选中项变化、首次播放事件与播放定时器都会应用它；
+    /// 当播放器仍报告倍速未变时，定时器会重试。
     /// </summary>
     private void ApplyPlaybackRate()
     {
@@ -736,11 +733,11 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            // The player is being released; the next tick tries again.
+            // 播放器正在释放；下一个定时器周期会再次尝试。
         }
     }
 
-    /// <summary>Remembers the chosen speed for the next session; an unwritable profile keeps it in memory.</summary>
+    /// <summary>记住本次选择的倍速供下次使用；配置文件不可写时保留在内存中。</summary>
     private void PersistPlaybackRate(double rate)
     {
         var settings = _settings;
@@ -758,7 +755,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            // The speed still applies for this session when the settings cannot be written.
+            // 设置无法写入时，倍速在本次会话内依然生效。
         }
     }
 
@@ -772,7 +769,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // Playback replaces the thumbnail with the video view.
+        // 播放会用视频视图取代缩略图。
         if (!ShowVideo)
         {
             ShowVideo = true;
@@ -781,7 +778,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         if (_pauseWhenStarted)
         {
-            // The user starts playback before the first frame was paused.
+            // 用户在首帧暂停之前就开始了播放。
             EnsurePlaying();
             return;
         }
@@ -805,8 +802,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Adds a marker at the current playback position. The note is optional: an empty note keeps the
-    /// time point only, and cancelling the prompt adds nothing.
+    /// 在当前播放位置添加标记。备注是可选的：备注留空时只记录时间点，
+    /// 取消输入框则不会添加任何内容。
     /// </summary>
     [RelayCommand]
     private async Task AddMarkerAsync()
@@ -841,7 +838,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         var timeText = FormatHelpers.FormatTime(position);
 
-        // The position is captured before the prompt, so a running video does not move the marker.
+        // 位置在弹窗之前就已捕获，因此正在播放的视频不会改变标记位置。
         var note = dialogs.PromptText(
             "添加进度标记",
             $"当前进度 {timeText}。可以为这个标记添加备注（留空则只记录时间点）：");
@@ -854,7 +851,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         await AddMarkerAtAsync(position, note);
     }
 
-    /// <summary>Stores a marker for the shown video and inserts it into the marker list.</summary>
+    /// <summary>为当前视频保存标记，并插入到标记列表中。</summary>
     internal async Task<MediaMarkerViewModel?> AddMarkerAtAsync(long positionMs, string? note)
     {
         var record = _record;
@@ -888,7 +885,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Jumps to a marker: reveals the video frame and plays on from the marker.</summary>
+    /// <summary>跳转到标记：显示视频画面并从该标记继续播放。</summary>
     [RelayCommand]
     private void JumpToMarker(MediaMarkerViewModel? marker)
     {
@@ -909,14 +906,14 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             ClearImage();
         }
 
-        // Clicking a marker is a request to watch from there, so playback starts or continues.
+        // 点击标记即表示希望从该处观看，因此开始或继续播放。
         EnsurePlaying();
 
-        // The player may still be opening the media: the jump is then applied once its length is known.
+        // 播放器可能仍在打开媒体：此时先记下跳转，等时长可用后再应用。
         _pendingSeekMs = SeekToPosition(marker.PositionMs) ? -1 : marker.PositionMs;
     }
 
-    /// <summary>Edits the note of an existing marker.</summary>
+    /// <summary>编辑已有标记的备注。</summary>
     [RelayCommand]
     private async Task EditMarkerNoteAsync(MediaMarkerViewModel? marker)
     {
@@ -941,7 +938,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         await UpdateMarkerNoteAsync(marker, note);
     }
 
-    /// <summary>Stores a new note for a marker and refreshes its chip.</summary>
+    /// <summary>为标记保存新的备注并刷新其条目。</summary>
     internal async Task<bool> UpdateMarkerNoteAsync(MediaMarkerViewModel marker, string? note)
     {
         var store = _store;
@@ -972,11 +969,11 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    /// <summary>Deletes a marker from the library database and the marker list.</summary>
+    /// <summary>从资源库数据库和标记列表中删除一个标记。</summary>
     [RelayCommand]
     private Task RemoveMarkerAsync(MediaMarkerViewModel? marker) => DeleteMarkerAsync(marker);
 
-    /// <summary>Removes one marker; returns false when there is nothing to remove or the store failed.</summary>
+    /// <summary>删除单个标记；没有可删除的内容或存储失败时返回 false。</summary>
     internal async Task<bool> DeleteMarkerAsync(MediaMarkerViewModel? marker)
     {
         var store = _store;
@@ -1011,8 +1008,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private void RequestStatus(string message) => StatusRequested?.Invoke(message);
 
     /// <summary>
-    /// Starts or resumes the shown video without toggling; the startup auto-pause is cancelled so
-    /// that playback really starts. Returns false when the player rejected the call.
+    /// 直接启动或继续播放当前视频，不在播放与暂停之间切换；启动时的自动暂停会被取消，
+    /// 以保证播放真正开始。播放器拒绝该调用时返回 false。
     /// </summary>
     private bool EnsurePlaying()
     {
@@ -1048,7 +1045,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
             IsPlaying = true;
 
-            // A rate set before the input existed is rejected by LibVLC, so it is applied again here.
+            // LibVLC 会拒绝在输入打开之前设置的倍速，因此在这里再次应用。
             ApplyPlaybackRate();
             return true;
         }
@@ -1062,7 +1059,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleMute() => IsMuted = !IsMuted;
 
-    /// <summary>Pauses or resumes the animation of the shown image.</summary>
+    /// <summary>暂停或恢复当前图片的动画。</summary>
     [RelayCommand]
     private void ToggleAnimation()
     {
@@ -1110,7 +1107,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             }
             catch (Exception)
             {
-                // The player is released while the window is closing.
+                // 窗口关闭时播放器被释放。
             }
 
             _player = null;
@@ -1124,7 +1121,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             }
             catch (Exception)
             {
-                // The native instance is released while the window is closing.
+                // 窗口关闭时原生实例被释放。
             }
 
             _libVlc = null;
@@ -1169,8 +1166,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         {
             var maxPixels = GetDecodeLimit();
 
-            // Animated images are decoded into frames and played; the still image path below only
-            // sees files that turned out to have a single frame.
+            // 动图会被解码成帧再播放；下面的静态图片路径只会
+            // 处理最终被判定为单帧的文件。
             if (MediaFormats.SupportsAnimation(path))
             {
                 var animation = await Task.Run(
@@ -1215,7 +1212,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            // The selection changed while the image was loading.
+            // 图片加载期间选中项发生了变化。
         }
         catch (Exception)
         {
@@ -1233,7 +1230,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Shows the first frame of an animated image and starts playing it.</summary>
+    /// <summary>显示动图的第一帧并开始播放。</summary>
     private void ShowAnimation(AnimatedImage animation)
     {
         _animation = animation;
@@ -1253,7 +1250,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         PlayAnimation(restart: true);
     }
 
-    /// <summary>Starts or resumes the frame timer; a restart begins at the first frame again.</summary>
+    /// <summary>启动或继续帧定时器；重启时从第一帧重新开始。</summary>
     private void PlayAnimation(bool restart)
     {
         var animation = _animation;
@@ -1265,7 +1262,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         if (restart || animation.GetFrameIndex(_animationClock.Elapsed) < 0)
         {
-            // A finished animation starts over from its first frame.
+            // 播放完毕的动画从第一帧重新开始。
             _animationClock.Restart();
             _animationFrame = 0;
             _image = animation.Frames[0];
@@ -1288,7 +1285,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         IsAnimationPlaying = false;
     }
 
-    /// <summary>Stops the animation timer and releases the decoded frames.</summary>
+    /// <summary>停止动画定时器并释放解码后的帧。</summary>
     private void StopAnimation()
     {
         _animationTimer.Stop();
@@ -1304,7 +1301,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         _animation = null;
         _animationFrame = 0;
-        _image = null;              // the shown frame belongs to the animation
+        _image = null;              // 显示的帧属于该动画
         animation.Dispose();
         OnPropertyChanged(nameof(IsAnimatedImage));
     }
@@ -1324,7 +1321,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         if (frame < 0)
         {
-            // The last frame stays visible once a finite animation has played all of its passes.
+            // 有限动画播放完所有轮次后，最后一帧保持可见。
             _animationTimer.Stop();
             _animationClock.Stop();
             IsAnimationPlaying = false;
@@ -1341,7 +1338,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         _animationTimer.Interval = GetAnimationDelay();
     }
 
-    /// <summary>Time left until the shown frame ends, clamped to the timer limits.</summary>
+    /// <summary>当前帧结束前剩余的时间，并限制在定时器的上下限内。</summary>
     private TimeSpan GetAnimationDelay()
     {
         var animation = _animation;
@@ -1363,8 +1360,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Loads the cached thumbnail of a video so that the panel shows a picture before playback starts.
-    /// When no thumbnail can be produced, the panel falls back to the paused first frame.
+    /// 加载视频的缓存缩略图，使面板在开始播放前就有画面。
+    /// 无法生成缩略图时，面板兜底显示暂停的首帧。
     /// </summary>
     private async Task LoadThumbnailAsync(Library library, MediaRecord record)
     {
@@ -1414,7 +1411,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            // The selection changed while the thumbnail was loading.
+            // 缩略图加载期间选中项发生了变化。
         }
         catch (Exception)
         {
@@ -1449,11 +1446,11 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
             _media = new Media(_libVlc!, path, FromType.FromPath);
 
-            // Videos are never started automatically: playback begins, silently, only to decode the
-            // first frame, and is paused again as soon as the player reports that it is playing.
+            // 视频从不自动开始播放：播放会静默启动，仅用于解码首帧，
+            // 并在播放器报告正在播放后立即再次暂停。
             _pauseWhenStarted = true;
             _startupMuted = true;
-            _appliedPlaybackRate = double.NaN;  // the new input starts at normal speed
+            _appliedPlaybackRate = double.NaN;  // 新的输入从正常速度开始
             _player!.Mute = true;
             _player.Play(_media);
             _playbackTimer.Start();
@@ -1482,7 +1479,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (VLCException)
         {
-            // An option this build does not know must never keep the player from starting.
+            // 本次构建不认识的选项绝不能阻止播放器启动。
             _libVlc = new LibVLC();
         }
 
@@ -1517,7 +1514,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             }
             catch (Exception)
             {
-                // The player is already stopped or is being released.
+                // 播放器已经停止，或正在被释放。
             }
         }
 
@@ -1532,7 +1529,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             }
             catch (Exception)
             {
-                // The media is released after the player stopped using it.
+                // 播放器停止使用媒体后再释放它。
             }
         }
 
@@ -1548,7 +1545,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         _image = null;
         _imageIsThumbnail = false;
 
-        // While an animation is shown the bitmap belongs to it and is released with its frames.
+        // 显示动画期间，位图属于该动画，并随其帧一起释放。
         if (image is not null && _animation is null)
         {
             image.Dispose();
@@ -1590,7 +1587,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         {
             if (_pauseWhenStarted && player.State == VLCState.Playing)
             {
-                // Safety net in case the Playing event was missed.
+                // 兜底处理：万一 Playing 事件被漏掉。
                 _pauseWhenStarted = false;
                 player.Pause();
             }
@@ -1604,7 +1601,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
             if (IsPlaying && _appliedPlaybackRate != PlaybackRate)
             {
-                // The player may have rejected the rate before its input was open.
+                // 播放器可能在其输入打开之前拒绝了该倍速。
                 ApplyPlaybackRate();
             }
 
@@ -1624,13 +1621,13 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            // The player is being released.
+            // 播放器正在被释放。
         }
     }
 
     /// <summary>
-    /// Places the marker dots on the seek bar once the player knows the length of the media; the
-    /// length is not available while the video is still being opened.
+    /// 在播放器获知媒体时长后，把标记圆点放到进度条上；
+    /// 视频仍在打开时无法获得时长。
     /// </summary>
     private void UpdateMarkerDuration(long length)
     {
@@ -1658,7 +1655,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     private void OnPlayerPlaying(object? sender, EventArgs e)
     {
-        // The input is open now, so this is the first moment the speed can be applied.
+        // 输入此时已打开，因此这是应用倍速的最早时机。
         ApplyPlaybackRate();
 
         if (!_pauseWhenStarted)
@@ -1674,11 +1671,11 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            // The player is being released.
+            // 播放器正在被释放。
         }
     }
 
-    /// <summary>Applies the user's mute setting again once the silent first frame has been paused.</summary>
+    /// <summary>静默的首帧暂停之后，重新应用用户的静音设置。</summary>
     private void RestoreMute()
     {
         if (!_startupMuted)
@@ -1703,7 +1700,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             return 2048;
         }
 
-        // Two device pixels per device independent pixel keep the picture sharp on scaled displays.
+        // 每个设备无关像素对应两个设备像素，以便在缩放显示时保持画面清晰。
         return (int)Math.Clamp(longestSide * 4, MinDecodePixels, MaxDecodePixels);
     }
 
@@ -1748,7 +1745,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         var displayWidth = swap ? height : width;
         var displayHeight = swap ? width : height;
 
-        // Maps the encoded pixels to display coordinates in the positive quadrant.
+        // 把编码像素映射到正象限内的显示坐标。
         var toDisplay = origin switch
         {
             SKEncodedOrigin.TopRight => Multiply(Translate(width, 0), Scale(-1, 1)),
@@ -1763,7 +1760,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             _ => SKMatrix.Identity
         };
 
-        // The encoded pixels are drawn at their own origin; this matrix centers the result.
+        // 编码像素以自身原点绘制；此矩阵用于把结果居中。
         var matrix = Multiply(Translate(-displayWidth / 2f, -displayHeight / 2f), toDisplay);
 
         return (displayWidth, displayHeight, matrix);

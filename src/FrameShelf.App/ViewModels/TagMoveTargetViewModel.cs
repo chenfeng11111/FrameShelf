@@ -2,10 +2,10 @@ using System.Windows.Input;
 
 namespace FrameShelf.App.ViewModels;
 
-/// <summary>One "移到分组" entry of a tag in the tag manager; a null group means "未分组".</summary>
+/// <summary>标签管理器中某个标签的一个「移到分组」条目；分组为 null 表示「未分组」。</summary>
 public sealed class TagMoveTargetViewModel
 {
-    /// <summary>Creates a move target for the given group.</summary>
+    /// <summary>为指定分组创建移动目标。</summary>
     public TagMoveTargetViewModel(string name, long? groupId, ICommand command)
     {
         Name = name ?? throw new ArgumentNullException(nameof(name));

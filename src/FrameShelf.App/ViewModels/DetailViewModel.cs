@@ -9,9 +9,8 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// The right-bottom panel: file information, metadata, rating and the tags of the selected media
-/// items. Rating and tag changes apply to every selected item; tags are added through a picker
-/// dialog and removed from the chip list.
+/// 右下角面板：所选媒体项的文件信息、元数据、评分和标签。评分与标签的更改会应用到每一个
+/// 选中项；标签通过选择框弹窗添加，并可从标签块列表中移除。
 /// </summary>
 public partial class DetailViewModel : ObservableObject
 {
@@ -25,7 +24,7 @@ public partial class DetailViewModel : ObservableObject
     private IReadOnlyList<TagGroup> _libraryTagGroups = [];
     private CancellationTokenSource? _metadataCancellation;
 
-    /// <summary>Creates the detail panel.</summary>
+    /// <summary>创建详情面板。</summary>
     public DetailViewModel(MainViewModel owner, IMetadataService metadataService)
     {
         _owner = owner ?? throw new ArgumentNullException(nameof(owner));
@@ -39,7 +38,7 @@ public partial class DetailViewModel : ObservableObject
         _ratingNote = RatingNoteRules.Normalize(_owner.Settings.RatingNote);
     }
 
-    /// <summary>Tags of the current selection, shown as chips that can be removed one by one.</summary>
+    /// <summary>当前选中项的标签，以可逐个移除的标签块形式显示。</summary>
     public ObservableCollection<TagAssignmentViewModel> AssignedTags { get; } = [];
 
     public ObservableCollection<StarViewModel> Stars { get; } = [];
@@ -102,15 +101,15 @@ public partial class DetailViewModel : ObservableObject
     public bool HasMultipleSelection => SelectionCount > 1;
 
     /// <summary>
-    /// True when the folder tree can show the folder of the selection. Files stored directly in the
-    /// library root have no node of their own, so there is nowhere to jump to.
+    /// 为 true 时，文件夹树可以显示选中项所在的文件夹。直接存放在资源库根目录中的文件没有
+    /// 自己的节点，因此没有可跳转的位置。
     /// </summary>
     public bool CanRevealInFolder => Primary is { } primary && RevealRules.CanReveal(primary.Record);
 
-    /// <summary>True when the primary selection is a video; controls the video-only metadata rows.</summary>
+    /// <summary>为 true 时，主选中项是视频；用于控制仅视频才显示的元数据行。</summary>
     public bool IsVideo => Primary?.Kind == MediaKind.Video;
 
-    /// <summary>Title of the metadata column: "视频信息" or "图片信息".</summary>
+    /// <summary>元数据列标题：“视频信息”或“图片信息”。</summary>
     public string MetadataTitle => IsVideo ? "视频信息" : "图片信息";
 
     public string SelectionSummary => SelectionCount switch
@@ -124,13 +123,13 @@ public partial class DetailViewModel : ObservableObject
         ? $"{rating} 星"
         : "未评分";
 
-    /// <summary>The application's single rating note, shown in the note button's tooltip.</summary>
+    /// <summary>应用唯一的评分备注，显示在备注按钮的提示中。</summary>
     [ObservableProperty]
     private string _ratingNote = string.Empty;
 
     public bool HasRatingNote => RatingNote.Length > 0;
 
-    /// <summary>What the note button shows on hover: the note, or a hint when there is none.</summary>
+    /// <summary>备注按钮悬停时显示的内容：备注本身，没有备注时显示提示。</summary>
     public string RatingNoteToolTip => HasRatingNote
         ? RatingNote
         : "暂无评分备注，点击添加";
@@ -139,13 +138,13 @@ public partial class DetailViewModel : ObservableObject
 
     public bool ShowTagHint => _libraryTags.Count == 0;
 
-    /// <summary>True when the current selection carries at least one tag.</summary>
+    /// <summary>为 true 时，当前选中项至少带有一个标签。</summary>
     public bool HasAssignedTags => AssignedTags.Count > 0;
 
-    /// <summary>True when tags exist but none of them is attached to the selection yet.</summary>
+    /// <summary>为 true 时，标签已存在，但还没有任何一个附加到选中项上。</summary>
     public bool ShowNoAssignedTagsHint => HasSelection && HasTags && AssignedTags.Count == 0;
 
-    /// <summary>Replaces the selection shown by the detail panel.</summary>
+    /// <summary>替换详情面板所显示的选中项。</summary>
     public void UpdateSelection(
         IReadOnlyList<MediaItemViewModel> selected,
         MediaItemViewModel? primary)
@@ -162,8 +161,8 @@ public partial class DetailViewModel : ObservableObject
         {
             UpdateFileInfo(Primary);
 
-            // The browser re-sorts in the background while durations are being read; the panel must
-            // not fall back to "读取中…" every time the same media is handed over again.
+            // 读取时长期间，浏览区会在后台重新排序；同一个媒体再次传入时，面板不能每次都
+            // 退回到“读取中…”。
             _ = LoadMetadataAsync(Primary, keepCurrentText: Primary.Id == previousId);
         }
         else
@@ -180,8 +179,7 @@ public partial class DetailViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Replaces the library's tag dictionary (and the groups that organize it) used when adding tags
-    /// to the selection.
+    /// 替换资源库的标签字典（以及组织这些标签的分组），供向选中项添加标签时使用。
     /// </summary>
     public void SetLibraryTags(IReadOnlyList<Tag> tags, IReadOnlyList<TagGroup>? tagGroups = null)
     {
@@ -194,7 +192,7 @@ public partial class DetailViewModel : ObservableObject
         AddTagsCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>Clears the panel when the library closes.</summary>
+    /// <summary>资源库关闭时清空面板。</summary>
     public void Reset()
     {
         CancelMetadataLoad();
@@ -212,10 +210,9 @@ public partial class DetailViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Switches the browser and the folder tree to the folder of the selected media, so that the
-    /// siblings of a file found in "全部媒体" or in a search result can be browsed. The current
-    /// filters (search, rating, tags) are kept: the item stays visible, and the toolbar's "清除筛选"
-    /// returns to the whole library.
+    /// 把浏览区和文件夹树切换到所选媒体所在的文件夹，以便浏览在“全部媒体”或搜索结果中找到的
+    /// 文件的同级文件。当前的筛选条件（搜索、评分、标签）保持不变：该项仍然可见，工具栏的
+    /// “清除筛选”会回到整个资源库。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanRevealInFolder))]
     private async Task RevealInFolderAsync()
@@ -225,8 +222,8 @@ public partial class DetailViewModel : ObservableObject
             return;
         }
 
-        // A move or a removal in flight is already rewriting the library; reloading the browser
-        // underneath it would show a half-moved state and fight over the folder the tree selects.
+        // 正在进行的移动或移除操作已经在改写资源库；此时重新加载浏览区会显示移动进行到一半的
+        // 状态，并会与文件夹树选择的文件夹相互冲突。
         if (_owner.IsBusy)
         {
             _owner.SetStatus("上一个操作还在进行，请稍后再定位到文件夹。");
@@ -236,7 +233,7 @@ public partial class DetailViewModel : ObservableObject
         await _owner.RevealInBrowserAsync(record);
     }
 
-    /// <summary>Sets the rating of every selected item; clicking the current value clears it.</summary>
+    /// <summary>设置每个选中项的评分；再次点击当前评分值会清除评分。</summary>
     [RelayCommand]
     private async Task SetRatingAsync(int value)
     {
@@ -269,8 +266,8 @@ public partial class DetailViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Opens the note dialog and stores the edited note in the application settings. The note is
-    /// global: it is not attached to the selection or to the open library.
+    /// 打开备注弹窗，并把编辑后的备注保存到应用设置中。该备注是全局的：它不附属于选中项，
+    /// 也不附属于当前打开的资源库。
     /// </summary>
     [RelayCommand]
     private void EditRatingNote()
@@ -380,7 +377,7 @@ public partial class DetailViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // The selection changed while the metadata was loading.
+            // 元数据加载过程中选中项发生了变化。
         }
         catch (Exception)
         {
@@ -448,7 +445,7 @@ public partial class DetailViewModel : ObservableObject
         OnPropertyChanged(nameof(RatingSummary));
     }
 
-    /// <summary>Opens the tag picker and adds the chosen tags to every selected item.</summary>
+    /// <summary>打开标签选择框，并把选中的标签添加到每一个选中项。</summary>
     [RelayCommand(CanExecute = nameof(CanAddTags))]
     private async Task AddTagsAsync()
     {
@@ -519,7 +516,7 @@ public partial class DetailViewModel : ObservableObject
     private bool CanAddTags() =>
         _owner.Store is not null && _selected.Count > 0 && _libraryTags.Count > 0;
 
-    /// <summary>Removes a tag from every selected item.</summary>
+    /// <summary>从每一个选中项中移除一个标签。</summary>
     [RelayCommand]
     private async Task RemoveTagAsync(TagAssignmentViewModel? assignment)
     {

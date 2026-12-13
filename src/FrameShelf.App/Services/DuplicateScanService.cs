@@ -5,29 +5,27 @@ using FrameShelf.App.ViewModels;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Duration based duplicate search: makes sure every video of the folder has a duration, then groups
-/// the lengths that are within the tolerance.
+/// 基于时长的查重：先确保文件夹中的每个视频都有时长，再对落在容差范围内的长度进行分组。
 /// </summary>
 /// <remarks>
-/// Durations come from <c>media_metadata</c>, so a folder the user already browsed by length is compared
-/// without reading a single file. Only the videos that were never analysed are opened, one at a time
-/// with a short pause in between, because the header of a video sits a few seeks away from where the
-/// last reader was and running several analyses at once would only queue more seeks on a mechanical
-/// disk. A video that is missing from the disk, or whose duration MediaInfo cannot read, is counted in
-/// the result and left out of the comparison instead of failing the scan.
+/// 时长来自 <c>media_metadata</c>，因此用户已按长度浏览过的文件夹无需读取任何文件即可完成比较。
+/// 只有从未分析过的视频才会被打开，而且逐个打开、之间留出短暂停顿，因为视频的文件头距离
+/// 上一个读取位置有几次寻道，同时运行多个分析只会在机械硬盘上排队更多寻道。
+/// 磁盘上缺失的视频，或 MediaInfo 无法读取时长的视频，会被记入结果并排除在比较之外，
+/// 而不会让扫描失败。
 /// </remarks>
 public sealed class DuplicateScanService : IDuplicateScanService
 {
-    /// <summary>Videos fetched from the database per round trip.</summary>
+    /// <summary>每次数据库往返所获取的视频数量。</summary>
     private const int BatchSize = 24;
 
-    /// <summary>Pause between two files, so that other readers keep their share of the disk.</summary>
+    /// <summary>两个文件之间的停顿，好让其他读取方仍能分到自己的磁盘份额。</summary>
     private static readonly TimeSpan PauseBetweenFiles = TimeSpan.FromMilliseconds(10);
 
     private readonly IMetadataService _metadata;
     private readonly IThumbnailService _thumbnails;
 
-    /// <summary>Creates the scan with the readers used to fill in durations and thumbnail hashes.</summary>
+    /// <summary>使用负责补齐时长和缩略图哈希的读取器创建本次扫描。</summary>
     public DuplicateScanService(IMetadataService metadata, IThumbnailService thumbnails)
     {
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
@@ -69,16 +67,16 @@ public sealed class DuplicateScanService : IDuplicateScanService
                 continue;
             }
 
-            // A video without a duration (never analysed, or analysed with nothing usable) cannot be
-            // compared; it is reported as unreadable instead of silently disappearing.
+            // 没有时长的视频（从未分析过，或分析后没有得到可用结果）无法参与比较；
+            // 它会被记为不可读，而不是悄悄消失。
             if (entry.DurationMs > 0)
             {
                 comparable.Add(entry);
             }
         }
 
-        // A video whose length is unlike every other one can never be part of a group, so it never
-        // needs a picture; this keeps a folder of distinct lengths from generating thumbnails.
+        // 长度与其他任何视频都不同的视频永远不可能进入某个分组，因此它根本不需要画面；
+        // 这样可避免长度各异的文件夹生成缩略图。
         var couldBeCompared = DuplicateScanRules.PicturesThatCouldBeCompared(
             comparable,
             DuplicateScanRules.MaxToleranceMs);
@@ -90,8 +88,8 @@ public sealed class DuplicateScanService : IDuplicateScanService
             progress,
             cancellationToken).ConfigureAwait(false);
 
-        // Every duration is known and every available thumbnail has been hashed: grouping is a pure
-        // in-memory step, so the window can keep showing the progress until it is done.
+        // 此时所有时长都已确定，所有可用的缩略图都已计算哈希：分组是纯内存操作，
+        // 因此窗口可以一直显示进度直到完成。
         progress?.Report(new DuplicateScanProgress(DuplicateScanStage.Grouping, 0, 0));
 
         var groups = DuplicateScanRules.Regroup(
@@ -117,9 +115,9 @@ public sealed class DuplicateScanService : IDuplicateScanService
     }
 
     /// <summary>
-    /// Reads the durations of the videos of <paramref name="scope"/> that were never analysed. The
-    /// cursor advances by media id, so a file that has to be left for later is not read again in the
-    /// same run and never hides the records behind it.
+    /// 读取 <paramref name="scope"/> 中从未分析过的视频的时长。游标按媒体 ID 前进，
+    /// 因此在同一次运行中，不得不留到之后处理的文件不会被再次读取，
+    /// 也永远不会遮挡它后面的记录。
     /// </summary>
     private async Task<(int Total, int Completed, int Indexed)> MeasureMissingDurationsAsync(
         Library library,
@@ -183,11 +181,10 @@ public sealed class DuplicateScanService : IDuplicateScanService
     }
 
     /// <summary>
-    /// Hashes the thumbnails of the candidates so their pictures can be compared. The thumbnail is
-    /// the one the browser shows (and caches inside the library), so a video the user already saw
-    /// costs only the decode; a video never shown is asked from <see cref="IThumbnailService"/>, which
-    /// may generate the thumbnail first. A video without a thumbnail keeps a null hash and is reported
-    /// as "picture unknown" instead of failing the scan.
+    /// 对候选视频的缩略图计算哈希，以便比较它们的画面。所用缩略图就是浏览区显示
+    /// （并缓存在资源库内）的那一张，因此用户已经看过的视频只需解码；从未显示过的视频会向
+    /// <see cref="IThumbnailService"/> 请求，它可能先生成缩略图。没有缩略图的视频哈希保持为
+    /// null，并被记为「画面未知」，而不会让扫描失败。
     /// </summary>
     private async Task<(int Hashed, int Missing)> CompareThumbnailsAsync(
         Library library,
@@ -237,7 +234,7 @@ public sealed class DuplicateScanService : IDuplicateScanService
             }
             catch (Exception)
             {
-                // A thumbnail that cannot be produced only makes the picture unknown.
+                // 无法生成的缩略图只会让画面变为未知。
                 missing++;
             }
 

@@ -21,7 +21,7 @@ public partial class TextPromptDialog : Window
         };
     }
 
-    /// <summary>The text entered by the user.</summary>
+    /// <summary>用户输入的文本。</summary>
     public string Value { get; private set; }
 
     private void Ok_Click(object sender, RoutedEventArgs e)

@@ -30,8 +30,8 @@ public sealed class BrowseFolderFilterTests
 
         browse.SetFolderFilter(MediaLocationKind.Library, "旅行");
 
-        // SetFolderFilter starts a reload in the background; reload once more so the assertion
-        // observes the finished query deterministically.
+        // SetFolderFilter 会在后台启动一次重新加载；再加载一次，让断言
+        // 确定性地观察到已完成的查询结果。
         await browse.ReloadAsync(preserveSelection: true);
 
         Assert.Equal(["a.jpg"], browse.Items.Select(item => item.FileName));

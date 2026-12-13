@@ -8,7 +8,7 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// The import dialog: source selection, copy, move or reference mode, target folder, progress and result.
+/// 导入弹窗：来源选择、复制/剪切/引用模式、目标文件夹、进度与结果。
 /// </summary>
 public partial class ImportDialogViewModel : ObservableObject, IDisposable
 {
@@ -21,16 +21,14 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _importCancellation;
 
     /// <summary>
-    /// The mode of the import that is running or that last ran. Progress and result text describe
-    /// that mode rather than the radio buttons, so flipping them while an import runs — or after it
-    /// finished — never relabels what actually happened.
+    /// 正在进行或最近一次进行的导入所使用的模式。进度和结果文案描述的是该模式，而非单选按钮，
+    /// 因此无论在导入进行中还是结束后切换单选按钮，都不会改变对实际发生情况的描述。
     /// </summary>
     private ImportMode? _ranMode;
 
     /// <summary>
-    /// Creates the dialog for the current library. <paramref name="initialSources"/> are added to the
-    /// source list before the dialog is shown, which is how a drop onto the browser arrives here;
-    /// the import mode is still the user's choice.
+    /// 为当前资源库创建该弹窗。<paramref name="initialSources"/> 会在弹窗显示前加入来源列表，
+    /// 浏览区上的拖放正是以此方式进入这里的；导入模式仍由用户选择。
     /// </summary>
     public ImportDialogViewModel(
         Library library,
@@ -54,10 +52,10 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Raised when the dialog may close (the close button was pressed).</summary>
+    /// <summary>弹窗可以关闭时（已按下关闭按钮）触发。</summary>
     public event Action? CloseRequested;
 
-    /// <summary>Reports import progress so the main window status bar can mirror it.</summary>
+    /// <summary>报告导入进度，以便主窗口状态栏同步显示。</summary>
     public event Action<ImportProgress>? ProgressReported;
 
     public ObservableCollection<string> Sources { get; } = [];
@@ -100,7 +98,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _hasErrors;
 
-    /// <summary>True once the user started an import; the main window refreshes afterwards.</summary>
+    /// <summary>用户开始导入后为 true；主窗口随后会刷新。</summary>
     public bool WasStarted { get; private set; }
 
     public bool IsReferenceMode
@@ -117,19 +115,18 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// The mode the radio buttons describe, which is what the start button would run. The dialog is
-    /// the only place the mode is picked, so this mapping is the single definition of it: copy is the
-    /// default, a move has to be picked on purpose, and everything else is a reference.
+    /// 单选按钮所描述的模式，也就是开始按钮将要执行的模式。弹窗是选择该模式的唯一入口，因此该
+    /// 映射就是模式的唯一定义：默认为复制，剪切必须由用户主动选择，其余情况都是引用。
     /// </summary>
     public ImportMode SelectedMode =>
         IsCopyMode ? ImportMode.Copy : IsMoveMode ? ImportMode.Move : ImportMode.Reference;
 
-    /// <summary>False while an import runs, so the mode cannot be changed underneath it.</summary>
+    /// <summary>导入进行中为 false，因此在导入过程中无法改动模式。</summary>
     public bool CanChooseMode => !IsRunning;
 
     /// <summary>
-    /// One line that says what the start button is about to do. The radio buttons alone were easy to
-    /// overlook, which made an import that ran as a copy look like it had chosen its own mode.
+    /// 用一行文字说明开始按钮即将执行的操作。只靠单选按钮容易被忽略，致使以复制方式执行的导入
+    /// 看起来像是自己选了模式。
     /// </summary>
     public string ModeBanner => SelectedMode switch
     {
@@ -138,7 +135,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         _ => "本次导入：复制到资源库，原文件保留在原位置。"
     };
 
-    /// <summary>Start button text that names the mode instead of the neutral "开始导入".</summary>
+    /// <summary>开始按钮的文案，直接点明模式，而不用中性的「开始导入」。</summary>
     public string StartButtonText => SelectedMode switch
     {
         ImportMode.Move => "开始剪切",
@@ -146,10 +143,10 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         _ => "开始复制"
     };
 
-    /// <summary>The mode the progress and result text describe.</summary>
+    /// <summary>进度和结果文案所描述的模式。</summary>
     private ImportMode TextMode => _ranMode ?? SelectedMode;
 
-    /// <summary>Verb of <see cref="TextMode"/>: "复制", "剪切" or "登记引用".</summary>
+    /// <summary><see cref="TextMode"/> 的动词：「复制」「剪切」或「登记引用」。</summary>
     private string ModeVerb => VerbOf(TextMode);
 
     public string TargetSummary
@@ -236,8 +233,8 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // From here on the progress and result text describe this mode, even if the radio buttons
-        // change while the import runs or after it finished.
+        // 从此处开始，进度和结果文案描述的就是该模式，即使导入进行中或结束后单选按钮发生
+        // 变化也不受影响。
         _ranMode = mode;
         WasStarted = true;
         IsRunning = true;
@@ -312,7 +309,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         CloseRequested?.Invoke();
     }
 
-    /// <summary>Cancels a running import, used when the window is closed.</summary>
+    /// <summary>取消正在进行的导入，用于窗口关闭时。</summary>
     public void CancelIfRunning()
     {
         if (IsRunning)
@@ -321,7 +318,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Stops candidate enumeration when the dialog closes.</summary>
+    /// <summary>在弹窗关闭时停止候选枚举。</summary>
     public void Dispose()
     {
         _candidateCancellation?.Cancel();
@@ -332,11 +329,9 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Adds sources chosen with "添加文件…" / "添加文件夹…" or dropped onto the browser. Nothing is
-    /// distinguished here: a source keeps whatever it is, and the import service treats a file as a
-    /// single file — copied into the target folder as it is — and a folder as a folder — scanned
-    /// recursively, and rebuilt below the target folder. Using one list is what makes a drop
-    /// identical to picking the same paths.
+    /// 添加通过「添加文件…」/「添加文件夹…」选择或拖放到浏览区的来源。此处不区分类型：来源保持
+    /// 原样，导入服务把文件当作单个文件处理（按原样复制到目标文件夹），把文件夹当作文件夹处理
+    /// （递归扫描，并在目标文件夹下重建结构）。共用同一个列表，才使得拖放与选择相同路径完全等价。
     /// </summary>
     private void AddSources(IEnumerable<string> paths)
     {
@@ -395,15 +390,15 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
 
             CandidateCount = candidates.Count;
 
-            // The byte total is what tells a copy apart from a move before starting: on a mechanical
-            // disk a large copy is minutes of reading, while the same files can be moved in place.
+            // 字节总数能在开始前区分复制与剪切：在机械硬盘上，复制大文件需要读取数分钟，而同样的
+            // 文件可以就地剪切完成。
             CandidateText = candidates.Count == 0
                 ? "没有找到可导入的媒体文件。"
                 : $"找到 {candidates.Count} 个候选媒体文件（共 {FormatBytes(candidates.Sum(item => item.SizeBytes))}）。";
         }
         catch (OperationCanceledException)
         {
-            // Another source change or the dialog closed.
+            // 来源再次变化，或弹窗已关闭。
         }
         catch (Exception exception)
         {
@@ -446,8 +441,8 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
             && result.Errors.Count == 0
             && TextMode == ImportMode.Move)
         {
-            // A move is the only mode whose result a user may want to check afterwards: the files are
-            // no longer where they came from. Say so, and only when every file really left its place.
+            // 剪切是唯一一种用户事后可能想去核对结果的模式：文件已不在原来的位置。此处给出提示，
+            // 且仅在所有文件确实都已离开原位置时才提示。
             SummaryText += "原文件已从原位置移走。";
         }
 
@@ -470,7 +465,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanChooseMode));
     }
 
-    /// <summary>"复制" / "剪切" / "登记引用", the verb the dialog uses for the mode it describes.</summary>
+    /// <summary>「复制」/「剪切」/「登记引用」，即弹窗用来描述其模式的动词。</summary>
     private static string VerbOf(ImportMode mode) => mode switch
     {
         ImportMode.Move => "剪切",
@@ -478,7 +473,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         _ => "复制"
     };
 
-    /// <summary>Formats a byte count for the candidate line, e.g. "12.3 GB".</summary>
+    /// <summary>为候选行格式化字节数，例如「12.3 GB」。</summary>
     private static string FormatBytes(long bytes)
     {
         string[] units = ["B", "KB", "MB", "GB", "TB"];
@@ -503,9 +498,9 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
 
     partial void OnIsCopyModeChanged(bool value)
     {
-        // The three radio buttons are backed by three flags, and the mode is resolved from them. Keep
-        // exactly one of them set, so two flags can never disagree — a copy flag left standing next
-        // to a move flag used to resolve to a copy, which is the one mix-up that must never happen.
+        // 三个单选按钮由三个标志支撑，模式由它们推导出来。始终只保留其中一个处于设置状态，这样
+        // 两个标志永远不会互相矛盾——曾经出现过复制标志与剪切标志同时存在、最终解析为复制的情况，
+        // 这是绝不能发生的混淆。
         if (value && IsMoveMode)
         {
             IsMoveMode = false;
@@ -524,7 +519,7 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
         NotifyModeDependentText();
     }
 
-    /// <summary>Refreshes every property whose text names the mode the dialog would run.</summary>
+    /// <summary>刷新所有文案中点明弹窗将执行模式的属性。</summary>
     private void NotifyModeDependentText()
     {
         OnPropertyChanged(nameof(IsReferenceMode));
@@ -536,6 +531,6 @@ public partial class ImportDialogViewModel : ObservableObject, IDisposable
 
     partial void OnHasErrorsChanged(bool value)
     {
-        // The error list visibility is bound to HasErrors.
+        // 错误列表的可见性绑定到 HasErrors。
     }
 }

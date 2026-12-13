@@ -4,7 +4,7 @@ using FrameShelf.App.Services;
 
 namespace FrameShelf.App.Tests;
 
-/// <summary>Tests of <see cref="ILibraryStore.QueryVideoDurationsAsync"/>, the read behind the duplicate scan.</summary>
+/// <summary>用于测试 <see cref="ILibraryStore.QueryVideoDurationsAsync"/>，也就是查重所依赖的那次读取。</summary>
 public sealed class SqliteLibraryStoreDurationQueryTests
 {
     [Fact]

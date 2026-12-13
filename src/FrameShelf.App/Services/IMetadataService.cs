@@ -3,11 +3,11 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Reads technical metadata from media files.
+/// 从媒体文件中读取技术元数据。
 /// </summary>
 public interface IMetadataService
 {
-    /// <summary>Reads the metadata of a file. Returns null when it cannot be read.</summary>
+    /// <summary>读取文件的元数据。无法读取时返回 null。</summary>
     Task<MediaMetadata?> ExtractAsync(
         string filePath,
         MediaKind kind,

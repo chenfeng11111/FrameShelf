@@ -23,7 +23,7 @@
         Loaded="Window_Loaded"
         PreviewKeyDown="Window_PreviewKeyDown">
   <Window.Resources>
-    <!-- A row of the result list. The current row is the one the preview shows. -->
+    <!-- 结果列表中的一行。当前行即预览区正在显示的那一行。 -->
     <Style x:Key="DuplicateRowStyle" TargetType="Border">
       <Setter Property="Margin" Value="0,3,0,0" />
       <Setter Property="Padding" Value="7" />
@@ -37,8 +37,7 @@
           <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
           <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
         </DataTrigger>
-        <!-- A row picked for a hand-made group; the thicker border keeps it visible even when it is
-             also the row the preview shows. -->
+        <!-- 为手动分组选中的一行；即使它同时也是预览区显示的那一行，加粗的边框也能让它保持可见。 -->
         <DataTrigger Binding="{Binding IsSelected}" Value="True">
           <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
           <Setter Property="BorderThickness" Value="2" />
@@ -55,7 +54,7 @@
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
-    <!-- Header: what is compared and what the last scan found -->
+    <!-- 头部：比对的内容以及上次扫描的结果 -->
     <StackPanel Grid.Row="0" Margin="0,0,0,12">
       <DockPanel>
         <TextBlock VerticalAlignment="Center"
@@ -82,11 +81,11 @@
                  Visibility="{Binding HasDetailText, Converter={StaticResource BoolToVisibility}}" />
     </StackPanel>
 
-    <!-- Results on the left, preview player on the right -->
+    <!-- 左侧为结果，右侧为预览播放器 -->
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <!-- Both columns are proportional so that the divider keeps its share when the window is
-             resized; the dialog service restores and stores the share. -->
+        <!-- 两列都按比例分配，因此窗口缩放时分隔条仍能保持原有比例；
+             弹窗服务负责恢复并保存该比例。 -->
         <ColumnDefinition x:Name="ResultColumn" Width="0.6866*" MinWidth="560" />
         <ColumnDefinition Width="6" />
         <ColumnDefinition x:Name="PreviewColumn" Width="0.3134*" MinWidth="340" />
@@ -104,8 +103,8 @@
             <RowDefinition Height="Auto" />
           </Grid.RowDefinitions>
 
-          <!-- Scan controls. They stay over the list, never over the video: the native video window
-               always paints above the WPF content, so a drop-down opened over it would be hidden. -->
+          <!-- 扫描控件。它们始终位于列表上方，而不会覆盖视频：原生视频窗口总是绘制在
+               WPF 内容之上，因此在其上方展开的下拉框会被遮住。 -->
           <WrapPanel Grid.Row="0" Margin="10,9,10,4" Orientation="Horizontal">
             <TextBlock Margin="0,0,6,0"
                        VerticalAlignment="Center"
@@ -201,8 +200,8 @@
                                           IsChecked="{Binding IsChecked, Mode=TwoWay}"
                                           ToolTip="勾选后会随「移出资源库」一起处理" />
 
-                                <!-- Same thumbnail as the browser card: the cached 480 px image,
-                                     with the file type as the placeholder until it is loaded. -->
+                                <!-- 与浏览区卡片相同的缩略图：使用缓存中 480 像素的图像，
+                                     加载完成前以文件类型作为占位。 -->
                                 <Border Grid.Column="1"
                                         Width="192"
                                         Height="108"
@@ -306,8 +305,8 @@
                        TextWrapping="Wrap"
                        Visibility="{Binding HasEmptyMessage, Converter={StaticResource BoolToVisibility}}" />
 
-            <!-- The comparison only starts once every duration of the folder has been read, so the
-                 running phase is a state of its own and never a list of half-collected results. -->
+            <!-- 只有读取完该文件夹中所有视频的时长后才开始比对，因此运行阶段是一个独立状态，
+                 而不是一份只收集了一半的结果列表。 -->
             <Border Padding="22,18"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
@@ -339,8 +338,8 @@
             </Border>
           </Grid>
 
-          <!-- Manual grouping: pick rows with Ctrl / Shift, merge them into one group even when the
-               durations or covers differ, and choose which copy of that group to keep. -->
+          <!-- 手动分组：用 Ctrl / Shift 选中若干行，即使时长或封面不同也可以把它们合并为一组，
+               并指定该组中保留哪一份副本。 -->
           <Border Grid.Row="2"
                   Padding="10,7"
                   BorderBrush="{StaticResource BorderBrush}"
@@ -386,8 +385,8 @@
                     ResizeBehavior="PreviousAndNext"
                     ResizeDirection="Columns" />
 
-      <!-- The preview is the same panel as the right column of the main window, with the marker
-           strip disabled; its player is a second instance owned by the dialog view model. -->
+      <!-- 预览使用与主窗口右列相同的面板，但禁用了标记条；
+           它的播放器是弹窗视图模型持有的另一个实例。 -->
       <Border Grid.Column="2"
               Background="{StaticResource SurfaceBrush}"
               BorderBrush="{StaticResource BorderBrush}"
@@ -398,7 +397,7 @@
       </Border>
     </Grid>
 
-    <!-- Footer: what is checked, and the actions -->
+    <!-- 底部：已勾选的内容与操作按钮 -->
     <Grid Grid.Row="2" Margin="0,12,0,0">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />

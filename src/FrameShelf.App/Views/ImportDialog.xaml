@@ -41,7 +41,7 @@
                  Text="支持常见图片与视频格式，可复制、剪切到资源库或仅登记引用。" />
     </DockPanel>
 
-    <!-- Sources and candidates -->
+    <!-- 来源与候选文件 -->
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
@@ -107,7 +107,7 @@
                      Style="{StaticResource SectionLabelStyle}"
                      Text="导入方式" />
 
-          <!-- The mode cannot change while an import runs, so the progress below cannot contradict it. -->
+          <!-- 导入进行中无法切换方式，因此下方的进度不会与所选方式矛盾。 -->
           <StackPanel IsEnabled="{Binding CanChooseMode}">
             <RadioButton Margin="0,2"
                          GroupName="ImportMode"
@@ -123,8 +123,8 @@
                          IsChecked="{Binding IsReferenceMode, Mode=TwoWay}" />
           </StackPanel>
 
-          <!-- Radio buttons are easy to overlook; this line states the mode that will actually run,
-               so an import can never look like it picked a mode by itself. -->
+          <!-- 单选按钮容易被忽略；这一行明确说明实际会执行的方式，
+               这样导入过程绝不会显得是自己挑了一种方式。 -->
           <Border Margin="0,8,0,0"
                   Padding="8,6"
                   CornerRadius="6"
@@ -134,7 +134,7 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
                 <Style.Triggers>
-                  <!-- A move deletes the originals, so its line is drawn as a warning. -->
+                  <!-- 剪切会删除原文件，因此这一行以警告样式绘制。 -->
                   <DataTrigger Binding="{Binding IsMoveMode}" Value="True">
                     <Setter Property="Background" Value="{StaticResource DangerSoftBrush}" />
                     <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}" />
@@ -169,7 +169,7 @@
       </Border>
     </Grid>
 
-    <!-- Progress and result -->
+    <!-- 进度与结果 -->
     <Border Grid.Row="2"
             Margin="0,12,0,0"
             Padding="12"

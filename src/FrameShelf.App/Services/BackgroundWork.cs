@@ -1,28 +1,27 @@
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Runs database and file work on a worker thread, one operation at a time.
+/// 在工作线程上执行数据库与文件操作，每次只执行一个操作。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <c>Microsoft.Data.Sqlite</c> only looks asynchronous: every command runs on the calling thread and
-/// returns an already completed task. Awaiting such a task on the UI thread therefore performs the
-/// whole query — including the reads from the library database — on the UI thread, and because the
-/// dispatch never yields, the window is frozen for as long as the disk needs. Routing every operation
-/// through this class moves it to the thread pool, so waiting for the disk no longer stops rendering
-/// or input.
+/// <c>Microsoft.Data.Sqlite</c> 只是看起来是异步的：每条命令都在调用线程上执行，
+/// 并返回一个已完成的任务。因此在 UI 线程上等待这样的任务，会在 UI 线程上完成整个查询
+/// （包括从资源库数据库读取数据），而由于调度从不主动让出，
+/// 窗口会在磁盘所需的整段时间内卡死。把每个操作都经由本类调度，
+/// 即可将其移到线程池上，于是等待磁盘不再阻塞渲染或输入。
 /// </para>
 /// <para>
-/// Operations are also serialized: a single disk head serves the library database, the media files and
-/// the thumbnail cache, and letting several readers and writers run at once only adds seeks. One
-/// operation at a time keeps every single one of them short, which is what a mechanical disk needs.
+/// 操作同时也是串行化的：同一个磁盘磁头要服务资源库数据库、媒体文件和缩略图缓存，
+/// 让多个读取方和写入方同时运行只会增加寻道。一次只执行一个操作能让每个操作都保持简短，
+/// 这正是机械硬盘所需要的。
 /// </para>
 /// </remarks>
 internal sealed class BackgroundWork
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    /// <summary>Runs an operation that returns a value on a worker thread.</summary>
+    /// <summary>在工作线程上执行一个返回值的操作。</summary>
     public Task<T> RunAsync<T>(
         Func<CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken)
@@ -32,7 +31,7 @@ internal sealed class BackgroundWork
         return RunCoreAsync(operation, cancellationToken);
     }
 
-    /// <summary>Runs an operation on a worker thread.</summary>
+    /// <summary>在工作线程上执行一个操作。</summary>
     public Task RunAsync(
         Func<CancellationToken, Task> operation,
         CancellationToken cancellationToken)
@@ -52,9 +51,9 @@ internal sealed class BackgroundWork
         Func<CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken)
     {
-        // An uncontended wait completes synchronously, so the caller may still be the UI thread here;
-        // Task.Run is what actually moves the work away from it. When the gate was contended the
-        // continuation already runs on the pool and the extra hop is negligible.
+        // 无争用的等待会同步完成，所以此时调用方可能仍在 UI 线程上；
+        // 真正把工作移出 UI 线程的是 Task.Run。若等待时存在争用，
+        // 续体已经在线程池上运行，多出的这一次跳转可以忽略不计。
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         try

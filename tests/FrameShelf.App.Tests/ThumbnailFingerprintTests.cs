@@ -63,9 +63,9 @@ public sealed class ThumbnailFingerprintTests
     [Fact]
     public void FramesWithoutStructureCannotBeToldApart()
     {
-        // A nearly uniform frame — a black intro, a title card — has no gradient to hash, so two
-        // different such frames look the same to this fingerprint. The dialog only reports the
-        // similarity; it never deletes on its own.
+        // 接近纯色的帧——例如黑色片头、标题卡——没有可用于计算哈希的梯度，因此两帧
+        // 不同的这类画面在这个指纹看来完全相同。弹窗只报告相似度，
+        // 从不会自行删除任何内容。
         using var workspace = new TempDirectory();
         var blue = Path.Combine(workspace.Path, "blue.png");
         var red = Path.Combine(workspace.Path, "red.png");
@@ -97,7 +97,7 @@ public sealed class ThumbnailFingerprintTests
         Assert.Equal(0, ThumbnailFingerprint.SimilarityPercent(0, ulong.MaxValue));
         Assert.Equal(50, ThumbnailFingerprint.SimilarityPercent(0, (1UL << 32) - 1));
 
-        // Exactly at the threshold: still similar; one bit further: not.
+        // 正好落在阈值上时仍算相似；再多一位就不相似。
         var atThreshold = (1UL << ThumbnailFingerprint.MaxSimilarDistanceBits) - 1;
         var beyond = (1UL << (ThumbnailFingerprint.MaxSimilarDistanceBits + 1)) - 1;
 

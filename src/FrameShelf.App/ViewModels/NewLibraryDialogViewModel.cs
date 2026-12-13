@@ -5,13 +5,13 @@ using FrameShelf.App.Services;
 
 namespace FrameShelf.App.ViewModels;
 
-/// <summary>State of the new-library dialog: target folder and library name.</summary>
+/// <summary>新建资源库弹窗的状态：目标文件夹与资源库名称。</summary>
 public partial class NewLibraryDialogViewModel : ObservableObject
 {
     private readonly IDialogService _dialogs;
     private string _lastSuggestedName = string.Empty;
 
-    /// <summary>Creates the dialog state, optionally pre-filled with a folder.</summary>
+    /// <summary>创建弹窗状态，可选择用某个文件夹预填充。</summary>
     public NewLibraryDialogViewModel(IDialogService dialogs, string? initialFolder)
     {
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
@@ -33,7 +33,7 @@ public partial class NewLibraryDialogViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorText;
 
-    /// <summary>Set when the user accepts the dialog.</summary>
+    /// <summary>用户确认弹窗时设置。</summary>
     public NewLibraryRequest? Result { get; private set; }
 
     [RelayCommand]
@@ -56,7 +56,7 @@ public partial class NewLibraryDialogViewModel : ObservableObject
         }
     }
 
-    /// <summary>Validates the inputs and prepares the result. Returns false and sets an error otherwise.</summary>
+    /// <summary>校验输入并准备结果。校验失败时返回 false 并设置错误信息。</summary>
     public bool TryAccept()
     {
         var folder = FolderPath.Trim();

@@ -5,21 +5,20 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// Builds the grouped tag lists of the tag manager and the "add tags" dialog. Grouping is only a
-/// way to organize the tag dictionary: a tag is listed under its group, and a tag without a group
-/// (or whose group no longer exists) is listed under "未分组".
+/// 构建标签管理器和「添加标签」弹窗中的分组标签列表。分组只是组织标签字典的一种方式：
+/// 标签列在其所属分组之下，没有分组（或其分组已不存在）的标签列在「未分组」之下。
 /// </summary>
 public static class TagGroupRules
 {
-    /// <summary>Key used for the "未分组" section, which has no database row.</summary>
+    /// <summary>「未分组」分区使用的键，该分区没有数据库行。</summary>
     public const long UngroupedKey = -1;
 
     public const string UngroupedName = "未分组";
 
     /// <summary>
-    /// Returns the group sections of the tag manager: every group in natural name order, empty groups
-    /// included, followed by "未分组" when ungrouped tags exist. When the library has no groups at
-    /// all, the tags are shown as a single headerless section, exactly like a flat list.
+    /// 返回标签管理器的分组分区：按名称自然排序的每个分组（包括空分组），
+    /// 存在未分组标签时其后是「未分组」。当资源库中完全没有分组时，
+    /// 标签会作为一个无标题栏的单一分区显示，效果与平铺列表完全一致。
     /// </summary>
     public static IReadOnlyList<TagGroupNodeViewModel> Build(
         IReadOnlyList<Tag> tags,
@@ -83,8 +82,8 @@ public static class TagGroupRules
     }
 
     /// <summary>
-    /// Builds the choices of the "add to group" picker of the tag manager: "未分组" first, then the
-    /// groups in natural name order.
+    /// 构建标签管理器「加到分组」选择框的选项：「未分组」在最前，
+    /// 其后是按名称自然排序的各分组。
     /// </summary>
     public static IReadOnlyList<TagGroupOptionViewModel> BuildOptions(IReadOnlyList<TagGroup>? groups)
     {
@@ -99,9 +98,8 @@ public static class TagGroupRules
     }
 
     /// <summary>
-    /// Builds the "移到分组" entries of a tag: every other group, plus "未分组" when the tag is
-    /// currently in a group. <paramref name="commandFactory"/> receives the target group id (null
-    /// for "未分组").
+    /// 构建标签的「移到分组」条目：其他每个分组，以及标签当前位于某个分组时附加的「未分组」。
+    /// <paramref name="commandFactory"/> 接收目标分组 ID（「未分组」为 null）。
     /// </summary>
     public static IReadOnlyList<TagMoveTargetViewModel> BuildMoveTargets(
         Tag tag,
@@ -136,13 +134,13 @@ public static class TagGroupRules
         return targets;
     }
 
-    /// <summary>Groups are always listed by name in the same natural order as folders.</summary>
+    /// <summary>分组始终按名称、以与文件夹相同的自然排序列出。</summary>
     private static List<TagGroup> OrderGroups(IReadOnlyList<TagGroup>? groups) =>
         groups is null
             ? []
             : groups.OrderBy(group => group.Name, NaturalStringComparer.Instance).ToList();
 
-    /// <summary>Sections start expanded; only the ones the user collapsed are closed.</summary>
+    /// <summary>分区初始为展开；只有用户折叠过的分区才处于关闭状态。</summary>
     private static bool IsExpanded(IReadOnlySet<long>? collapsedGroupKeys, long key) =>
         collapsedGroupKeys is null || !collapsedGroupKeys.Contains(key);
 }

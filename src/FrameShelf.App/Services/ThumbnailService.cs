@@ -6,23 +6,22 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Produces and caches the thumbnails of a library. The thumbnail of a record is stored as
-/// <c>&lt;library&gt;\.frameshelf\thumbnails\&lt;id&gt;.jpg</c> and is regenerated when the media
-/// file was changed after the thumbnail was made. The cache is kept within the configured size limit
-/// by deleting the least recently used thumbnails first.
+/// 生成并缓存资源库的缩略图。某条记录的缩略图保存为
+/// <c>&lt;library&gt;\.frameshelf\thumbnails\&lt;id&gt;.jpg</c>，当媒体文件在缩略图生成之后被修改时会重新生成。
+/// 缓存通过优先删除最久未使用的缩略图，保持在配置的大小上限之内。
 /// </summary>
 /// <remarks>
-/// The pipeline follows the architecture document: the Windows Shell is asked first, videos fall
-/// back to an ffmpeg frame and images to SkiaSharp. The first generator that succeeds wins.
+/// 处理流程遵循架构文档：先请求 Windows Shell，视频回退到 ffmpeg 抽帧，图片回退到 SkiaSharp。
+/// 第一个成功的生成器胜出。
 /// </remarks>
 public sealed class ThumbnailService : IThumbnailService
 {
-    /// <summary>Width and height of the generated thumbnails in pixels.</summary>
+    /// <summary>生成的缩略图宽度和高度，单位为像素。</summary>
     private const int ThumbnailSize = 480;
 
     /// <summary>
-    /// A thumbnail stays valid for one second after the media file was written; the tolerance
-    /// absorbs the coarse timestamp resolution of the file system.
+    /// 缩略图在媒体文件写入后的一秒之内仍然有效；这点容差用于吸收文件系统粗糙的
+    /// 时间戳精度。
     /// </summary>
     private static readonly TimeSpan StaleTolerance = TimeSpan.FromSeconds(1);
 
@@ -36,7 +35,7 @@ public sealed class ThumbnailService : IThumbnailService
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Creates a service that generates the thumbnails with the Windows Shell, ffmpeg and SkiaSharp.
+    /// 创建使用 Windows Shell、ffmpeg 和 SkiaSharp 生成缩略图的服务。
     /// </summary>
     public ThumbnailService(IAppSettingsService settings)
         : this(
@@ -49,7 +48,7 @@ public sealed class ThumbnailService : IThumbnailService
     }
 
     /// <summary>
-    /// Creates a service with the given generators. Intended for tests.
+    /// 创建使用给定生成器的服务，供测试使用。
     /// </summary>
     internal ThumbnailService(
         IAppSettingsService settings,
@@ -84,9 +83,9 @@ public sealed class ThumbnailService : IThumbnailService
         var mediaPath = record.ResolvePath(library.RootPath);
         var thumbnailPath = GetThumbnailPath(library, record);
 
-        // Three file system queries decide whether a cached thumbnail can be reused; they are the
-        // whole cost of a cache hit and must not run on the thread that realizes cards. A re-sort
-        // realizes dozens of cards at once, and on a mechanical disk each query costs milliseconds.
+        // 三次文件系统查询决定能否复用已缓存的缩略图；它们构成一次缓存命中的全部开销，
+        // 因此不能在创建卡片实例的线程上执行。一次重新排序会同时创建几十张卡片，
+        // 而在机械硬盘上每次查询都要花上几毫秒。
         var status = await Task.Run(() => CheckCache(thumbnailPath, mediaPath), cancellationToken)
             .ConfigureAwait(false);
 
@@ -97,8 +96,8 @@ public sealed class ThumbnailService : IThumbnailService
 
         if (status == CacheStatus.Fresh)
         {
-            // The thumbnail is in use, so it is not the next one the cache limit removes. The limit
-            // itself is checked in the background: showing a card never waits for a directory scan.
+            // 缩略图正在使用中，因此不会是缓存上限下次删除的对象。上限本身在后台检查：
+            // 显示卡片从不等待目录扫描。
             _ = Task.Run(() => _cache.Touch(thumbnailPath));
             _ = EnsureCacheWithinLimitAsync(library);
             return thumbnailPath;
@@ -106,7 +105,7 @@ public sealed class ThumbnailService : IThumbnailService
 
         var key = BuildKey(library, record);
 
-        // The same record can be asked for more than once at the same time; the work is done once.
+        // 同一条记录可能被同时请求多次；实际工作只执行一次。
         var candidate = new Lazy<Task<string?>>(
             () => GenerateAsync(library, record, mediaPath, cancellationToken),
             LazyThreadSafetyMode.ExecutionAndPublication);
@@ -115,8 +114,7 @@ public sealed class ThumbnailService : IThumbnailService
 
         if (ReferenceEquals(pending, candidate))
         {
-            // The entry is removed as soon as the shared task completes, so a caller that gives up
-            // early does not make the next caller start a second run.
+            // 共享任务一完成就会移除该条目，因此提前放弃的调用方不会让下一个调用方再跑一遍。
             _ = candidate.Value.ContinueWith(
                 static (_, state) =>
                 {
@@ -181,7 +179,7 @@ public sealed class ThumbnailService : IThumbnailService
             {
                 var previousBytes = GetFileLength(thumbnailPath);
 
-                // The thumbnail appears at once; a half written file is never visible.
+                // 缩略图会立即出现；写了一半的文件永远不会暴露出来。
                 File.Move(tempPath, thumbnailPath, overwrite: true);
 
                 _cache.Track(directory, GetFileLength(thumbnailPath) - previousBytes);
@@ -259,7 +257,7 @@ public sealed class ThumbnailService : IThumbnailService
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // The cache stays as it is; the next request tries again.
+            // 缓存保持原样；下一次请求再重试。
         }
     }
 
@@ -275,20 +273,20 @@ public sealed class ThumbnailService : IThumbnailService
         }
     }
 
-    /// <summary>Reports whether the cached thumbnail of a media file can be used.</summary>
+    /// <summary>报告媒体文件已缓存的缩略图是否可以复用。</summary>
     private enum CacheStatus
     {
-        /// <summary>The media file itself is gone; no thumbnail can be shown.</summary>
+        /// <summary>媒体文件本身已不存在；无法显示缩略图。</summary>
         MediaMissing,
 
-        /// <summary>The cached thumbnail is up to date.</summary>
+        /// <summary>缓存的缩略图是最新的。</summary>
         Fresh,
 
-        /// <summary>The media file was changed after the thumbnail was made.</summary>
+        /// <summary>媒体文件在缩略图生成之后被修改过。</summary>
         Stale
     }
 
-    /// <summary>Checks the media file and its cached thumbnail; runs on a worker thread.</summary>
+    /// <summary>检查媒体文件及其缓存的缩略图；在工作线程上运行。</summary>
     private static CacheStatus CheckCache(string thumbnailPath, string mediaPath)
     {
         if (!File.Exists(mediaPath))
@@ -300,7 +298,7 @@ public sealed class ThumbnailService : IThumbnailService
     }
 
     /// <summary>
-    /// Returns true when the cached thumbnail is newer than the media file.
+    /// 当缓存的缩略图比媒体文件更新时返回 true。
     /// </summary>
     private static bool IsFresh(string thumbnailPath, string mediaPath)
     {
@@ -341,7 +339,7 @@ public sealed class ThumbnailService : IThumbnailService
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // The temporary file is removed again by the next run.
+            // 临时文件会在下一次运行时被删除。
         }
     }
 }

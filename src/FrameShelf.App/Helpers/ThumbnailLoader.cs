@@ -7,8 +7,8 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.Helpers;
 
 /// <summary>
-/// Loads thumbnails with bounded concurrency and a bounded LRU cache of decoded, frozen images.
-/// Requests may come from cards that are scrolled into view and are cancelled when the library closes.
+/// 以受限的并发加载缩略图，并用容量受限的 LRU 缓存保存已解码、已冻结的图像。
+/// 请求可能来自滚动进入视野的卡片，并会在资源库关闭时被取消。
 /// </summary>
 public sealed class ThumbnailLoader : IDisposable
 {
@@ -26,15 +26,15 @@ public sealed class ThumbnailLoader : IDisposable
     private CancellationTokenSource _libraryCancellation = new();
     private bool _disposed;
 
-    /// <summary>Creates a loader that asks the given service for thumbnails.</summary>
+    /// <summary>创建一个加载器，向给定服务请求缩略图。</summary>
     public ThumbnailLoader(IThumbnailService thumbnailService)
     {
         _thumbnailService = thumbnailService ?? throw new ArgumentNullException(nameof(thumbnailService));
     }
 
     /// <summary>
-    /// Returns the thumbnail for a record, or null when none can be produced.
-    /// Failures are remembered so the service is not asked again for the same record.
+    /// 返回某条记录的缩略图；无法生成时返回 null。
+    /// 失败会被记住，因此不会为同一条记录再次请求该服务。
     /// </summary>
     public async Task<ImageSource?> LoadAsync(
         Library library,
@@ -134,7 +134,7 @@ public sealed class ThumbnailLoader : IDisposable
         }
     }
 
-    /// <summary>Cancels pending requests and drops every cached image. Called when the library changes.</summary>
+    /// <summary>取消待处理的请求并丢弃所有已缓存的图像。资源库变化时调用。</summary>
     public void Reset()
     {
         CancellationTokenSource previous;

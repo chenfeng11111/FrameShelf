@@ -7,14 +7,14 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One media card in the browser. Wraps a <see cref="MediaRecord"/> together with its library and
-/// the per-item state that the UI toggles (selection, rating, thumbnail, metadata).
+/// 浏览区中的一张媒体卡片。封装 <see cref="MediaRecord"/>，连同其所属资源库，
+/// 以及 UI 可切换的单项状态（选中、评分、缩略图、元数据）。
 /// </summary>
 public partial class MediaItemViewModel : ObservableObject
 {
     private readonly Library _library;
 
-    /// <summary>Creates the item view model for a database record.</summary>
+    /// <summary>为一条数据库记录创建媒体项视图模型。</summary>
     public MediaItemViewModel(
         Library library,
         MediaRecord record,
@@ -26,7 +26,7 @@ public partial class MediaItemViewModel : ObservableObject
         _rating = record.Rating;
     }
 
-    /// <summary>The underlying database row.</summary>
+    /// <summary>底层的数据库行。</summary>
     public MediaRecord Record { get; }
 
     public long Id => Record.Id;
@@ -55,12 +55,12 @@ public partial class MediaItemViewModel : ObservableObject
 
     public string RatingStarsText => Rating > 0 ? new string('★', Rating) : string.Empty;
 
-    /// <summary>Tags currently attached to this item.</summary>
+    /// <summary>当前附加到该媒体项上的标签。</summary>
     public IReadOnlyList<Tag> Tags { get; private set; }
 
     public string TagsText => Tags.Count == 0 ? string.Empty : string.Join("、", Tags.Select(tag => tag.Name));
 
-    /// <summary>Metadata of the item; loaded on demand by the detail panel.</summary>
+    /// <summary>该媒体项的元数据；由详情面板按需加载。</summary>
     public MediaMetadata? Metadata { get; set; }
 
     [ObservableProperty]
@@ -75,7 +75,7 @@ public partial class MediaItemViewModel : ObservableObject
     [ObservableProperty]
     private ImageSource? _thumbnail;
 
-    /// <summary>Replaces the tag list and notifies bindings.</summary>
+    /// <summary>替换标签列表并通知绑定。</summary>
     public void SetTags(IReadOnlyList<Tag> tags)
     {
         Tags = tags ?? [];
@@ -83,7 +83,7 @@ public partial class MediaItemViewModel : ObservableObject
         OnPropertyChanged(nameof(TagsText));
     }
 
-    /// <summary>Adds a tag when it is not already present.</summary>
+    /// <summary>当标签尚不存在时添加它。</summary>
     public void AddTag(Tag tag)
     {
         if (Tags.Any(existing => existing.Id == tag.Id))
@@ -94,11 +94,11 @@ public partial class MediaItemViewModel : ObservableObject
         SetTags([.. Tags, tag]);
     }
 
-    /// <summary>Removes a tag by id.</summary>
+    /// <summary>按 ID 移除标签。</summary>
     public void RemoveTag(long tagId) =>
         SetTags(Tags.Where(tag => tag.Id != tagId).ToList());
 
-    /// <summary>True when the item carries the given tag.</summary>
+    /// <summary>当该媒体项带有指定标签时为 true。</summary>
     public bool HasTag(long tagId) => Tags.Any(tag => tag.Id == tagId);
 
     partial void OnRatingChanged(int value)

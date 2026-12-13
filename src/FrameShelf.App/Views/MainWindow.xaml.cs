@@ -69,9 +69,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// While a video is in playback mode the arrow keys control it instead of moving the browser
-    /// selection: left and right jump backwards and forwards, up and down change the volume. The
-    /// square brackets switch the playback speed.
+    /// 视频处于播放模式时，方向键用于控制播放而不再移动浏览区中的选中项：左右快退与快进，
+    /// 上下调节音量。方括号键用于切换播放速度。
     /// </summary>
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -88,8 +87,8 @@ public partial class MainWindow : Window
             || FindAncestor<ComboBox>(focused) is not null
             || FindAncestor<TextBox>(focused) is not null)
         {
-            // Sliders, combo boxes and text boxes keep the arrow keys for themselves. The player's
-            // own progress and volume sliders set Focusable="False" so that they never end up here.
+            // 滑块、下拉框和文本框会保留方向键自用。播放器自身的进度滑块和音量滑块设置了
+            // Focusable="False"，因此它们永远不会走到这里。
             return;
         }
 
@@ -151,8 +150,8 @@ public partial class MainWindow : Window
 
     private void RestoreWindow(AppSettings settings)
     {
-        // The work area of the primary monitor keeps the window on a single screen;
-        // the virtual screen only decides whether a saved position is still usable.
+        // 主显示器的工作区保证窗口落在单块屏幕内；
+        // 虚拟屏幕只用于判断保存的位置是否仍然可用。
         var workArea = SystemParameters.WorkArea;
 
         var width = Math.Clamp(
@@ -201,10 +200,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Stores the horizontal split as shares of the width the three columns divide. The star
-    /// weights are used rather than the rendered widths: in a window too narrow for the minimum
-    /// widths the grid shrinks the columns without touching their weights, and remembering the
-    /// rendered widths would save that distorted layout instead of the split the user picked.
+    /// 把水平分割保存为三列所分宽度中的占比。这里使用星号权重而不是实际渲染宽度：当窗口窄于
+    /// 最小宽度之和时，网格会压缩各列却不改变权重，若记录渲染宽度，保存下来的就是这个失真的
+    /// 布局，而不是用户选择的分割比例。
     /// </summary>
     private void PersistColumnLayout(AppSettings settings)
     {
@@ -244,8 +242,8 @@ public partial class MainWindow : Window
         RowDefinition bottomRow,
         double fallback)
     {
-        // The star weight is the share the splitter produced, whether the rows are still sized by
-        // the splitter or were scaled down to their MinHeight by a short window.
+        // 星号权重就是分隔条产生的占比，无论这些行仍由分隔条决定尺寸，
+        // 还是因为窗口太矮而被压缩到 MinHeight。
         var total = topRow.Height.Value + bottomRow.Height.Value;
 
         return total <= 0

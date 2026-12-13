@@ -18,7 +18,7 @@ public partial class ImportDialog : Window
             return;
         }
 
-        // A running import owns the dialog; cancel it and let the user close once it has stopped.
+        // 正在进行的导入独占该弹窗；先取消它，等它停止后再让用户关闭。
         viewModel.CancelIfRunning();
         e.Cancel = true;
     }

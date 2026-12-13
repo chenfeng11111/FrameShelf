@@ -4,17 +4,17 @@ using SkiaSharp;
 namespace FrameShelf.App.Helpers;
 
 /// <summary>
-/// Decodes images for the preview panel. Large pictures are decoded with a sample size so that
-/// their long side stays within a pixel limit instead of loading the full resolution.
+/// 为预览面板解码图片。较大的图片会按采样尺寸解码，使其长边保持在像素上限之内，
+/// 而不是加载完整分辨率。
 /// </summary>
 internal static class SkiaImageLoader
 {
-    /// <summary>Upper bound for the sample size; it also stops codecs that never shrink.</summary>
+    /// <summary>采样尺寸的上限；它也能拦住那些从不缩小的编解码器。</summary>
     private const float MaxSampleSize = 64f;
 
     /// <summary>
-    /// Loads the image at the given path. Returns null when the file cannot be decoded; the
-    /// encoded origin tells the caller how the pixels have to be rotated for display.
+    /// 加载指定路径的图片。文件无法解码时返回 null；编码方向会告知调用方显示时需要如何
+    /// 旋转像素。
     /// </summary>
     public static (SKBitmap? Bitmap, SKEncodedOrigin Origin) Load(string path, int maxPixels)
     {
@@ -73,7 +73,7 @@ internal static class SkiaImageLoader
     }
 
     /// <summary>
-    /// Returns the largest power of two sample size that still decodes at least the requested size.
+    /// 返回仍能至少解码到所需尺寸的最大 2 的幂采样尺寸。
     /// </summary>
     private static float GetSampleSize(SKCodec codec, int maxPixels)
     {
@@ -84,7 +84,7 @@ internal static class SkiaImageLoader
             var next = sampleSize * 2;
             var scaled = codec.GetScaledDimensions(next);
 
-            // Codecs without support for scaled decoding always report the original size.
+            // 不支持缩放解码的编解码器总是报告原始尺寸。
             if (scaled.Width >= maxPixels
                 && scaled.Height >= maxPixels
                 && (scaled.Width < codec.Info.Width || scaled.Height < codec.Info.Height))

@@ -3,17 +3,17 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Tests;
 
 /// <summary>
-/// The three columns of the main window are stored as shares of the width they divide, so that the
-/// layout the user dragged survives a resize and a restart. The shares have to stay inside a usable
-/// range: neither side may vanish or swallow the middle column.
+/// 主窗口的三列以它们所划分宽度的占比形式保存，这样用户拖出的
+/// 布局在调整窗口大小和重启后仍能保留。这些占比必须保持在可用
+/// 范围内：任何一侧都不能消失，也不能吞掉中间列。
 /// </summary>
 public sealed class ColumnRatiosTests
 {
     [Fact]
     public void TheDefaultLayoutKeepsTheDefaultPixelWidths()
     {
-        // 1320 px window minus its border and the two 5 px splitters is the width the columns share,
-        // and the default window is 260 / 656 / 380 wide.
+        // 1320 px 的窗口减去边框和两个 5 px 分隔条，就是各列共享的宽度；
+        // 默认窗口中三列依次为 260 / 656 / 380。
         const double shared = 1296;
         var (left, right) = ColumnRatios.Normalize(ColumnRatios.DefaultLeft, ColumnRatios.DefaultRight);
 

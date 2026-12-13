@@ -5,35 +5,32 @@ using SkiaSharp;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Compares two thumbnails by their content with a difference hash (dHash).
+/// 用差值哈希（dHash）按内容比较两张缩略图。
 /// </summary>
 /// <remarks>
 /// <para>
-/// The thumbnail is scaled to 9×8 greyscale pixels and every pixel is compared with its right
-/// neighbour, which gives a 64 bit fingerprint of the coarse structure of the frame. The hash ignores
-/// the exact resolution, compression artifacts and moderate brightness changes, so two copies of the
-/// same video — or a re-encoded and slightly cropped one — produce the same or a very close hash,
-/// while unrelated videos differ in many bits.
+/// 把缩略图缩放到 9×8 的灰度像素，再将每个像素与其右侧相邻像素比较，得到一个描述画面粗略结构的
+/// 64 位指纹。该哈希忽略精确分辨率、压缩伪影和轻微的亮度变化，因此同一视频的两份副本——或重编码
+/// 并轻微裁剪过的副本——会产生相同或非常接近的哈希，而互不相关的视频会在许多位上不同。
 /// </para>
 /// <para>
-/// Only one frame per video is available: the thumbnail. That is enough to tell copies of the same
-/// clip apart from different videos with a similar length, but it is not a proof of equality — a
-/// video that starts with the same logo as another one still hashes alike. The distance is therefore
-/// shown as a percentage and never used to delete anything by itself.
+/// 每个视频只有一帧可用，即缩略图。这足以把同一段素材的副本与时长相近的不同视频区分开，但并不构成
+/// 同一性的证明：如果两个视频开头用的是同一个 Logo，它们的哈希依然会相近。因此哈希距离只以百分比
+/// 的形式展示，绝不会单独用来删除任何内容。
 /// </para>
 /// </remarks>
 public static class ThumbnailFingerprint
 {
-    /// <summary>Number of bits of a fingerprint; the similarity is measured against this.</summary>
+    /// <summary>指纹的位数；相似度以它为基准计算。</summary>
     public const int HashBits = 64;
 
     /// <summary>
-    /// Largest Hamming distance that still counts as "the same picture": 10 of 64 bits, i.e. at least
-    /// 84 % of the bits agree. Copies usually differ in 0–4 bits, unrelated frames in 20 or more.
+    /// 仍可算作「同一张图」的最大汉明距离：64 位中的 10 位，即至少 84% 的位一致。
+    /// 副本通常相差 0 到 4 位，无关帧则相差 20 位以上。
     /// </summary>
     public const int MaxSimilarDistanceBits = 10;
 
-    /// <summary>Smallest similarity percentage that still counts as "the same picture".</summary>
+    /// <summary>仍可算作「同一张图」的最小相似度百分比。</summary>
     public static int SimilarityThresholdPercent { get; } =
         SimilarityPercent(0, (1UL << MaxSimilarDistanceBits) - 1);
 
@@ -41,8 +38,7 @@ public static class ThumbnailFingerprint
     private const int Height = 8;
 
     /// <summary>
-    /// Computes the fingerprint of an image file. Returns false when the file cannot be decoded, so a
-    /// broken thumbnail never makes the comparison fail.
+    /// 计算图片文件的指纹。文件无法解码时返回 false，这样损坏的缩略图不会让比较失败。
     /// </summary>
     public static bool TryCompute(string imagePath, out ulong hash)
     {
@@ -74,12 +70,12 @@ public static class ThumbnailFingerprint
         }
         catch (Exception)
         {
-            // A thumbnail that cannot be read is simply unknown; the duration comparison still holds.
+            // 读不出来的缩略图只是未知，时长比较依然有效。
             return false;
         }
     }
 
-    /// <summary>Computes the fingerprint of an already decoded bitmap.</summary>
+    /// <summary>计算已解码位图的指纹。</summary>
     internal static bool TryCompute(SKBitmap source, out ulong hash)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -135,16 +131,16 @@ public static class ThumbnailFingerprint
         }
     }
 
-    /// <summary>Number of fingerprint bits in which the two images differ.</summary>
+    /// <summary>两张图片的指纹相差的位数。</summary>
     public static int Distance(ulong left, ulong right) => BitOperations.PopCount(left ^ right);
 
-    /// <summary>How much of the fingerprint agrees, in percent.</summary>
+    /// <summary>指纹的一致程度，以百分比表示。</summary>
     public static int SimilarityPercent(ulong left, ulong right) =>
         (int)Math.Round(
             (HashBits - Distance(left, right)) * 100.0 / HashBits,
             MidpointRounding.AwayFromZero);
 
-    /// <summary>True when the two fingerprints describe the same picture.</summary>
+    /// <summary>两个指纹描述同一张图时为 true。</summary>
     public static bool IsSimilar(ulong left, ulong right) =>
         Distance(left, right) <= MaxSimilarDistanceBits;
 }

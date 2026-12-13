@@ -194,7 +194,7 @@ public sealed class AppSettingsServiceTests
         var service = new AppSettingsService(path);
         service.Load();
 
-        // The three columns share the window width minus the two 5 px splitters.
+        // 三列共同分配窗口宽度减去两个 5 px 分隔条后的空间。
         Assert.Equal(300d / 1310d, service.Current.LeftColumnRatio, 6);
         Assert.Equal(420d / 1310d, service.Current.RightColumnRatio, 6);
         Assert.Null(service.Current.LeftColumnWidth);

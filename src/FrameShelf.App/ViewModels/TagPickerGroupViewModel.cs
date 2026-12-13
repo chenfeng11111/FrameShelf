@@ -3,12 +3,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One section of the "add tags" dialog: a tag group, or the "未分组" section. Sections can be
-/// collapsed, and searching opens them so that matches are not hidden behind a header.
+/// 「添加标签」弹窗中的一个分区：一个标签分组，或「未分组」分区。分区可以折叠，
+/// 搜索时会展开它们，以免匹配项被标题栏遮住。
 /// </summary>
 public partial class TagPickerGroupViewModel : ObservableObject
 {
-    /// <summary>Creates a section. A null <paramref name="id"/> is the "未分组" section.</summary>
+    /// <summary>创建一个分区。<paramref name="id"/> 为 null 时即「未分组」分区。</summary>
     public TagPickerGroupViewModel(
         long? id,
         string name,
@@ -27,7 +27,7 @@ public partial class TagPickerGroupViewModel : ObservableObject
 
     public string Name { get; }
 
-    /// <summary>False only when the library has no groups at all, so the list stays flat.</summary>
+    /// <summary>仅当资源库完全没有分组时为 false，此时列表保持平铺。</summary>
     public bool ShowHeader { get; }
 
     public long Key => Id ?? TagGroupRules.UngroupedKey;

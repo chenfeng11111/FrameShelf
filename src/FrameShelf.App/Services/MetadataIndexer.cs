@@ -2,42 +2,42 @@ using FrameShelf.App.Models;
 
 namespace FrameShelf.App.Services;
 
-/// <summary>Progress of a <see cref="MetadataIndexer"/> run.</summary>
-/// <param name="Total">Videos of the folder without metadata when the run started.</param>
-/// <param name="Completed">Videos analysed so far; includes the ones that yielded nothing.</param>
-/// <param name="Indexed">Videos of those that produced a usable duration.</param>
+/// <summary><see cref="MetadataIndexer"/> 一次运行的进度。</summary>
+/// <param name="Total">运行开始时该文件夹中没有元数据的视频数量。</param>
+/// <param name="Completed">目前已分析的视频数量；包含没有取得任何结果的视频。</param>
+/// <param name="Indexed">其中得到了可用时长的视频数量。</param>
 public readonly record struct MetadataIndexProgress(int Total, int Completed, int Indexed);
 
 /// <summary>
-/// Reads the technical metadata of the videos of one folder in the background, so that the duration is
-/// known for the videos the user is looking at instead of only for the ones that were selected once.
+/// 在后台读取一个文件夹中视频的技术元数据，让用户正在浏览的视频也有已知的时长，
+/// 而不只是曾经被选中过的那些视频。
 /// </summary>
 /// <remarks>
 /// <para>
-/// The detail panel analyses the selected file, so a library that was never browsed file by file has no
-/// durations at all; sorting by duration would then fall back to the file name for every video. This
-/// indexer walks the videos of the folder the user selected, one file at a time, and stores the results
-/// in the library database. It never reads outside that folder: an aggregate view such as "全部媒体"
-/// has no folder of its own, so nothing is read for it. The caller decides when it runs: the browser
-/// only asks for a folder while the list is sorted by duration.
+/// 详情面板只分析选中的文件，因此从未逐个文件浏览过的资源库根本没有时长，
+/// 按时长排序时每个视频都会退回按文件名排序。这个索引器会逐个文件地遍历
+/// 用户所选文件夹中的视频，并把结果存入资源库数据库。它绝不会读取该文件夹之外的
+/// 内容：像「全部媒体」这样的汇总视图没有自己的文件夹，因此不会为它
+/// 读取任何内容。何时运行由调用方决定：只有列表按时长排序时，
+/// 浏览区才会请求某个文件夹。
 /// </para>
 /// <para>
-/// A single file at a time, plus a short pause between files, keeps the disk usable for everything else.
-/// That matters on a mechanical disk: the header of a video sits a few seeks away from wherever the
-/// last reader was, and running several analyses at once would only add more seeks to the queue.
+/// 一次只处理一个文件，并在文件之间短暂停顿，可以让磁盘仍能被其他操作正常使用。
+/// 这在机械硬盘上很重要：视频的文件头与上一个读取者的位置相隔若干次寻道，
+/// 同时运行多个分析只会让队列中多出更多寻道。
 /// </para>
 /// <para>
-/// A video stays pending while its file is missing, so it is picked up again once the file is back.
-/// A video that was analysed but has no usable duration is stored with an empty metadata row: the row
-/// is the record of the attempt, and it stops the same broken file from being read on every start.
+/// 文件缺失的视频会一直处于待处理状态，因此文件恢复后它会被重新处理。
+/// 已分析但没有得到可用时长的视频会以一条空的元数据记录保存下来：这条记录
+/// 就是本次尝试的凭据，可以避免同一个损坏的文件在每次启动时都被重新读取。
 /// </para>
 /// </remarks>
 public sealed class MetadataIndexer : IDisposable
 {
-    /// <summary>Videos fetched from the database per round trip.</summary>
+    /// <summary>每次往返数据库取出的视频数量。</summary>
     private const int BatchSize = 24;
 
-    /// <summary>Pause between two files, so that other readers keep their share of the disk.</summary>
+    /// <summary>两个文件之间的停顿，好让其他读取者仍能分到应有的磁盘份额。</summary>
     private static readonly TimeSpan PauseBetweenFiles = TimeSpan.FromMilliseconds(10);
 
     private readonly Library _library;
@@ -51,30 +51,30 @@ public sealed class MetadataIndexer : IDisposable
     private MediaQuery? _pendingScope;
     private bool _disposed;
 
-    /// <summary>Creates an indexer for one open library.</summary>
+    /// <summary>为一个已打开的资源库创建索引器。</summary>
     public MetadataIndexer(Library library, ILibraryStore store, IMetadataService metadata)
     {
         _library = library ?? throw new ArgumentNullException(nameof(library));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
 
-        // Progress is reported on the thread that created the indexer (the UI thread), so that the
-        // binding does not have to marshal it. Without a context (tests) the events run inline.
+        // 进度在创建索引器的线程（UI 线程）上报告，这样绑定就不必再做线程封送。
+        // 没有同步上下文时（测试中）事件会直接就地触发。
         _context = SynchronizationContext.Current;
     }
 
-    /// <summary>Raised for every analysed video, on the creating thread when there is one.</summary>
+    /// <summary>每分析一个视频就触发一次；存在创建线程时在创建线程上触发。</summary>
     public event EventHandler<MetadataIndexProgress>? Progressed;
 
     /// <summary>
-    /// Raised when a run ends, whether it finished, was stopped or failed. The argument holds the
-    /// totals of that run, so a listener can tell whether anything was measured at all.
+    /// 在一次运行结束时触发，无论它是正常完成、被停止还是失败。参数中包含该次运行的
+    /// 总计，因此监听者可以判断是否真的测到了任何内容。
     /// </summary>
     public event EventHandler<MetadataIndexProgress>? Finished;
 
     /// <summary>
-    /// Starts (or re-targets) the background walk for the videos of <paramref name="scope"/>, which is
-    /// the folder the user selected. Nothing outside that folder is ever read.
+    /// 开始（或重新指定）针对 <paramref name="scope"/> 中视频的后台遍历，该范围就是
+    /// 用户选中的文件夹。该文件夹之外的内容绝不会被读取。
     /// </summary>
     public void Request(MediaQuery scope)
     {
@@ -89,12 +89,12 @@ public sealed class MetadataIndexer : IDisposable
 
             if (!_run.IsCompleted && _runCancellation is not null)
             {
-                // The running loop switches to the new folder at its next iteration.
+                // 正在运行的循环会在下一轮迭代时切换到新文件夹。
                 _pendingScope = scope;
                 return;
             }
 
-            // No run, or the previous one is only unwinding after Stop(): the request is handled here.
+            // 没有正在运行的循环，或者上一个循环只是在 Stop() 之后收尾：本次请求在这里直接处理。
             _pendingScope = null;
             var cancellation = new CancellationTokenSource();
             _runCancellation = cancellation;
@@ -103,8 +103,8 @@ public sealed class MetadataIndexer : IDisposable
     }
 
     /// <summary>
-    /// Stops the current run; whatever was not read yet stays pending for the next request. A later
-    /// <see cref="Request"/> starts a new run.
+    /// 停止当前运行；尚未读取的内容会保持待处理状态，留待下一次请求。之后调用
+    /// <see cref="Request"/> 会启动新的运行。
     /// </summary>
     public void Stop()
     {
@@ -117,11 +117,11 @@ public sealed class MetadataIndexer : IDisposable
             _runCancellation = null;
         }
 
-        // The run owns the disposal of its token source; cancelling is all that is needed here.
+        // 取消令牌源的释放由该次运行自己负责；这里只需要取消。
         cancellation?.Cancel();
     }
 
-    /// <summary>Completes when the current run is over, including the batches it still had queued.</summary>
+    /// <summary>当前运行结束时完成，包括它仍在排队中的各个批次。</summary>
     public Task WaitForIdleAsync()
     {
         lock (_sync)
@@ -130,7 +130,7 @@ public sealed class MetadataIndexer : IDisposable
         }
     }
 
-    /// <summary>Stops the run for good; the library may be closed afterwards.</summary>
+    /// <summary>彻底停止运行；之后就可以关闭资源库了。</summary>
     public void Dispose()
     {
         lock (_sync)
@@ -157,8 +157,8 @@ public sealed class MetadataIndexer : IDisposable
         {
             total = await _store.CountVideosWithoutMetadataAsync(scope, token).ConfigureAwait(false);
 
-            // The cursor advances by media id, so a file that has to be left for later is not read
-            // again in the same run and never hides the records behind it.
+            // 游标按媒体 id 前进，因此需要留到以后再处理的文件不会在同一次运行中被再次读取，
+            // 也绝不会挡住它后面的记录。
             var cursor = 0L;
 
             while (true)
@@ -169,7 +169,7 @@ public sealed class MetadataIndexer : IDisposable
 
                 if (requested is not null && !IsSameScope(requested, scope))
                 {
-                    // Another folder was opened: the rest of this one is no longer wanted.
+                    // 打开了另一个文件夹：这个文件夹剩下的部分不再需要处理。
                     scope = requested;
                     cursor = 0;
                     completed = 0;
@@ -194,8 +194,8 @@ public sealed class MetadataIndexer : IDisposable
 
                     if (IsScopeStale(scope))
                     {
-                        // Another folder was opened; the outer loop switches to it right away instead
-                        // of finishing the rest of this batch.
+                        // 打开了另一个文件夹；外层循环会立即切换过去，
+                        // 而不是把本批次剩余的部分做完。
                         break;
                     }
 
@@ -213,11 +213,11 @@ public sealed class MetadataIndexer : IDisposable
         }
         catch (OperationCanceledException)
         {
-            // The folder changed, the whole library is shown again, or the library was closed.
+            // 文件夹已切换、又显示了整个资源库，或者资源库已被关闭。
         }
         catch (Exception)
         {
-            // Reading a library is best effort; whatever is left is picked up by the next request.
+            // 读取资源库只是尽力而为；剩下的内容会由下一次请求接手处理。
         }
         finally
         {
@@ -237,7 +237,7 @@ public sealed class MetadataIndexer : IDisposable
     }
 
     /// <summary>
-    /// Analyses one video and stores the result. Returns true when a duration was found.
+    /// 分析一个视频并保存结果。找到时长时返回 true。
     /// </summary>
     private Task<bool> IndexAsync(MediaRecord record, CancellationToken cancellationToken) =>
         VideoDurationReader.EnsureMetadataAsync(record, _library, _store, _metadata, cancellationToken);
@@ -252,7 +252,7 @@ public sealed class MetadataIndexer : IDisposable
         }
     }
 
-    /// <summary>True when a request for another folder is waiting to be handled.</summary>
+    /// <summary>当存在等待处理的另一个文件夹请求时为 true。</summary>
     private bool IsScopeStale(MediaQuery scope)
     {
         lock (_sync)
@@ -261,7 +261,7 @@ public sealed class MetadataIndexer : IDisposable
         }
     }
 
-    /// <summary>Two scopes are the same folder when they select the same media files.</summary>
+    /// <summary>两个范围选中相同的媒体文件时，它们就是同一个文件夹。</summary>
     private static bool IsSameScope(MediaQuery left, MediaQuery right) =>
         left.LocationKind == right.LocationKind
         && left.IncludeSubfolders == right.IncludeSubfolders

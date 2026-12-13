@@ -13,7 +13,7 @@ public sealed class PreviewShowTests
         var shown = TestRecords.Library(Path.Combine("旅行", "a.mp4"), "a.mp4", kind: MediaKind.Video, id: 7);
         var reloaded = TestRecords.Library(Path.Combine("旅行", "a.mp4"), "a.mp4", kind: MediaKind.Video, id: 7);
 
-        // Every browser reload builds new record objects for the same rows.
+        // 浏览区每次重新加载都会为相同的行创建新的记录对象。
         Assert.NotSame(shown, reloaded);
         Assert.True(PreviewViewModel.IsSameMedia(library, reloaded, library, shown));
     }
@@ -39,7 +39,7 @@ public sealed class PreviewShowTests
 
         Assert.False(PreviewViewModel.IsSameMedia(otherLibrary, shown, library, shown));
 
-        // A renamed file keeps its id, but the media behind it changed.
+        // 重命名后的文件保留原来的 id，但它背后的媒体已经变了。
         Assert.False(PreviewViewModel.IsSameMedia(
             library,
             TestRecords.Library("renamed.mp4", "renamed.mp4", kind: MediaKind.Video, id: 7),
@@ -56,7 +56,7 @@ public sealed class PreviewShowTests
         Assert.False(PreviewViewModel.IsSameMedia(library, null, library, TestRecords.Library("a.jpg", "a.jpg")));
         Assert.False(PreviewViewModel.IsSameMedia(library, TestRecords.Library("a.jpg", "a.jpg"), library, null));
 
-        // Clearing the panel is a change when a library was showing media.
+        // 当原本有资源库在显示媒体时，清空面板同样算作变更。
         Assert.False(PreviewViewModel.IsSameMedia(null, null, library, null));
     }
 }

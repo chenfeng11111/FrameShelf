@@ -1,13 +1,13 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Where a media file lives relative to its library.
+/// 媒体文件相对于其所属资源库的存放位置。
 /// </summary>
 public enum MediaLocationKind
 {
-    /// <summary>File stored inside the library folder; its path is relative to the library root.</summary>
+    /// <summary>文件存放在资源库文件夹内；其路径相对于资源库根目录。</summary>
     Library = 0,
 
-    /// <summary>File left at its original location; its path is absolute.</summary>
+    /// <summary>文件保留在原位置；其路径为绝对路径。</summary>
     Referenced = 1
 }

@@ -6,15 +6,14 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One group of the duplicate dialog: the videos whose lengths and, when they were compared, whose
-/// pictures match. A length group that holds two different clips is split into one group per picture,
-/// and a video whose picture matches nothing is shown as a group of its own.
+/// 查重弹窗中的一个分组：组内视频的时长相同，并且在比对过画面时画面也一致。若一个时长分组里包含
+/// 两个不同的片段，会按画面拆分成多个分组；画面与其他任何视频都对不上的视频，则单独成为一个分组。
 /// </summary>
 public sealed partial class DuplicateGroupViewModel : ObservableObject
 {
     /// <summary>
-    /// Builds the rows of a group; <paramref name="toleranceMs"/> is only used in the texts and
-    /// <paramref name="picturesCompared"/> tells whether the scan asked for the picture comparison.
+    /// 构建一个分组的行；<paramref name="toleranceMs"/> 只用于显示文案，
+    /// <paramref name="picturesCompared"/> 表示查重时是否要求比对画面。
     /// </summary>
     public DuplicateGroupViewModel(DuplicateGroup group, long toleranceMs, bool picturesCompared)
     {
@@ -42,11 +41,11 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
         DetailText = DescribeDetail(group, picturesCompared);
         AnchorMs = group.AnchorMs;
 
-        // The preview of the group opens on its first row.
+        // 分组预览默认打开第一行。
         Items[0].IsCurrent = true;
     }
 
-    /// <summary>Length of the shortest member; used to order the groups.</summary>
+    /// <summary>最短成员的时长；用于排列分组顺序。</summary>
     public long AnchorMs { get; }
 
     public string HeaderText { get; }
@@ -55,16 +54,16 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
 
     public IReadOnlyList<DuplicateItemViewModel> Items { get; }
 
-    /// <summary>How the pictures of the members relate; drives the texts and the default checks.</summary>
+    /// <summary>各成员画面之间的关系；决定显示的文案和默认勾选状态。</summary>
     public DuplicateGroupVisualKind VisualKind { get; }
 
-    /// <summary>True for a video that matched no other picture and is therefore listed on its own.</summary>
+    /// <summary>为 true 表示该视频的画面与其他视频都对不上，因此单独列出。</summary>
     public bool IsAlone { get; }
 
-    /// <summary>True for a group the user merged by hand; its keep can be chosen freely.</summary>
+    /// <summary>为 true 表示这是用户手动合并的分组；其保留项可以自由指定。</summary>
     public bool IsManual { get; }
 
-    /// <summary>Groups are expanded when the window opens, so the thumbnails are the first thing seen.</summary>
+    /// <summary>窗口打开时分组默认展开，这样一进来就能看到缩略图。</summary>
     [ObservableProperty]
     private bool _isExpanded = true;
 
@@ -87,8 +86,8 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
                 : "画面与同长度的视频不同 · 未找到重复";
         }
 
-        // The length group was not split: either the picture comparison was turned off, or none of
-        // its members had a thumbnail. Only the second case is worth pointing out.
+        // 该时长分组没有被拆分：要么画面比对已关闭，要么组内成员都没有缩略图。
+        // 只有第二种情况值得提示。
         var parts = new List<string> { DescribeDelta(group.MaxDeltaMs) };
 
         if (picturesCompared && group.Items.All(item => item.VisualHash is null))

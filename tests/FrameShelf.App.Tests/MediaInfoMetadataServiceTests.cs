@@ -92,8 +92,8 @@ public sealed class MediaInfoMetadataServiceTests
     }
 
     /// <summary>
-    /// A one second 64x64 H.264 clip with an AAC track, produced with
-    /// <c>ffmpeg -f lavfi -i testsrc=duration=1:size=64x64:rate=10 ...</c>.
+    /// 一段时长一秒、64x64 的 H.264 片段，带一条 AAC 音轨，由
+    /// <c>ffmpeg -f lavfi -i testsrc=duration=1:size=64x64:rate=10 ...</c> 生成。
     /// </summary>
     internal const string TinyMp4Base64 =
         "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAFgttZGF03gIATGF2YzYyLjI4LjEwMgACOKVS00bu" +

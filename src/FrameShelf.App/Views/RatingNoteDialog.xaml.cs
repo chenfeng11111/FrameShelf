@@ -23,7 +23,7 @@ public partial class RatingNoteDialog : Window
         };
     }
 
-    /// <summary>The note entered by the user.</summary>
+    /// <summary>用户输入的备注。</summary>
     public string Value { get; private set; }
 
     private void Ok_Click(object sender, RoutedEventArgs e)
@@ -39,7 +39,7 @@ public partial class RatingNoteDialog : Window
     }
 
     /// <summary>
-    /// Enter inserts a newline in the multiline note, so saving is also offered on Ctrl+Enter.
+    /// 在多行备注中 Enter 用于换行，因此也支持用 Ctrl+Enter 保存。
     /// </summary>
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {

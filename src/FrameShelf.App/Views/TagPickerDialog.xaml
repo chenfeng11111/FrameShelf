@@ -89,7 +89,7 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate DataType="{x:Type vm:TagPickerGroupViewModel}">
                 <StackPanel Margin="0,0,0,4">
-                  <!-- Tags are grouped like in the tag manager, so they are easier to find here -->
+                  <!-- 标签与标签管理中的分组方式一致，便于在这里查找 -->
                   <ToggleButton Margin="2,2,2,0"
                                 Content="{Binding HeaderText}"
                                 IsChecked="{Binding IsExpanded, Mode=TwoWay}"
@@ -100,7 +100,7 @@
                                 Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisibility}}">
                     <ItemsControl.Style>
                       <Style TargetType="ItemsControl">
-                        <!-- Tags are indented below a group header, and flush when the list is flat. -->
+                        <!-- 标签在分组标题下缩进显示，列表为平铺结构时与左边缘齐平。 -->
                         <Setter Property="Margin" Value="0" />
                         <Style.Triggers>
                           <DataTrigger Binding="{Binding ShowHeader}" Value="True">

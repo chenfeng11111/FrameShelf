@@ -1,34 +1,32 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Horizontal split of the main window, stored as shares of the width the three columns divide
-/// between them (the splitters are not part of it). Shares instead of pixels keep the layout the
-/// user dragged when the window is resized, maximized, or reopened at another size.
+/// 主窗口的水平分割，按三栏共同分配到的宽度比例保存（不含分隔条本身）。用比例而非像素，
+/// 可在窗口被缩放、最大化或以其他尺寸重新打开时，保持用户拖动出的布局。
 /// </summary>
 public static class ColumnRatios
 {
     /// <summary>
-    /// Default share of the left column: 260 px of the 1296 px the columns share in a 1320 px
-    /// window, which is the default window size.
+    /// 左栏的默认比例：在默认窗口尺寸 1320 px 下，三栏共分配 1296 px，其中左栏为 260 px。
     /// </summary>
     public const double DefaultLeft = 260d / 1296d;
 
-    /// <summary>Default share of the right column: 380 px of the same 1296 px.</summary>
+    /// <summary>右栏的默认比例：同样是 1296 px 中的 380 px。</summary>
     public const double DefaultRight = 380d / 1296d;
 
-    /// <summary>Smallest share a side column may keep.</summary>
+    /// <summary>侧栏可保留的最小比例。</summary>
     public const double MinSide = 0.02;
 
-    /// <summary>Largest share a side column may take.</summary>
+    /// <summary>侧栏可占用的最大比例。</summary>
     public const double MaxSide = 0.85;
 
-    /// <summary>Share the middle column keeps at least, so that it never collapses.</summary>
+    /// <summary>中间栏至少保留的比例，使其不会被压没。</summary>
     public const double MinMiddle = 0.10;
 
     /// <summary>
-    /// Clamps two side shares into a usable layout: invalid values fall back to the defaults, each
-    /// side stays within <see cref="MinSide"/> / <see cref="MaxSide"/>, and both are scaled down
-    /// together when they would leave the middle column less than <see cref="MinMiddle"/>.
+    /// 把两个侧栏比例限制到可用的布局：无效值回退到默认值，每个侧栏都保持在
+    /// <see cref="MinSide"/> / <see cref="MaxSide"/> 之内；若两者会把中间栏压到小于
+    /// <see cref="MinMiddle"/>，则同时按比例缩小。
     /// </summary>
     public static (double Left, double Right) Normalize(double left, double right)
     {
@@ -48,9 +46,8 @@ public static class ColumnRatios
     }
 
     /// <summary>
-    /// A share that is missing, not a number, or not positive counts as "not stored" and falls back
-    /// to the default: a corrupted file must not collapse a column to its minimum. A positive share
-    /// that is merely extreme is clamped instead, because it is what the user dragged.
+    /// 缺失、不是数字或不为正数的比例视为“未保存”，回退到默认值：损坏的文件不能把某一栏压到最小值。
+    /// 仅为极端值的正数比例则会被限制到范围内，因为那是用户亲手拖出来的。
     /// </summary>
     private static double NormalizeSide(double value, double fallback) =>
         double.IsFinite(value) && value > 0 ? Math.Clamp(value, MinSide, MaxSide) : fallback;

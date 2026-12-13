@@ -12,8 +12,7 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// The main window view model: library lifecycle, layout preferences and the orchestration of the
-/// folder tree, browser, tag manager, preview and detail panels.
+/// 主窗口视图模型：资源库生命周期、布局偏好，以及文件夹树、浏览区、标签管理器、预览面板和详情面板的编排。
 /// </summary>
 public partial class MainViewModel : ObservableObject
 {
@@ -33,8 +32,7 @@ public partial class MainViewModel : ObservableObject
     private MetadataIndexer? _metadataIndexer;
 
     /// <summary>
-    /// The folder the running duration extraction was requested for, or null when nothing is being
-    /// read. The browser is re-sorted only when the walk for this folder is over.
+    /// 正在进行时长提取所针对的文件夹；没有正在读取的内容时为 null。仅当该文件夹的遍历结束时才会对浏览区重新排序。
     /// </summary>
     private (MediaLocationKind Kind, string Folder)? _metadataScope;
 
@@ -43,12 +41,11 @@ public partial class MainViewModel : ObservableObject
     private int _storeGeneration;
 
     /// <summary>
-    /// True while the folder order recorded in the library is being applied, so that restoring it
-    /// does not immediately write it back.
+    /// 为 true 表示正在应用资源库中记录的文件夹顺序，以免恢复顺序时立刻又把它写回。
     /// </summary>
     private bool _isRestoringFolderOrder;
 
-    /// <summary>Creates the main view model using the services from the composition root.</summary>
+    /// <summary>使用组合根提供的服务创建主视图模型。</summary>
     public MainViewModel(AppServices services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -83,7 +80,7 @@ public partial class MainViewModel : ObservableObject
             }
             else if (e.PropertyName == nameof(FolderTreeViewModel.SelectedSortOption))
             {
-                // The user picked the name or the manual order: remember it for the next session.
+                // 用户选择了按名称排序或手动排序：记录该选择，供下次会话使用。
                 _ = SaveFolderOrderAsync();
             }
         };
@@ -98,7 +95,7 @@ public partial class MainViewModel : ObservableObject
         {
             FolderTree.SelectRoot(notify: false);
 
-            // "清除筛选" returns to "全部媒体" without going through the tree callback.
+            // 「清除筛选」会返回「全部媒体」，而不经过文件夹树的回调。
             ApplyMetadataIndexingScope();
         };
         Browse.ErrorOccurred += message => StatusText = message;
@@ -120,7 +117,7 @@ public partial class MainViewModel : ObservableObject
 
     public ObservableCollection<RecentLibrary> RecentLibraries { get; } = [];
 
-    /// <summary>Application settings used by the window to restore and persist its layout.</summary>
+    /// <summary>窗口用于恢复和保存布局的应用程序设置。</summary>
     public AppSettings Settings => _settings.Current;
 
     [ObservableProperty]
@@ -145,19 +142,17 @@ public partial class MainViewModel : ObservableObject
     private string _importStatusText = string.Empty;
 
     /// <summary>
-    /// Progress of the explicit operation in flight — moving, removing, deleting a folder or reading
-    /// the library — or null when none runs. It takes precedence over the duration walk in the status
-    /// bar: while the user is waiting for a command to finish, that is the progress they asked for.
+    /// 正在执行的显式操作的进度——移动、移出、删除文件夹或读取资源库——没有操作执行时为 null。
+    /// 它在状态栏中优先于时长遍历：用户等待某个命令结束时，看到的正是自己请求的进度。
     /// </summary>
     private StatusProgress? _operationProgress;
 
-    /// <summary>Progress of the background duration extraction, empty when nothing runs.</summary>
+    /// <summary>后台时长提取的进度，没有任务运行时为空。</summary>
     [ObservableProperty]
     private string _metadataIndexText = string.Empty;
 
     /// <summary>
-    /// Progress of the background duration extraction in percent. It only describes the walk; the
-    /// browser is re-sorted once, after it is over.
+    /// 后台时长提取的进度百分比。它只描述这次遍历；遍历结束后浏览区才会重新排序一次。
     /// </summary>
     [ObservableProperty]
     private double _metadataIndexPercent;
@@ -165,21 +160,21 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasRecentLibraries;
 
-    /// <summary>Text of the progress shown in the status bar, empty when nothing runs.</summary>
+    /// <summary>状态栏中显示的进度文本，没有任务运行时为空。</summary>
     public string StatusProgressText => _operationProgress?.Text ?? MetadataIndexText;
 
-    /// <summary>Percent of the progress shown in the status bar.</summary>
+    /// <summary>状态栏中显示的进度百分比。</summary>
     public double StatusProgressPercent => _operationProgress?.Percent ?? MetadataIndexPercent;
 
-    /// <summary>True while the progress in the status bar has no end to advance towards.</summary>
+    /// <summary>为 true 表示状态栏中的进度没有可推进的终点。</summary>
     public bool StatusProgressIsIndeterminate => _operationProgress?.IsIndeterminate ?? false;
 
-    /// <summary>True when the status bar shows a progress bar and its text.</summary>
+    /// <summary>为 true 表示状态栏正在显示进度条及其文本。</summary>
     public bool HasStatusProgress => StatusProgressText.Length > 0;
 
     public string? CurrentLibraryPath => _currentLibrary?.RootPath;
 
-    /// <summary>True when a library is open but contains no media at all.</summary>
+    /// <summary>为 true 表示资源库已打开但其中没有任何媒体。</summary>
     public bool IsLibraryEmpty => HasLibrary && TotalMediaCount == 0;
 
     internal ILibraryStore? Store => _store;
@@ -189,8 +184,7 @@ public partial class MainViewModel : ObservableObject
     internal CancellationToken LibraryToken => _libraryToken;
 
     /// <summary>
-    /// Applies command line arguments. Without <c>--library</c> the most recently used library is
-    /// opened. Never throws; failures are reported in the status bar.
+    /// 应用命令行参数。没有 <c>--library</c> 时打开最近使用过的资源库。此方法不会抛出异常；失败会在状态栏中报告。
     /// </summary>
     public async Task InitializeAsync(string[] args)
     {
@@ -221,7 +215,7 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Cancels pending work and releases the open store when the window closes.</summary>
+    /// <summary>窗口关闭时取消挂起的工作并释放已打开的存储。</summary>
     public void Shutdown()
     {
         try
@@ -239,7 +233,7 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception)
         {
-            // Shutdown is best effort.
+            // 关闭过程尽力而为。
         }
     }
 
@@ -329,10 +323,8 @@ public partial class MainViewModel : ObservableObject
     private Task ImportAsync() => ShowImportDialogAsync();
 
     /// <summary>
-    /// Opens the import dialog for the current library and refreshes the views once the user has
-    /// imported something. <paramref name="initialSources"/> are the files and folders of a drop
-    /// onto the browser: they are already in the source list of the dialog, while the import mode
-    /// and everything else stays the user's choice.
+    /// 为当前资源库打开导入弹窗，并在用户完成导入后刷新各视图。<paramref name="initialSources"/> 是拖放到浏览区的
+    /// 文件和文件夹：它们已经在该弹窗的源列表中，而导入模式及其他选项仍由用户选择。
     /// </summary>
     private async Task ShowImportDialogAsync(IReadOnlyList<string>? initialSources = null)
     {
@@ -385,8 +377,7 @@ public partial class MainViewModel : ObservableObject
 
             await ReloadAllAsync();
 
-            // The imported videos have no duration yet; the duration sort, if it is the current one,
-            // picks them up here.
+            // 新导入的视频还没有时长；如果当前排序方式是按时长，会在这里把它们纳入计算。
             ApplyMetadataIndexingScope();
         }
         catch (Exception exception)
@@ -399,21 +390,21 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task RefreshAsync()
     {
-        // A move, removal or folder deletion in flight is already rewriting the library; reloading
-        // underneath it would show a half-moved state and fight over the status bar progress.
+        // 正在进行的移动、移出或文件夹删除已经在对资源库进行改写；此时在它下面重新加载会显示半完成的状态，
+        // 并争抢状态栏进度。
         if (IsBusy)
         {
             return;
         }
 
-        // An explicit refresh is the moment to ask the disk again whether the files are still there.
+        // 显式刷新正是重新向磁盘确认文件是否仍存在的时机。
         Browse.ClearFileVerification();
         await ReloadAllAsync(reportProgress: true);
         ApplyMetadataIndexingScope();
         SetStatus("已刷新。");
     }
 
-    /// <summary>Creates a subfolder under the selected library folder, or under the library root.</summary>
+    /// <summary>在选中的资源库文件夹下创建子文件夹；未选中时在资源库根目录下创建。</summary>
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task CreateFolderAsync()
     {
@@ -457,7 +448,7 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Renames the selected library folder and keeps the media inside it registered.</summary>
+    /// <summary>重命名选中的资源库文件夹，并保持其中媒体的登记记录不变。</summary>
     [RelayCommand(CanExecute = nameof(CanRenameFolder))]
     private async Task RenameFolderAsync()
     {
@@ -483,7 +474,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // The preview may hold a file open; stop it before the folder is renamed.
+        // 预览可能正占用某个文件；在重命名文件夹之前先停止预览。
         Preview.Stop();
         IsBusy = true;
         SetStatus($"正在重命名文件夹“{currentName}”…");
@@ -498,8 +489,8 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
-            // A renamed top-level folder keeps the position it was given with "置顶"; the recorded
-            // name is updated before the tree is rebuilt so the reload already shows that position.
+            // 被重命名的顶层文件夹保持通过「置顶」获得的位置；记录中的名称会在文件夹树重建之前更新，
+            // 这样重新加载时就能显示该位置。
             FolderTree.RenameInManualOrder(folder, renamedFolder);
             await SaveFolderOrderAsync();
 
@@ -516,8 +507,8 @@ public partial class MainViewModel : ObservableObject
             or NotSupportedException
             or DbException)
         {
-            // The folder may already have been renamed even though the records could not be updated;
-            // the organizer restores it, but refreshing keeps the tree and browser in sync either way.
+            // 即使记录未能更新，文件夹也可能已经被重命名；整理器会把它恢复，但无论哪种情况，刷新都能
+            // 让文件夹树和浏览区保持一致。
             await ReloadAllAsync();
             SetStatus($"重命名文件夹失败：{exception.Message}");
             _dialogs.ShowError($"重命名文件夹失败：{exception.Message}", "重命名文件夹");
@@ -528,7 +519,7 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Deletes the selected library folder together with everything inside it.</summary>
+    /// <summary>删除选中的资源库文件夹及其中的全部内容。</summary>
     [RelayCommand(CanExecute = nameof(CanDeleteFolder))]
     private async Task DeleteFolderAsync()
     {
@@ -546,8 +537,7 @@ public partial class MainViewModel : ObservableObject
 
         var folder = node.Folder;
 
-        // A folder that was moved out of the library by hand has no files left on disk; deleting it
-        // then only removes the records, which the confirmation points out.
+        // 被手动移出资源库的文件夹在磁盘上已没有文件，此时删除只会移除记录，确认提示中已说明这一点。
         var folderExists = Directory.Exists(Path.Combine(library.RootPath, folder));
 
         var confirmed = _dialogs.Confirm(
@@ -561,13 +551,13 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // The preview may hold a file open; stop it before the folder is deleted.
+        // 预览可能正占用某个文件；在删除文件夹之前先停止预览。
         Preview.Stop();
         IsBusy = true;
         SetStatus($"正在删除文件夹“{folder}”…");
 
-        // The whole directory goes to the Recycle Bin in one call, so there is no per-file step to
-        // advance the bar; the number of media it holds is what can be said about its size.
+        // 整个目录在一次调用中移入回收站，因此没有逐个文件推进进度条的步骤；其中包含多少项媒体，
+        // 就是关于它大小的全部说明。
         ShowIndeterminateProgress($"正在删除文件夹“{folder}”（{node.RecursiveCount} 项媒体）…");
 
         try
@@ -577,7 +567,7 @@ public partial class MainViewModel : ObservableObject
             await ReloadAllAsync(preserveSelection: false);
             SelectParentFolder(folder);
 
-            // A deleted folder must not keep its position in the recorded manual order.
+            // 已删除的文件夹不应继续占用记录的手动顺序中的位置。
             FolderTree.RemoveFromManualOrder(folder);
             await SaveFolderOrderAsync();
 
@@ -591,7 +581,7 @@ public partial class MainViewModel : ObservableObject
             or NotSupportedException
             or DbException)
         {
-            // Files may already be gone even though the records could not be removed; refresh the views.
+            // 即使记录未能移除，文件也可能已经从磁盘上消失；刷新各视图。
             await ReloadAllAsync();
             SetStatus($"删除文件夹失败：{exception.Message}");
             _dialogs.ShowError($"删除文件夹失败：{exception.Message}", "删除文件夹");
@@ -604,8 +594,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Moves the selected top-level folder to the top of the tree and switches the folder tree to the
-    /// manual order, which is recorded in the library. The order of the other folders is unchanged.
+    /// 把选中的顶层文件夹移到文件夹树的最上面，并把文件夹树切换为手动顺序，该顺序会记录在资源库中。
+    /// 其他文件夹的顺序保持不变。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanPinFolder))]
     private async Task PinFolderAsync()
@@ -632,7 +622,7 @@ public partial class MainViewModel : ObservableObject
             : $"已将文件夹“{folder}”置顶，其余文件夹顺序保持不变。");
     }
 
-    /// <summary>Moves the selected library files into another library folder.</summary>
+    /// <summary>把选中的资源库文件移动到另一个资源库文件夹中。</summary>
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task MoveSelectedAsync()
     {
@@ -660,9 +650,8 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // The picker opens at the folder the files come from, so that the user starts where the files
-        // are instead of at the top of the tree. The tree selection is not used for this: while
-        // "全部媒体" or a search mixes folders it would open at the library root.
+        // 选择框会打开在文件所在的文件夹，让用户从文件所在位置开始，而不是从文件夹树的顶部。
+        // 这里不使用文件夹树的选中项：当「全部媒体」或搜索结果混合了多个文件夹时，它会打开在资源库根目录。
         var initialFolder = MoveToDialogViewModel.SourceFolder(
             movable.Select(item => item.Record).ToList(),
             Browse.PrimarySelected?.Record);
@@ -680,7 +669,7 @@ public partial class MainViewModel : ObservableObject
         var targetName = request.TargetFolder ?? "资源库根目录";
         var records = movable.Select(item => item.Record).ToList();
 
-        // The preview may hold the file open; stop it before the file is moved.
+        // 预览可能正占用该文件，在移动文件之前先停止预览。
         Preview.Stop();
         IsBusy = true;
         SetStatus($"正在移动到“{targetName}”…");
@@ -736,9 +725,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Renames the selected library files. A single file keeps the typed name; two or more are
-    /// renamed the way Windows Explorer renames a multi-selection: one name is asked for and the
-    /// files get "name (1)", "name (2)" … in display order, each keeping its extension.
+    /// 重命名选中的资源库文件。单个文件直接使用所输入的名称；两个及以上文件按 Windows 资源管理器重命名多选的方式处理：
+    /// 只询问一次名称，文件按显示顺序获得「名称 (1)」「名称 (2)」…，并各自保留其扩展名。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanUseLibrary))]
     private async Task RenameSelectedAsync()
@@ -777,7 +765,7 @@ public partial class MainViewModel : ObservableObject
         await RenameBatchAsync(library, store, renamable);
     }
 
-    /// <summary>Renames one library file to the typed name, keeping its extension.</summary>
+    /// <summary>把某个资源库文件重命名为所输入的名称，并保留其扩展名。</summary>
     private async Task RenameSingleAsync(
         Library library,
         ILibraryStore store,
@@ -807,7 +795,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // The preview may hold the file open; stop it before the file is renamed.
+        // 预览可能正占用该文件，在重命名文件之前先停止预览。
         Preview.Stop();
         IsBusy = true;
         SetStatus($"正在重命名“{oldName}”…");
@@ -841,8 +829,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Renames several library files with one typed name. The numbers follow the order the files
-    /// are shown in, so a search result or "全部媒体" is numbered exactly as it appears on screen.
+    /// 用一个输入的名称重命名多个资源库文件。编号遵循文件的显示顺序，因此搜索结果或「全部媒体」中的编号
+    /// 与屏幕上看到的完全一致。
     /// </summary>
     private async Task RenameBatchAsync(
         Library library,
@@ -866,7 +854,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // The preview may hold one of the files open; stop it before the files are renamed.
+        // 预览可能正占用其中一个文件，在重命名文件之前先停止预览。
         Preview.Stop();
         IsBusy = true;
         SetStatus($"正在重命名 {items.Count} 项…");
@@ -913,8 +901,8 @@ public partial class MainViewModel : ObservableObject
             or NotSupportedException
             or DbException)
         {
-            // A file may already have been renamed even though the batch reported an error; the
-            // organizer restores what it can, but reloading keeps the browser in step with the disk.
+            // 即使批量操作报告了错误，文件也可能已经被重命名；整理器会尽可能恢复，但重新加载能让
+            // 浏览区与磁盘保持一致。
             await ReloadAllAsync();
             SetStatus($"重命名失败：{exception.Message}");
             _dialogs.ShowError($"重命名失败：{exception.Message}", "重命名文件");
@@ -960,9 +948,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Moves the given media out of the library: library files go to the Recycle Bin, referenced files
-    /// only lose their record. Shows the progress in the status bar and reloads the views afterwards.
-    /// The caller has already confirmed the removal.
+    /// 把给定的媒体移出资源库：库内文件移入回收站，外部引用的文件仅删除记录。在状态栏中显示进度，
+    /// 并在之后刷新各视图。调用方已确认移出操作。
     /// </summary>
     private async Task RemoveRecordsAsync(IReadOnlyList<MediaRecord> records)
     {
@@ -1024,9 +1011,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Shows the duplicate window for the folder selected in the tree. The window scans by duration,
-    /// lets the user compare the thumbnails and the videos, and returns the checked copies or one
-    /// video to reveal in the browser.
+    /// 为文件夹树中选中的文件夹显示查重窗口。窗口按时长扫描，让用户比较缩略图和视频，并返回勾选的副本，
+    /// 或返回一个要在浏览区中定位的视频。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanFindDuplicates))]
     private async Task FindDuplicatesAsync()
@@ -1074,8 +1060,7 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
-            // The window may have played a video: its player has to release the file before anything
-            // is moved to the Recycle Bin, so it is disposed with the window.
+            // 窗口可能播放过视频：播放器必须先释放文件，才能把任何内容移入回收站，因此它随窗口一起释放。
             viewModel.Dispose();
         }
 
@@ -1109,9 +1094,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Shows a media item in the browser: switches the browser and the folder tree to the folder that
-    /// holds it and selects the item there. Used by the folder link of the detail panel and by the
-    /// "定位到浏览区" action of the duplicate window.
+    /// 在浏览区中显示一个媒体项：把浏览区和文件夹树切换到包含它的文件夹，并在那里选中它。供详情面板的
+    /// 文件夹链接和查重窗口的「定位到浏览区」操作使用。
     /// </summary>
     internal async Task RevealInBrowserAsync(MediaRecord record)
     {
@@ -1127,9 +1111,8 @@ public partial class MainViewModel : ObservableObject
             FolderTree.SelectFolder(kind, folder, notify: false, reveal: true);
             Browse.SetFolderFilter(kind, folder);
 
-            // Switching the folder here bypasses the folder tree callback, so the duration walk has to
-            // be pointed at the new folder explicitly; otherwise a browser sorted by duration keeps
-            // reading the folder the user just left.
+            // 这里切换文件夹绕过了文件夹树的回调，因此必须显式把时长遍历指向新文件夹；
+            // 否则按长排序的浏览区会继续读取用户刚刚离开的文件夹。
             ApplyMetadataIndexingScope();
 
             await Browse.ReloadAsync(preserveSelection: false);
@@ -1178,9 +1161,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Reloads the folder tree, tag list and browser of the current library. With
-    /// <paramref name="reportProgress"/> the status bar follows the parts that can take a while on a
-    /// large library: the folder walk, the media query and the missing-file check.
+    /// 重新加载当前资源库的文件夹树、标签列表和浏览区。指定 <paramref name="reportProgress"/> 时，
+    /// 状态栏会跟随在大型资源库中可能耗时的部分：文件夹遍历、媒体查询和文件缺失检查。
     /// </summary>
     internal async Task ReloadAllAsync(bool preserveSelection = true, bool reportProgress = false)
     {
@@ -1209,8 +1191,8 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
-            // The folder walk is one directory listing per folder; on a slow disk it is measured in
-            // hundreds of milliseconds and belongs off the UI thread, like every other disk access.
+            // 文件夹遍历相当于对每个文件夹做一次目录列举；在慢速磁盘上它需要数百毫秒，
+            // 应该和其他所有磁盘访问一样放到 UI 线程之外。
             var libraryFolders = await Task.Run(() => _libraryOrganizer.GetFolders(store.Library), token);
 
             if (generation != _storeGeneration)
@@ -1230,7 +1212,7 @@ public partial class MainViewModel : ObservableObject
 
             if (reportProgress)
             {
-                // The file check below replaces this with a number as soon as it knows one.
+                // 下面的文件检查一旦得到数量，就会替换掉这段文字。
                 ShowIndeterminateProgress("正在读取媒体…");
             }
 
@@ -1259,11 +1241,11 @@ public partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // The library was closed or switched.
+            // 资源库已关闭或已切换。
         }
         catch (ObjectDisposedException)
         {
-            // The library was closed while reloading.
+            // 重新加载期间资源库已关闭。
         }
         catch (Exception exception)
         {
@@ -1278,7 +1260,7 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Reloads tags and their counts, then updates the filter list, cards and checklist.</summary>
+    /// <summary>重新加载标签及其计数，然后更新筛选列表、卡片和清单。</summary>
     internal async Task RefreshTagsAsync()
     {
         var store = _store;
@@ -1307,7 +1289,7 @@ public partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // The library changed.
+            // 资源库已变更。
         }
         catch (Exception exception)
         {
@@ -1319,7 +1301,7 @@ public partial class MainViewModel : ObservableObject
 
     internal void ShowErrorDialog(string message) => _dialogs.ShowError(message);
 
-    /// <summary>Writes the current application settings after the window saved its layout.</summary>
+    /// <summary>在窗口保存其布局之后写入当前的应用程序设置。</summary>
     internal void PersistSettings() => SaveSettingsSafely();
 
     private async Task<bool> OpenLibraryCoreAsync(string path, bool showErrors)
@@ -1377,7 +1359,7 @@ public partial class MainViewModel : ObservableObject
         _libraryCancellation = new CancellationTokenSource();
         _libraryToken = _libraryCancellation.Token;
 
-        // Progress markers of the selected video are stored in the database of the open library.
+        // 所选视频的进度标记保存在已打开资源库的数据库中。
         Preview.AttachStore(store);
 
         HasLibrary = true;
@@ -1389,19 +1371,17 @@ public partial class MainViewModel : ObservableObject
         SaveSettingsSafely();
         RefreshRecentLibraries();
 
-        // A cache left over from an earlier session may be larger than the current limit; trimming it
-        // runs in the background so that opening the library does not wait for the directory scan.
+        // 上次会话遗留的缓存可能大于当前上限；清理在后台进行，因此打开资源库时不必等待目录扫描。
         _ = _thumbnailService.EnsureCacheWithinLimitAsync(library);
 
         Browse.Attach(store, _libraryToken);
 
-        // The duration walk itself starts when the browser is sorted by duration; opening the
-        // library only makes the indexer ready, so browsing does not read video headers.
+        // 时长遍历本身只有在浏览区按时长排序时才开始；打开资源库只是让索引器就绪，
+        // 因此浏览时不会读取视频文件头。
         StartMetadataIndexing(library, store);
         ApplyMetadataIndexingScope();
 
-        // The order of the top-level folders belongs to the library; it is applied before the first
-        // load so the tree opens with the order the user left it in.
+        // 顶层文件夹的顺序属于资源库；它在首次加载之前就被应用，因此文件夹树打开时就是用户上次离开时的顺序。
         await RestoreFolderOrderAsync(store);
 
         try
@@ -1433,8 +1413,7 @@ public partial class MainViewModel : ObservableObject
         StopMetadataIndexing();
         Browse.Detach();
 
-        // Resetting the tree must not write its now empty state over the order stored in the library
-        // that is being closed.
+        // 重置文件夹树时不得把当前的空状态写回正在关闭的资源库中记录的顺序。
         _isRestoringFolderOrder = true;
 
         try
@@ -1463,7 +1442,7 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception)
         {
-            // Disposing the store is best effort.
+            // 释放存储尽力而为。
         }
 
         HasLibrary = false;
@@ -1480,7 +1459,7 @@ public partial class MainViewModel : ObservableObject
         ApplyMetadataIndexingScope();
     }
 
-    /// <summary>Selects the folder that contained a deleted folder, or the root for a top-level folder.</summary>
+    /// <summary>选中包含已删除文件夹的那个文件夹；对于顶层文件夹则选中根目录。</summary>
     private void SelectParentFolder(string folder)
     {
         var parent = Path.GetDirectoryName(folder);
@@ -1515,8 +1494,8 @@ public partial class MainViewModel : ObservableObject
         RenameSelectedCommand.Execute(null);
 
     /// <summary>
-    /// Opens the import dialog with the dropped files and folders already in its source list, so the
-    /// user picks copy, move or reference there. The target folder stays the one selected in the tree.
+    /// 打开导入弹窗，并把拖放的文件和文件夹预先放入其源列表，用户在那里选择复制、移动或引用。
+    /// 目标文件夹仍为文件夹树中选中的那个。
     /// </summary>
     private void OnBrowseImportRequested(object? sender, IReadOnlyList<string> droppedPaths)
     {
@@ -1536,7 +1515,7 @@ public partial class MainViewModel : ObservableObject
             : "正在导入…";
     }
 
-    /// <summary>Starts reading the durations of a library in the background.</summary>
+    /// <summary>在后台开始读取某个资源库中视频的时长。</summary>
     private void StartMetadataIndexing(Library library, ILibraryStore store)
     {
         StopMetadataIndexing();
@@ -1548,9 +1527,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Points the background duration extraction at the folder selected in the tree, but only while
-    /// the browser is sorted by duration. "全部媒体" and the "外部引用" total are aggregates, not
-    /// folders, so no file is read while one of them is shown either.
+    /// 把后台时长提取指向文件夹树中选中的文件夹，但仅在浏览区按时长排序时执行。「全部媒体」和「外部引用」
+    /// 是汇总视图而不是文件夹，因此显示其中之一时也不会读取任何文件。
     /// </summary>
     private void ApplyMetadataIndexingScope()
     {
@@ -1561,9 +1539,8 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // Choosing the duration sort is what starts (or resumes) the walk; opening a folder,
-        // importing or refreshing in any other order must not keep the disk busy, so leaving that
-        // sort stops whatever is left. An aggregate node has no folder to read either.
+        // 选择时长排序才会开始（或继续）遍历；以其他顺序打开文件夹、导入或刷新都不得让磁盘持续忙碌，
+        // 因此一旦离开该排序，就会停止剩下的遍历。汇总节点也没有可读取的文件夹。
         var scope = MetadataIndexRules.ResolveScope(
             Browse.SelectedSort.Field,
             FolderTree.SelectedKind,
@@ -1573,9 +1550,8 @@ public partial class MainViewModel : ObservableObject
         {
             StopMetadataWalk();
 
-            // Without a folder there is nothing to read, so the order stays the one built from the
-            // durations that happen to be known. Say so instead of leaving the list looking silently
-            // unsorted.
+            // 没有文件夹就没有可读取的内容，因此顺序保持为由已知时长构建的那一个。此时应明确告知用户，
+            // 而不是让列表看起来像是静默地没有排序。
             if (Browse.SelectedSort.Field == MediaSortField.Duration)
             {
                 SetStatus("「全部媒体」这类汇总视图不读取时长：请在左侧选中一个文件夹，读完后按时长排序。");
@@ -1590,7 +1566,7 @@ public partial class MainViewModel : ObservableObject
 
         if (!sameScope)
         {
-            // The numbers of the previous folder describe media that is no longer on screen.
+            // 上一个文件夹的数值描述的是已经不在屏幕上的媒体。
             _metadataScope = target;
             ResetMetadataIndexProgress();
         }
@@ -1599,14 +1575,13 @@ public partial class MainViewModel : ObservableObject
         {
             LocationKind = target.Kind,
             Folder = target.Folder,
-            // The tree shows the media stored directly in the folder, not the subfolders.
+            // 文件夹树显示的是直接存放在该文件夹中的媒体，不包括子文件夹。
             IncludeSubfolders = false
         });
     }
 
     /// <summary>
-    /// Stops the walk and forgets the folder it was reading. The durations that were found stay in
-    /// the database; a later duration sort picks the rest up again.
+    /// 停止遍历并忘记它正在读取的文件夹。已找到的时长会保留在数据库中；之后再按时长排序时会继续读取剩下的部分。
     /// </summary>
     private void StopMetadataWalk()
     {
@@ -1636,15 +1611,14 @@ public partial class MainViewModel : ObservableObject
     {
         if (e.PropertyName == nameof(BrowseViewModel.SelectedSort))
         {
-            // Choosing the duration sort starts measuring the folder on screen; any other sort stops it.
+            // 选择时长排序会开始测量屏幕上的文件夹；其他任何排序都会停止测量。
             ApplyMetadataIndexingScope();
         }
     }
 
     private void OnMetadataIndexProgress(object? sender, MetadataIndexProgress progress)
     {
-        // A progress event can still be in flight when the sort changed or the folder was left; the
-        // bar only ever describes the walk that the current view is waiting for.
+        // 排序改变或已离开该文件夹时，仍可能有进度事件在途；进度条只描述当前视图正在等待的那次遍历。
         if (_metadataScope is null || Browse.SelectedSort.Field != MediaSortField.Duration)
         {
             return;
@@ -1661,8 +1635,8 @@ public partial class MainViewModel : ObservableObject
         var measured = _metadataScope;
         ResetMetadataIndexProgress();
 
-        // Only the folder that was just measured can change its order, and only when durations were
-        // actually found: a walk that measured nothing leaves the order on screen correct as it is.
+        // 只有刚刚测量完的文件夹才能改变其顺序，并且只有确实找到了时长时才行：一次没有测量到任何内容的
+        // 遍历会让屏幕上的顺序保持原样。
         if (measured is not { } scope
             || progress.Indexed == 0
             || Browse.SelectedSort.Field != MediaSortField.Duration
@@ -1672,9 +1646,8 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // Every video of the folder is measured, so this is the one and only re-sort that shows the
-        // final order. Re-sorting while the durations are still arriving would replace the whole
-        // list a dozen times and move items around underneath the user.
+        // 该文件夹中的每个视频都会被测量，因此这是唯一一次能显示最终顺序的重新排序。在时长仍在陆续到达时
+        // 重新排序，会让整个列表被替换十几次，并在用户眼前移动条目。
         _ = Browse.ReloadAsync(preserveSelection: true, keepScrollPosition: true);
         SetStatus($"已读取 {progress.Indexed} 个视频的时长，并按完整时长重新排序。");
     }
@@ -1685,21 +1658,21 @@ public partial class MainViewModel : ObservableObject
         MetadataIndexPercent = 0;
     }
 
-    /// <summary>Shows a progress with a known end in the status bar for the running operation.</summary>
+    /// <summary>在状态栏中为正在进行的操作显示有确定终点的进度。</summary>
     private void ShowOperationProgress(string text, int completed, int total)
     {
         _operationProgress = new StatusProgress(text, Percent(completed, total));
         NotifyStatusProgressChanged();
     }
 
-    /// <summary>Shows a progress without a known end, e.g. while a folder tree is walked.</summary>
+    /// <summary>显示没有确定终点的进度，例如遍历文件夹树时。</summary>
     private void ShowIndeterminateProgress(string text)
     {
         _operationProgress = new StatusProgress(text, 0, IsIndeterminate: true);
         NotifyStatusProgressChanged();
     }
 
-    /// <summary>Hides the operation progress; a duration walk that was hidden by it shows again.</summary>
+    /// <summary>隐藏操作进度；被它遮住的时长遍历会重新显示。</summary>
     private void ClearOperationProgress()
     {
         if (_operationProgress is null)
@@ -1722,7 +1695,7 @@ public partial class MainViewModel : ObservableObject
     private static double Percent(int completed, int total) =>
         total > 0 ? Math.Clamp(completed * 100d / total, 0, 100) : 0;
 
-    /// <summary>Progress of the files the browser is still asking about, reported while it checks them.</summary>
+    /// <summary>浏览区仍在查询的文件进度，在检查这些文件的过程中报告。</summary>
     private void OnMissingFilesProgress(int completed, int total)
     {
         if (total <= 0)
@@ -1753,7 +1726,7 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception)
         {
-            // Preferences are best effort; the current session keeps working.
+            // 偏好设置尽力而为；当前会话继续正常工作。
         }
     }
 
@@ -1784,7 +1757,7 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Returns the path of the most recently used library when it still exists; stale entries are forgotten.
+    /// 返回最近使用过的资源库的路径（前提是它仍然存在）；过期的条目会被清除。
     /// </summary>
     private string? GetMostRecentLibraryPath()
     {
@@ -1809,32 +1782,31 @@ public partial class MainViewModel : ObservableObject
     private bool CanUseLibrary() => HasLibrary;
 
     /// <summary>
-    /// Only a real folder inside the library can be scanned: "全部媒体" and "外部引用" are
-    /// aggregates without a folder of their own, so there is nothing to read for them.
+    /// 只有资源库中的真实文件夹才能被扫描：「全部媒体」和「外部引用」是没有自身文件夹的汇总视图，
+    /// 因此对它们没有可读取的内容。
     /// </summary>
     private bool CanFindDuplicates() =>
         HasLibrary
         && !IsBusy
         && FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library, Folder.Length: > 0 };
 
-    /// <summary>Only a real folder inside the library can be deleted, not the root or "外部引用".</summary>
+    /// <summary>只有资源库中的真实文件夹才能被删除，根目录或「外部引用」不可以。</summary>
     private bool CanDeleteFolder() =>
         HasLibrary
         && FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library, Folder.Length: > 0 };
 
-    /// <summary>Only a real folder inside the library can be renamed, not the root or "外部引用".</summary>
+    /// <summary>只有资源库中的真实文件夹才能被重命名，根目录或「外部引用」不可以。</summary>
     private bool CanRenameFolder() => CanDeleteFolder();
 
     /// <summary>
-    /// Only a folder directly below the library root can be pinned; the manual order does not apply
-    /// to subfolders, the "全部媒体" node or the referenced folders.
+    /// 只有资源库根目录下直接的文件夹才能被置顶；手动顺序不适用于子文件夹、「全部媒体」节点和引用的文件夹。
     /// </summary>
     private bool CanPinFolder() =>
         HasLibrary
         && FolderTree.SelectedNode is { } node
         && FolderTreeRules.IsTopLevelLibraryFolder(node);
 
-    /// <summary>Reads the folder order of the library and applies it to the tree.</summary>
+    /// <summary>读取资源库中的文件夹顺序并将其应用到文件夹树。</summary>
     private async Task RestoreFolderOrderAsync(ILibraryStore store)
     {
         try
@@ -1854,11 +1826,11 @@ public partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // The library was closed while opening it.
+            // 打开过程中资源库已关闭。
         }
         catch (ObjectDisposedException)
         {
-            // The library was closed while opening it.
+            // 打开过程中资源库已关闭。
         }
         catch (Exception exception)
         {
@@ -1866,7 +1838,7 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Writes the folder sort mode and the manual order of the top-level folders to the library.</summary>
+    /// <summary>把文件夹排序模式和顶层文件夹的手动顺序写入资源库。</summary>
     private async Task SaveFolderOrderAsync()
     {
         var store = _store;
@@ -1884,11 +1856,11 @@ public partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // The library was closed while saving.
+            // 保存过程中资源库已关闭。
         }
         catch (ObjectDisposedException)
         {
-            // The library was closed while saving.
+            // 保存过程中资源库已关闭。
         }
         catch (Exception exception)
         {
@@ -1920,6 +1892,6 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnMetadataIndexPercentChanged(double value) => NotifyStatusProgressChanged();
 
-    /// <summary>One progress report shown in the status bar.</summary>
+    /// <summary>状态栏中显示的一条进度报告。</summary>
     private readonly record struct StatusProgress(string Text, double Percent, bool IsIndeterminate = false);
 }

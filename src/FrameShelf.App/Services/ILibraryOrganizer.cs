@@ -3,19 +3,19 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Folder-level organisation of a library: listing and creating folders and moving library files between them.
+/// 资源库的文件夹级组织：列出和创建文件夹，以及在文件夹之间移动资源库文件。
 /// </summary>
 public interface ILibraryOrganizer
 {
     /// <summary>
-    /// Lists every folder inside the library folder as a library-relative path, including folders
-    /// without media. The data directory is never included.
+    /// 以资源库相对路径的形式列出资源库文件夹内的每个文件夹，包括不含媒体的文件夹。
+    /// 数据目录永远不会被包含在内。
     /// </summary>
     IReadOnlyList<string> GetFolders(Library library);
 
     /// <summary>
-    /// Creates a folder under <paramref name="parentFolder"/> (null or empty means the library root)
-    /// and returns its library-relative path.
+    /// 在 <paramref name="parentFolder"/> 下创建文件夹（为 null 或空表示资源库根目录），
+    /// 并返回其资源库相对路径。
     /// </summary>
     Task<string> CreateFolderAsync(
         Library library,
@@ -24,10 +24,10 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Renames a library folder on disk and rewrites the stored paths of the media inside it,
-    /// including the media in its subfolders. <paramref name="newName"/> is the new folder name
-    /// without any parent path. Returns the new library-relative folder path. The library root and
-    /// the data directory cannot be renamed, and an existing target is rejected.
+    /// 重命名磁盘上的资源库文件夹，并改写其中媒体的存储路径，
+    /// 包括其子文件夹中的媒体。<paramref name="newName"/> 是不含任何父级路径的新文件夹名。
+    /// 返回新的资源库相对文件夹路径。资源库根目录和数据目录不能重命名，
+    /// 若目标已存在则拒绝操作。
     /// </summary>
     Task<string> RenameFolderAsync(
         Library library,
@@ -37,10 +37,10 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Moves library files into <paramref name="targetFolder"/> (null or empty means the library root)
-    /// and updates their records. Referenced files are left alone and counted as skipped.
-    /// <paramref name="progress"/> receives the number of files handled, including skipped and failed
-    /// ones, so a batch of hundreds of files can show how far it got.
+    /// 将资源库文件移动到 <paramref name="targetFolder"/>（为 null 或空表示资源库根目录）
+    /// 并更新其记录。外部引用文件保持原样，计为已跳过。
+    /// <paramref name="progress"/> 接收已处理的文件数，包括跳过和失败的文件，
+    /// 这样一批数百个文件也能显示处理进度。
     /// </summary>
     Task<MoveResult> MoveMediaAsync(
         Library library,
@@ -51,9 +51,9 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Renames a library file on disk and updates its record. <paramref name="newName"/> is the file
-    /// name without its extension, which is kept unchanged. Returns the new library-relative path.
-    /// Referenced files live outside the library and are rejected.
+    /// 重命名磁盘上的资源库文件并更新其记录。<paramref name="newName"/> 是不含扩展名的文件名，
+    /// 扩展名保持不变。返回新的资源库相对路径。
+    /// 外部引用文件位于资源库之外，会被拒绝。
     /// </summary>
     Task<string> RenameMediaAsync(
         Library library,
@@ -63,13 +63,13 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Renames several library files with one typed name, following the multi-selection rename of
-    /// Windows Explorer: every file is numbered in the given order as "name (1)", "name (2)" …,
-    /// each keeping its own extension, and a name that already ends in a parenthesised number
-    /// continues from that number. A name that is still taken in the folder is skipped. Referenced
-    /// files live outside the library and are counted as skipped; files that are missing from disk
-    /// are reported as failures. <paramref name="progress"/> receives the number of records
-    /// handled, including skipped and failed ones.
+    /// 用一个输入的名称重命名多个资源库文件，规则与 Windows 资源管理器的多选重命名一致：
+    /// 每个文件按给定顺序编号为「name (1)」「name (2)」…，且各自保留原有扩展名；
+    /// 若名称本身已以括号数字结尾，则从该数字继续编号。
+    /// 文件夹中仍被占用的名称会被跳过。
+    /// 外部引用文件位于资源库之外，计为已跳过；
+    /// 磁盘上缺失的文件则记为失败。
+    /// <paramref name="progress"/> 接收已处理的记录数，包括跳过和失败的记录。
     /// </summary>
     Task<BatchRenameResult> RenameMediaBatchAsync(
         Library library,
@@ -80,10 +80,10 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes a library folder with everything inside it — files and subfolders — and removes the
-    /// records of the media it contained. Referenced files are never touched. A folder that is
-    /// already gone from disk is removed from the library as well. Returns the number of removed
-    /// records.
+    /// 删除资源库文件夹及其内部的所有内容（文件和子文件夹），
+    /// 并移除其中媒体的记录。外部引用文件永远不会被触碰。
+    /// 已从磁盘上消失的文件夹也会从资源库中移除。
+    /// 返回被移除的记录数。
     /// </summary>
     Task<int> DeleteFolderAsync(
         Library library,
@@ -92,12 +92,12 @@ public interface ILibraryOrganizer
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes the library files of <paramref name="records"/> (to the Recycle Bin) so that their
-    /// records can be removed. Files that are already gone from disk, and referenced files that are
-    /// never touched, are treated as removable too; a file that exists but cannot be deleted is
-    /// reported as a failure and keeps its record.
-    /// <paramref name="progress"/> receives the number of records handled so far, including failed
-    /// ones, because sending a large selection to the Recycle Bin takes a while per file.
+    /// 删除 <paramref name="records"/> 的资源库文件（送入回收站），
+    /// 以便移除这些记录。已从磁盘上消失的文件，
+    /// 以及永远不会被触碰的外部引用文件，同样视为可移除；
+    /// 文件存在但无法删除时记为失败，并保留其记录。
+    /// <paramref name="progress"/> 接收目前已处理的记录数，包括失败的记录，
+    /// 因为把大量选中项送入回收站时每个文件都要花一些时间。
     /// </summary>
     Task<MediaRemovalResult> DeleteMediaFilesAsync(
         Library library,

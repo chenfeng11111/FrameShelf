@@ -3,14 +3,14 @@ using FrameShelf.App.Models;
 
 namespace FrameShelf.App.ViewModels;
 
-/// <summary>One selectable tag in the "add tags" dialog.</summary>
+/// <summary>「添加标签」弹窗中一个可选择的标签。</summary>
 public partial class TagPickerItemViewModel : ObservableObject
 {
     private readonly Action _onCheckedChanged;
 
     /// <summary>
-    /// Creates an item. A tag that every selected media item already carries is listed as applied and
-    /// can no longer be checked.
+    /// 创建一个条目。所有选中媒体项都已带有的标签会列为已应用，
+    /// 并且不能再被勾选。
     /// </summary>
     public TagPickerItemViewModel(
         Tag tag,
@@ -31,18 +31,18 @@ public partial class TagPickerItemViewModel : ObservableObject
 
     public string Name => Tag.Name;
 
-    /// <summary>Group of the tag in the tag manager, or null when it is not grouped.</summary>
+    /// <summary>标签在标签管理器中的分组；未分组时为 null。</summary>
     public long? GroupId => Tag.GroupId;
 
     public string DisplayText => $"{Name}（{Tag.MediaCount}）";
 
-    /// <summary>True when every selected media item already carries the tag.</summary>
+    /// <summary>当所有选中媒体项都已带有该标签时为 true。</summary>
     public bool IsAssigned { get; }
 
-    /// <summary>True when only some of the selected media items carry the tag.</summary>
+    /// <summary>当只有部分选中媒体项带有该标签时为 true。</summary>
     public bool IsPartiallyAssigned { get; }
 
-    /// <summary>False for tags that are already applied; they are shown but cannot be checked.</summary>
+    /// <summary>已应用的标签为 false；它们仍会显示，但不能勾选。</summary>
     public bool IsSelectable => !IsAssigned;
 
     public string StateText => IsAssigned

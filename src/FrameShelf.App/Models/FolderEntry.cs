@@ -1,6 +1,6 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Number of media items directly stored in one folder, used to build the folder tree.
+/// 直接存放在某个文件夹中的媒体项数量，用于构建文件夹树。
 /// </summary>
 public sealed record FolderEntry(MediaLocationKind LocationKind, string Folder, int Count);

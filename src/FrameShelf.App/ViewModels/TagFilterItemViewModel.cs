@@ -3,10 +3,10 @@ using FrameShelf.App.Models;
 
 namespace FrameShelf.App.ViewModels;
 
-/// <summary>One check box in the browser tag filter popup.</summary>
+/// <summary>浏览区标签筛选弹窗中的一个复选框。</summary>
 public partial class TagFilterItemViewModel : ObservableObject
 {
-    /// <summary>Creates a filter item for a library tag.</summary>
+    /// <summary>为某个资源库标签创建筛选项。</summary>
     public TagFilterItemViewModel(Tag tag)
     {
         ArgumentNullException.ThrowIfNull(tag);

@@ -126,8 +126,8 @@ public sealed class BatchRenameRulesTests
             "假期",
             ["假期.jpg", "假期 (2).jpg"]);
 
-        // The files are renamed in order: the second one still holds (2) when its turn comes, so
-        // it moves on to (3) instead of staying where it is.
+        // 文件按顺序重命名：轮到第二个文件时，它仍占用着 (2)，因此
+        // 它会继续用到 (3)，而不是停留在原处。
         Assert.Equal(["假期 (1).jpg", "假期 (3).jpg"], Names(targets));
     }
 
@@ -139,7 +139,7 @@ public sealed class BatchRenameRulesTests
             "a",
             ["a (2).jpg", "b.jpg"]);
 
-        // The first file leaves (2) behind, so the second file can take it: no gap in the sequence.
+        // 第一个文件腾出了 (2)，第二个文件就能使用它：序列中没有空缺。
         Assert.Equal(["a (1).jpg", "a (2).jpg"], Names(targets));
     }
 

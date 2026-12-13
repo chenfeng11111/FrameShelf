@@ -6,8 +6,8 @@ using FrameShelf.App.ViewModels;
 namespace FrameShelf.App.Tests;
 
 /// <summary>
-/// Card sizes are derived from the width of the browser and the number of items per row.
-/// A row of cards has to fit that width exactly: no clipping on the right, no gap either.
+/// 卡片尺寸由浏览区宽度和每行项目数推导得出。
+/// 一行卡片必须恰好铺满该宽度：右侧既不能裁切，也不能留空隙。
 /// </summary>
 public sealed class BrowseCardMetricsTests : IDisposable
 {
@@ -33,8 +33,8 @@ public sealed class BrowseCardMetricsTests : IDisposable
         const double viewport = 1225;
         _browse.UpdateViewportWidth(viewport);
 
-        // Every card has a right margin, the last one included, so the row is
-        // ItemsPerRow * (CardWidth + CardGap) wide.
+        // 每张卡片都有右外边距，最后一张也不例外，因此整行宽度为
+        // ItemsPerRow * (CardWidth + CardGap)。
         var rowWidth = itemsPerRow * (_browse.CardWidth + CardGap);
 
         Assert.True(rowWidth <= viewport, $"每行 {itemsPerRow} 个时整行 {rowWidth} 超过视口 {viewport}");

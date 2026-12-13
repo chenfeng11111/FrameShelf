@@ -9,13 +9,13 @@ using SkiaSharp;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Reads technical metadata from media files with MediaInfo. The analysis runs on a background
-/// thread and never throws: a file that cannot be read simply has no metadata. Image dimensions
-/// fall back to SkiaSharp, which reads the codec header without decoding the pixels.
+/// 使用 MediaInfo 读取媒体文件的技术元数据。分析在后台线程上运行，且从不抛出异常：
+/// 无法读取的文件就没有元数据。图片尺寸回退到 SkiaSharp，它只读取编码头，
+/// 不解码像素。
 /// </summary>
 public sealed class MediaInfoMetadataService : IMetadataService
 {
-    /// <summary>Frame rates above this value are not plausible and are discarded.</summary>
+    /// <summary>高于该值的帧率不合常理，会被丢弃。</summary>
     private const double MaxFrameRate = 1000;
 
     /// <inheritdoc />
@@ -42,7 +42,7 @@ public sealed class MediaInfoMetadataService : IMetadataService
         }
         catch (Exception)
         {
-            // A file that cannot be analyzed has no metadata; that is not an error.
+            // 无法分析的文件就没有元数据；这不算错误。
             return null;
         }
     }
@@ -63,12 +63,12 @@ public sealed class MediaInfoMetadataService : IMetadataService
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        // The wrapper is created and released for every call, so no state survives it.
+        // 包装器在每次调用时创建并释放，因此不会残留任何状态。
         using var analyzer = new ValidatingAnalyzer(MediaInfoAnalyzer.CreateDefault());
         var result = await analyzer.AnalyzeAsync(filePath, cancellationToken).ConfigureAwait(false);
 
-        // The native library cannot be interrupted while it opens the file, so the token is
-        // observed again once the call has returned.
+        // 该原生库在打开文件期间无法被中断，因此调用返回后会
+        // 再次检查取消标记。
         cancellationToken.ThrowIfCancellationRequested();
 
         return result;
@@ -125,8 +125,8 @@ public sealed class MediaInfoMetadataService : IMetadataService
     }
 
     /// <summary>
-    /// Returns the overall bit rate in bits per second, which MediaInfo derives from the size of
-    /// the file and its duration.
+    /// 返回以比特每秒为单位的总比特率，
+    /// MediaInfo 根据文件大小及其时长推算出该值。
     /// </summary>
     private static long? ComputeBitrate(
         GeneralMediaInfo? general,
@@ -156,8 +156,8 @@ public sealed class MediaInfoMetadataService : IMetadataService
     }
 
     /// <summary>
-    /// Returns the frame rate of the video stream, preferring the exact fraction MediaInfo
-    /// reports over the rounded value.
+    /// 返回视频流的帧率，优先采用 MediaInfo
+    /// 报告的精确分数，而非取整后的数值。
     /// </summary>
     private static double? ComputeFrameRate(VideoStream? video)
     {
@@ -179,7 +179,7 @@ public sealed class MediaInfoMetadataService : IMetadataService
         return frameRate;
     }
 
-    /// <summary>Reads the size of an image from its codec header without decoding the pixels.</summary>
+    /// <summary>从编码头读取图片尺寸，不解码像素。</summary>
     private static (int Width, int Height)? ReadImageSize(string filePath)
     {
         try

@@ -1,14 +1,14 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Outcome of moving media into another library folder.
+/// 把媒体移动到另一个资源库文件夹的结果。
 /// </summary>
 public sealed class MoveResult
 {
-    /// <summary>Files that were moved and whose records were updated.</summary>
+    /// <summary>已移动并已更新记录的文件数。</summary>
     public int MovedCount { get; init; }
 
-    /// <summary>Items left in place because they are referenced files or already in the target folder.</summary>
+    /// <summary>因为属于外部引用文件、或已经位于目标文件夹而保持原位的项数。</summary>
     public int SkippedCount { get; init; }
 
     public int FailedCount { get; init; }

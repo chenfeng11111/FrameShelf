@@ -329,14 +329,14 @@ public sealed class SqliteLibraryStoreTests
         var second = await NamesAsync(seed: 7);
         var other = await NamesAsync(seed: 8);
 
-        // The same seed has to reproduce the order exactly: a reload that was not asked for as a
-        // new shuffle must not move the cards around.
+        // 相同的种子必须精确复现同一顺序：不是作为新一轮随机打乱触发的重新加载
+        // 不能移动卡片的位置。
         Assert.Equal(first, second);
         Assert.NotEqual(first, other);
         Assert.Equal(first.Order(), other.Order());
         Assert.NotEqual(Enumerable.Range(1, 40).Select(index => $"file{index:D2}.jpg"), first);
 
-        // Reversing a shuffle would still be a shuffle, so the direction is not part of the query.
+        // 反转一次随机打乱仍然是一次随机打乱，因此排序方向不参与查询。
         var descending = await store.QueryMediaAsync(new MediaQuery
         {
             SortField = MediaSortField.Random,
@@ -373,7 +373,7 @@ public sealed class SqliteLibraryStoreTests
         var inserted = await store.AddMediaAsync([longVideo, image, shortVideo, pendingVideo]);
         var ids = inserted.ToDictionary(record => record.FileName, record => record.Id);
 
-        // The image is given a duration as well: the kind decides that it counts as zero.
+        // 图片也被写入了时长：由媒体类型决定它按零计算。
         await store.SaveMetadataAsync(
             ids["a.jpg"],
             new MediaMetadata { Duration = TimeSpan.FromSeconds(90) });
@@ -384,8 +384,8 @@ public sealed class SqliteLibraryStoreTests
             ids["c.mp4"],
             new MediaMetadata { Duration = TimeSpan.FromSeconds(30) });
 
-        // The video with no metadata yet counts as zero too, and equal durations fall back to
-        // the file name in both directions.
+        // 尚无元数据的视频同样按零计算，并且时长相等时两个方向都回退到
+        // 按文件名排序。
         Assert.Equal(["a.jpg", "d.mp4", "b.mp4", "c.mp4"], await NamesAsync(SortDirection.Ascending));
         Assert.Equal(["c.mp4", "b.mp4", "a.jpg", "d.mp4"], await NamesAsync(SortDirection.Descending));
 
@@ -456,7 +456,7 @@ public sealed class SqliteLibraryStoreTests
             Path.Combine("相册", "2024"),
             records.Single(record => record.FileName == "b.jpg").Folder);
 
-        // Folders that merely share a prefix, root files and referenced files stay unchanged.
+        // 只是共享名称前缀的文件夹、根目录文件以及外部引用文件都保持不变。
         Assert.Equal(
             Path.Combine("旅行2", "c.jpg"),
             records.Single(record => record.FileName == "c.jpg").StoredPath);
@@ -960,7 +960,7 @@ public sealed class SqliteLibraryStoreTests
 
         var ids = inserted.ToDictionary(record => record.FileName, record => record.Id);
 
-        // An analysed video, even one that produced no usable value, is not pending any more.
+        // 已分析过的视频不再处于待处理状态，即使它没有产出可用的值。
         await store.SaveMetadataAsync(
             ids["known.mp4"],
             new MediaMetadata { Duration = TimeSpan.FromSeconds(12) });
@@ -974,7 +974,7 @@ public sealed class SqliteLibraryStoreTests
             ["other.mp4"],
             (await store.QueryVideosWithoutMetadataAsync(everything, 0, 10)).Select(record => record.FileName));
 
-        // The scope limits the result to one folder, and the cursor advances by media id.
+        // 查询范围把结果限制在一个文件夹内，游标按媒体 id 前进。
         Assert.Empty(await store.QueryVideosWithoutMetadataAsync(folderA, 0, 10));
         Assert.Equal(0, await store.CountVideosWithoutMetadataAsync(folderA));
 
@@ -989,8 +989,8 @@ public sealed class SqliteLibraryStoreTests
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
-        // Enough rows that the query cannot possibly finish within the few microseconds before the
-        // assertion: the caller must get an unfinished task instead of a completed one.
+        // 行数足够多，查询不可能在断言前的几微秒内完成：调用方拿到的必须是
+        // 尚未完成的任务，而不是已完成的任务。
         var records = Enumerable.Range(0, 1500)
             .Select(index =>
             {
@@ -1003,9 +1003,8 @@ public sealed class SqliteLibraryStoreTests
 
         var task = store.QueryMediaAsync(new MediaQuery { SortField = MediaSortField.Duration });
 
-        // Microsoft.Data.Sqlite runs every command synchronously, so a query that is not moved to a
-        // worker thread would be finished here — and the whole read would have blocked this thread,
-        // which is the UI thread in the running application.
+        // Microsoft.Data.Sqlite 会同步执行每条命令，因此若查询没有转到工作线程，执行到这里时
+        // 它就已经完成了——整个读取过程会阻塞当前线程，而在实际应用里这个线程就是 UI 线程。
         Assert.False(task.IsCompleted, "读取数据库必须离开调用线程，否则排序时会卡住界面");
 
         Assert.Equal(1500, (await task).Count);

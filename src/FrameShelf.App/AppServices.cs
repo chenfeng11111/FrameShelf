@@ -3,7 +3,7 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App;
 
 /// <summary>
-/// Application composition root. Long-lived services are created and disposed here.
+/// 应用程序的组装根。长生命周期的服务在这里创建和释放。
 /// </summary>
 public sealed class AppServices : IDisposable
 {
@@ -30,13 +30,13 @@ public sealed class AppServices : IDisposable
 
     public IMetadataService MetadataService { get; } = new MediaInfoMetadataService();
 
-    /// <summary>Compares the videos of one folder by duration for the duplicate window.</summary>
+    /// <summary>为查重窗口按时长比较同一文件夹内的视频。</summary>
     public IDuplicateScanService DuplicateScanService { get; }
 
     public IDialogService Dialogs { get; }
 
     public void Dispose()
     {
-        // Every service above is stateless or opens connections per call, so there is nothing to release yet.
+        // 上面的每个服务都是无状态的，或者每次调用时才打开连接，因此暂时没有需要释放的资源。
     }
 }

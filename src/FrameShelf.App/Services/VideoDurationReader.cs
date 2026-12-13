@@ -4,26 +4,26 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Reads the technical metadata of one video and stores it, so that its duration becomes known.
+/// 读取单个视频的技术元数据并保存下来，从而得知它的时长。
 /// </summary>
 /// <remarks>
 /// <para>
-/// Both the background duration index of the browser and the duplicate scan read durations while the
-/// user waits, and both have to keep the same promises about the library database:
+/// 浏览区的后台时长索引和查重都会在用户等待时读取时长，而且二者都必须对资源库数据库
+/// 遵守同样的约定：
 /// </para>
 /// <list type="bullet">
 /// <item><description>
-/// a file that is read but yields nothing usable is stored with an empty metadata row, because that
-/// row is the record of the attempt and stops the same broken file from being opened again;
+/// 已经读取、但没有得到任何可用信息的文件会保存一条空的元数据行，因为该行就是这次尝试的
+/// 记录，可以避免同一个损坏的文件被反复打开；
 /// </description></item>
 /// <item><description>
-/// a file that is missing for now is not written at all, so it is analysed once it is back.
+/// 暂时缺失的文件则完全不写入，等它回来之后会再分析一次。
 /// </description></item>
 /// </list>
 /// </remarks>
 internal static class VideoDurationReader
 {
-    /// <summary>Analyses one video and stores the result. Returns true when a duration was found.</summary>
+    /// <summary>分析一个视频并保存结果。找到时长时返回 true。</summary>
     public static async Task<bool> EnsureMetadataAsync(
         MediaRecord record,
         Library library,

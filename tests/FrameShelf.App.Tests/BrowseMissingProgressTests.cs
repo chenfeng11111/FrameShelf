@@ -15,7 +15,7 @@ public sealed class BrowseMissingProgressTests
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
-        // Two records whose files are not on disk: both have to be checked in this session.
+        // 两条记录对应的文件不在磁盘上：本次会话中必须检查它们两个。
         await store.AddMediaAsync(
         [
             TestRecords.Library("a.jpg", "a.jpg"),
@@ -32,13 +32,13 @@ public sealed class BrowseMissingProgressTests
             preserveSelection: false,
             missingProgress: (completed, total) => reports.Add((completed, total)));
 
-        // One report before the first chunk and one after it; the total is the number of files that
-        // were not checked yet, not the number of cards on screen.
+        // 第一块之前报告一次，之后报告一次；总数是尚未检查的文件数，
+        // 而不是屏幕上的卡片数。
         Assert.Equal([(0, 2), (2, 2)], reports);
 
         Assert.All(browse.Items, item => Assert.True(item.IsMissing));
 
-        // The answer is remembered for the session: a later query does not check the same files again.
+        // 结果会在本次会话中记住：之后的查询不会再次检查同样的文件。
         var secondRun = new List<(int Completed, int Total)>();
 
         await browse.ReloadAsync(

@@ -3,15 +3,14 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// Decides for which view the background duration extraction may read video files. A duration is
-/// only needed by the duration sort, and only a real folder has videos to read: "全部媒体" and
-/// "外部引用" are summaries that span folders.
+/// 决定后台时长提取可以读取哪些视图中的视频文件。只有按时长排序时才需要时长，
+/// 并且只有真实的文件夹才有视频可读：「全部媒体」和「外部引用」都是跨文件夹的汇总视图。
 /// </summary>
 internal static class MetadataIndexRules
 {
     /// <summary>
-    /// Returns the folder whose videos have to be measured, or null when nothing may be read because
-    /// the browser is sorted by something else or the selected node has no folder of its own.
+    /// 返回需要测量视频时长的文件夹；当浏览区按其他字段排序，或所选节点没有自己的文件夹时，
+    /// 返回 null，表示不允许读取任何内容。
     /// </summary>
     public static (MediaLocationKind Kind, string Folder)? ResolveScope(
         MediaSortField sortField,

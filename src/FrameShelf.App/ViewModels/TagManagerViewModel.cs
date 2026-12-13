@@ -7,29 +7,29 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// The left-bottom panel that manages the library tag dictionary. Tags can only be created here;
-/// they can also be renamed, deleted and organized into groups. Groups exist only to make the
-/// dictionary easier to browse (here and in the "add tags" dialog); they never filter media.
+/// 管理资源库标签字典的左下侧面板。标签只能在这里创建；
+/// 也可以重命名、删除并组织到分组中。分组只是让标签字典更便于浏览（在此处和「添加标签」弹窗中），
+/// 从不用于筛选媒体。
 /// </summary>
 public partial class TagManagerViewModel : ObservableObject
 {
     private readonly MainViewModel _owner;
 
-    /// <summary>Keys of the collapsed sections; section headers start expanded.</summary>
+    /// <summary>已折叠分区的键；分区标题栏初始为展开。</summary>
     private readonly HashSet<long> _collapsedSections = [];
 
     private IReadOnlyList<TagGroup> _groups = [];
 
-    /// <summary>Creates the tag manager for the given main view model.</summary>
+    /// <summary>为指定的主视图模型创建标签管理器。</summary>
     public TagManagerViewModel(MainViewModel owner)
     {
         _owner = owner ?? throw new ArgumentNullException(nameof(owner));
     }
 
-    /// <summary>Tags grouped by tag group, with the "未分组" section last.</summary>
+    /// <summary>按标签分组组织的标签，「未分组」分区位于最后。</summary>
     public ObservableCollection<TagGroupNodeViewModel> Sections { get; } = [];
 
-    /// <summary>Groups a new tag can be created in; always contains "未分组".</summary>
+    /// <summary>可用来创建新标签的分组；始终包含「未分组」。</summary>
     public ObservableCollection<TagGroupOptionViewModel> TargetGroups { get; } = [];
 
     [ObservableProperty]
@@ -38,15 +38,15 @@ public partial class TagManagerViewModel : ObservableObject
     [ObservableProperty]
     private string _newTagName = string.Empty;
 
-    /// <summary>True when the panel has anything to list (tags or groups).</summary>
+    /// <summary>当面板有内容（标签或分组）可列出时为 true。</summary>
     [ObservableProperty]
     private bool _hasContent;
 
-    /// <summary>True when the library has at least one tag group.</summary>
+    /// <summary>当资源库中至少有一个标签分组时为 true。</summary>
     [ObservableProperty]
     private bool _hasGroups;
 
-    /// <summary>Replaces the grouped tag list with the latest store contents.</summary>
+    /// <summary>用存储中的最新内容替换分组标签列表。</summary>
     public void SetTags(IReadOnlyList<Tag> tags, IReadOnlyList<TagGroup>? groups = null)
     {
         ArgumentNullException.ThrowIfNull(tags);
@@ -74,7 +74,7 @@ public partial class TagManagerViewModel : ObservableObject
         HasContent = Sections.Count > 0;
     }
 
-    /// <summary>Clears the list when the library closes.</summary>
+    /// <summary>资源库关闭时清空列表。</summary>
     public void Reset()
     {
         Sections.Clear();
@@ -333,7 +333,7 @@ public partial class TagManagerViewModel : ObservableObject
         }
     }
 
-    /// <summary>Wires the row commands and the "移到分组" entries of a freshly built section.</summary>
+    /// <summary>为刚构建的分区接上各行命令与「移到分组」条目。</summary>
     private void AttachCommands(TagGroupNodeViewModel section)
     {
         section.PropertyChanged += OnSectionPropertyChanged;
@@ -388,7 +388,7 @@ public partial class TagManagerViewModel : ObservableObject
             TargetGroups.Add(option);
         }
 
-        // Keep the chosen group across refreshes; it falls back to "未分组" when it was deleted.
+        // 刷新后保留所选分组；若该分组已被删除，则兜底为「未分组」。
         SelectedTargetGroup = TargetGroups.FirstOrDefault(option => option.Id == previousGroupId)
             ?? TargetGroups[0];
     }
@@ -411,7 +411,7 @@ public partial class TagManagerViewModel : ObservableObject
 
         if (section is not null)
         {
-            // Setting the property also removes the section from the collapsed set.
+            // 设置该属性也会把此分区从折叠集合中移除。
             section.IsExpanded = true;
         }
     }

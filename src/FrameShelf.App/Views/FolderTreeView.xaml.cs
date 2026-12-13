@@ -43,9 +43,8 @@ public partial class FolderTreeView : UserControl
     }
 
     /// <summary>
-    /// Scrolls the tree to a folder that was selected from outside it, for example the folder of the
-    /// media item the user asked to locate. The ancestors of that folder were expanded just before, so
-    /// their containers only exist after the next layout pass; the scroll waits for it.
+    /// 把文件夹树滚动到从树外选中的文件夹，例如用户要求定位的媒体文件所在的文件夹。该文件夹的
+    /// 各级父项刚刚被展开，因此它们的容器要到下一次布局过程之后才存在；滚动会等到那时再执行。
     /// </summary>
     private void OnRevealRequested(FolderNodeViewModel node) =>
         Dispatcher.BeginInvoke(
@@ -53,8 +52,7 @@ public partial class FolderTreeView : UserControl
             DispatcherPriority.Loaded);
 
     /// <summary>
-    /// A right click opens the context menu of the folder under the pointer, so that item is
-    /// selected first; the menu commands act on the selected folder.
+    /// 右键会打开指针所在文件夹的右键菜单，因此先选中该项；菜单命令作用于选中的文件夹。
     /// </summary>
     private void Tree_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {

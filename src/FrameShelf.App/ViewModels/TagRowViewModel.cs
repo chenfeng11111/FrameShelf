@@ -4,12 +4,12 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One tag row of the tag manager. Rows are rebuilt whenever the tag list changes, so rename, delete
-/// and "移到分组" are plain commands created for this row by the manager.
+/// 标签管理器中的一行标签。只要标签列表发生变化，这些行就会被重建，
+/// 因此重命名、删除和「移到分组」都是管理器为这一行单独创建的简单命令。
 /// </summary>
 public sealed class TagRowViewModel
 {
-    /// <summary>Creates a row for a library tag.</summary>
+    /// <summary>为某个资源库标签创建一行。</summary>
     public TagRowViewModel(Tag tag)
     {
         Tag = tag ?? throw new ArgumentNullException(nameof(tag));
@@ -25,7 +25,7 @@ public sealed class TagRowViewModel
 
     public long? GroupId => Tag.GroupId;
 
-    /// <summary>Groups the tag can be moved to; empty when there is nowhere to move it.</summary>
+    /// <summary>标签可以移动到的分组；没有可移动的目标时为空。</summary>
     public IReadOnlyList<TagMoveTargetViewModel> MoveTargets { get; set; } = [];
 
     public bool HasMoveTargets => MoveTargets.Count > 0;

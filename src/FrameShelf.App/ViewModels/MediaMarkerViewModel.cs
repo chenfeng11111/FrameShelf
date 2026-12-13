@@ -5,15 +5,14 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One progress marker of the shown video: the chip in the preview panel and its dot on the seek
-/// bar. The position is stored in milliseconds; <see cref="Fraction"/> maps it onto the seek bar
-/// once the length of the video is known.
+/// 当前视频的一个进度标记：预览面板中的标记块，以及它在跳转条上的圆点。
+/// 位置以毫秒为单位存储；视频时长确定后，由 <see cref="Fraction"/> 将其映射到跳转条上。
 /// </summary>
 public sealed partial class MediaMarkerViewModel : ObservableObject
 {
     private long _durationMs;
 
-    /// <summary>Creates the marker chip; <paramref name="durationMs"/> is 0 while the length is unknown.</summary>
+    /// <summary>创建标记块；视频时长未知时 <paramref name="durationMs"/> 为 0。</summary>
     public MediaMarkerViewModel(MediaMarker marker, long durationMs)
     {
         ArgumentNullException.ThrowIfNull(marker);
@@ -29,30 +28,30 @@ public sealed partial class MediaMarkerViewModel : ObservableObject
 
     public long MediaId { get; }
 
-    /// <summary>Position in milliseconds from the start of the video.</summary>
+    /// <summary>相对视频起点的位置，单位为毫秒。</summary>
     public long PositionMs { get; }
 
-    /// <summary>Formatted position, for example <c>01:23</c> or <c>1:02:03</c>.</summary>
+    /// <summary>格式化后的位置，例如 <c>01:23</c> 或 <c>1:02:03</c>。</summary>
     public string TimeText => FormatHelpers.FormatTime(PositionMs);
 
-    /// <summary>Position relative to the length of the video, in the range 0 to 1.</summary>
+    /// <summary>相对于视频时长的位置，取值范围为 0 到 1。</summary>
     public double Fraction =>
         _durationMs > 0 ? Math.Clamp(PositionMs / (double)_durationMs, 0, 1) : 0;
 
     [ObservableProperty]
     private string _note = string.Empty;
 
-    /// <summary>True when the marker carries a note; the chip then shows it next to the time.</summary>
+    /// <summary>当标记带有备注时为 true；此时标记块会在时间旁显示该备注。</summary>
     public bool HasNote => Note.Length > 0;
 
-    /// <summary>Tooltip of the chip and of the dot on the seek bar.</summary>
+    /// <summary>标记块以及跳转条上圆点的提示文本。</summary>
     public string ToolTip => HasNote
         ? $"{TimeText}  {Note}\n点击跳转到 {TimeText}"
         : $"点击跳转到 {TimeText}";
 
     /// <summary>
-    /// Updates the known length of the video so that <see cref="Fraction"/> places the marker
-    /// correctly on the seek bar; the player reports its length only after the media opened.
+    /// 更新已知的视频时长，使 <see cref="Fraction"/> 能把标记正确放到跳转条上；
+    /// 播放器只有在该媒体打开后才会报告其时长。
     /// </summary>
     public void UpdateDuration(long durationMs)
     {

@@ -22,8 +22,8 @@ public sealed class RevealRulesTests
     [Fact]
     public void AFileInTheLibraryRootCannotBeLocated()
     {
-        // "全部媒体" is the node that shows the media stored in the library root, mixed with every
-        // other folder, so there is no node to jump to.
+        // 「全部媒体」是显示资源库根部媒体的节点，并混有其他所有文件夹的内容，
+        // 因此没有可以跳转的节点。
         var record = TestRecords.Library("root.jpg", "root.jpg");
 
         var (kind, folder) = RevealRules.Target(record);

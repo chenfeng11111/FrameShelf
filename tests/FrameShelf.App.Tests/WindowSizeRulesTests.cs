@@ -3,8 +3,8 @@ using FrameShelf.App.Helpers;
 namespace FrameShelf.App.Tests;
 
 /// <summary>
-/// A dialog reopens with the size it was closed with. That stored size is clamped before it is
-/// applied: it must never shrink below the window minimum or grow past the screen.
+/// 弹窗会以关闭时的尺寸重新打开。这个记录下来的尺寸在应用之前会先被限制：
+/// 它绝不能小于窗口最小尺寸，也不能超过屏幕尺寸。
 /// </summary>
 public sealed class WindowSizeRulesTests
 {

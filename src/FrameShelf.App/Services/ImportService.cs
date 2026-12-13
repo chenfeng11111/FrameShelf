@@ -4,7 +4,7 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Imports media files into a library by copying them or by referencing them in place.
+/// 通过复制或就地引用的方式，把媒体文件导入资源库。
 /// </summary>
 public sealed class ImportService : IImportService
 {
@@ -13,7 +13,7 @@ public sealed class ImportService : IImportService
 
     private readonly IFolderScanner _folderScanner;
 
-    /// <summary>Creates the importer with the scanner used to enumerate folders.</summary>
+    /// <summary>使用用于枚举文件夹的扫描器创建导入器。</summary>
     public ImportService(IFolderScanner folderScanner)
     {
         _folderScanner = folderScanner ?? throw new ArgumentNullException(nameof(folderScanner));
@@ -43,7 +43,7 @@ public sealed class ImportService : IImportService
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(request);
 
-        // Copying, hashing-free comparisons and SQLite writes must not run on the UI thread.
+        // 复制、无需哈希的比较以及 SQLite 写入都不能在 UI 线程上运行。
         return Task.Run(
             () => ImportCoreAsync(library, store, request, progress, cancellationToken),
             cancellationToken);
@@ -165,7 +165,7 @@ public sealed class ImportService : IImportService
 
         if (request.Mode == ImportMode.Move)
         {
-            // A folder that was cut into the library disappears from its old location once it is empty.
+            // 被剪切进资源库的文件夹一旦变空，就会从其原位置消失。
             RemoveEmptySourceDirectories(library, candidates);
         }
 
@@ -319,8 +319,8 @@ public sealed class ImportService : IImportService
 
             if (targetInfo.Exists && IsSameFile(targetInfo, item))
             {
-                // The identical file is already in the library. In move mode the original is kept:
-                // a source file is only ever removed by moving it.
+                // 相同的文件已在资源库中。移动模式下会保留原文件：
+                // 源文件只会通过移动其本身来移除。
                 needsTransfer = false;
                 sourceLeftInPlace = request.Mode == ImportMode.Move;
             }
@@ -467,13 +467,13 @@ public sealed class ImportService : IImportService
             Directory.CreateDirectory(targetDirectory);
         }
 
-        // File.Move never overwrites and keeps the timestamps; when it fails the source stays intact.
+        // File.Move 永不覆盖，并保留时间戳；一旦失败，源文件保持完好。
         File.Move(sourcePath, targetPath);
     }
 
     /// <summary>
-    /// Deletes the folders of a move import that are empty afterwards, deepest first. Folders that
-    /// still hold other files, and everything inside the library, are left alone.
+    /// 删除移动导入之后已变空的文件夹，先处理最深的层级。仍然存放其他文件的文件夹，
+    /// 以及资源库内的所有内容，都保持不动。
     /// </summary>
     private static void RemoveEmptySourceDirectories(Library library, IReadOnlyList<Candidate> candidates)
     {
@@ -518,7 +518,7 @@ public sealed class ImportService : IImportService
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    // The folder stays; it is not empty or cannot be removed.
+                    // 该文件夹保留：它不为空或无法删除。
                 }
             }
         }
@@ -567,7 +567,7 @@ public sealed class ImportService : IImportService
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // A leftover partial file is reported through the copy failure itself.
+            // 残留的不完整文件会通过复制失败本身来报告。
         }
     }
 
@@ -583,10 +583,10 @@ public sealed class ImportService : IImportService
 
         public required string FullPath { get; init; }
 
-        /// <summary>True when the file has to be copied or moved to <see cref="FullPath"/>.</summary>
+        /// <summary>当文件必须复制或移动到 <see cref="FullPath"/> 时为 true。</summary>
         public required bool NeedsTransfer { get; init; }
 
-        /// <summary>True when a move was skipped because the library already holds an identical file.</summary>
+        /// <summary>当因资源库中已存在相同文件而跳过移动时为 true。</summary>
         public bool SourceLeftInPlace { get; init; }
     }
 }

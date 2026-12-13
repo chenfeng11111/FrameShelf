@@ -1,7 +1,7 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Content of <c>.frameshelf/library.json</c>; its presence marks a folder as a library.
+/// <c>.frameshelf/library.json</c> 的内容；该文件存在即表示某个文件夹是一个资源库。
 /// </summary>
 public sealed class LibraryManifest
 {

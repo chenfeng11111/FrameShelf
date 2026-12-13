@@ -8,16 +8,16 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Application settings stored as JSON under <c>%LOCALAPPDATA%\FrameShelf\settings.json</c>.
+/// 以 JSON 形式存储在 <c>%LOCALAPPDATA%\FrameShelf\settings.json</c> 下的应用设置。
 /// </summary>
 public sealed class AppSettingsService : IAppSettingsService
 {
     private const int MaxRecentLibraries = 10;
 
-    /// <summary>Upper bound for a stored dialog size: anything larger is a corrupted value.</summary>
+    /// <summary>存储的弹窗尺寸上限：超过该值即视为损坏的值。</summary>
     private const double MaxStoredWindowSize = 100_000;
 
-    /// <summary>Width of one splitter of the main window, in device-independent pixels.</summary>
+    /// <summary>主窗口单个分隔条的宽度，单位为设备无关像素。</summary>
     private const double SplitterWidth = 5;
 
     private static readonly JsonSerializerOptions SettingsJsonOptions = new()
@@ -29,13 +29,13 @@ public sealed class AppSettingsService : IAppSettingsService
     private readonly string _settingsPath;
     private AppSettings _current = new();
 
-    /// <summary>Creates a service that uses the default per-user settings file.</summary>
+    /// <summary>创建一个使用默认的按用户设置文件的服务。</summary>
     public AppSettingsService()
         : this(GetDefaultSettingsPath())
     {
     }
 
-    /// <summary>Creates a service that stores its settings at the given path. Intended for tests.</summary>
+    /// <summary>创建一个将设置存储到指定路径的服务。仅供测试使用。</summary>
     internal AppSettingsService(string settingsPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
@@ -92,7 +92,7 @@ public sealed class AppSettingsService : IAppSettingsService
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                // Best effort cleanup of the temporary file.
+                // 尽力清理临时文件。
             }
         }
     }
@@ -221,9 +221,8 @@ public sealed class AppSettingsService : IAppSettingsService
     }
 
     /// <summary>
-    /// Keeps the dialog sizes that can be applied at all. A size that no longer fits the screen is
-    /// not rejected here: the work area is only known when the dialog is opened, so the clamp
-    /// happens there.
+    /// 只保留那些至少还能应用的弹窗尺寸。已不再适合屏幕的尺寸不会在这里被拒绝：
+    /// 工作区只有在弹窗打开时才能确定，因此范围限制在那里进行。
     /// </summary>
     private static Dictionary<string, WindowSize> SanitizeDialogSizes(
         Dictionary<string, WindowSize>? sizes)
@@ -261,10 +260,9 @@ public sealed class AppSettingsService : IAppSettingsService
         double.IsFinite(value) && value > 0 && value <= MaxStoredWindowSize;
 
     /// <summary>
-    /// Converts the pixel widths of older settings files into shares. The columns share the window
-    /// width minus the two five-pixel splitters; the border of the window is ignored, which can move
-    /// a converted column by a few pixels. The pixel values are cleared so that only shares are
-    /// written back.
+    /// 把旧版设置文件中的像素宽度转换为占比。各栏位共享的宽度等于窗口宽度减去两个 5 像素分隔条；
+    /// 窗口边框被忽略，这会让转换后的栏位偏移几个像素。像素值会被清空，
+    /// 以便回写时只写入占比。
     /// </summary>
     private static void MigrateLegacyColumnWidths(AppSettings settings)
     {
@@ -328,7 +326,7 @@ public sealed class AppSettingsService : IAppSettingsService
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // The corrupt file is ignored even when it cannot be moved aside.
+            // 即使损坏的文件无法挪到一边，它也会被忽略。
         }
     }
 }

@@ -80,7 +80,7 @@ public sealed class PreviewPlaybackRateTests
         using var preview = new PreviewViewModel(new NullThumbnailService());
         preview.SelectedPlaybackRate = preview.PlaybackRateOptions.Single(option => option.Rate == 1.25);
 
-        // A binding can push null while the view is being torn down; playback must not lose its speed.
+        // 视图正在销毁时，绑定可能推入 null；播放速度不能因此丢失。
         preview.SelectedPlaybackRate = null!;
 
         Assert.Equal(1.25, preview.PlaybackRate);

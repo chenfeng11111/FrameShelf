@@ -10,7 +10,7 @@ namespace FrameShelf.App.Views;
 
 public partial class DuplicateVideosDialog : Window
 {
-    /// <summary>Rows that were realized below the viewport and still wait for their thumbnail.</summary>
+    /// <summary>已在视口下方实例化、仍在等待缩略图的行。</summary>
     private readonly List<DuplicateItemViewModel> _pendingThumbnails = [];
 
     private readonly Dictionary<DuplicateItemViewModel, FrameworkElement> _rows = [];
@@ -18,10 +18,9 @@ public partial class DuplicateVideosDialog : Window
     public DuplicateVideosDialog() => InitializeComponent();
 
     /// <summary>
-    /// Share of the dialog width taken by the preview. Both columns are proportional, so the
-    /// splitter stores the split it produced in their star weights; the dialog service puts the
-    /// share back when the window is opened again, which is what keeps the divider where the user
-    /// left it - also after a restart.
+    /// 预览占弹窗宽度的比例。两列都按比例分配，因此分隔条会把产生的分割写入两者的星号权重；
+    /// 窗口再次打开时，弹窗服务会把该比例恢复回来，从而让分隔条停在用户上次离开的位置，
+    /// 重启之后也是如此。
     /// </summary>
     public double PreviewColumnRatio
     {
@@ -52,10 +51,9 @@ public partial class DuplicateVideosDialog : Window
     private DuplicateVideosDialogViewModel? ViewModel => DataContext as DuplicateVideosDialogViewModel;
 
     /// <summary>
-    /// Asks for the thumbnail when a row becomes visible. The rows of the result are not virtualized,
-    /// so a row that is realized below the viewport would generate a thumbnail the user never looks
-    /// at; those wait for <see cref="ResultScroll_ScrollChanged"/> instead. The thumbnail itself comes
-    /// from the same pipeline (and the same cache) as the cards of the browser.
+    /// 行变为可见时请求缩略图。结果的行并未虚拟化，因此在视口下方实例化的行会生成用户根本
+    /// 看不到的缩略图；这些行改为等待 <see cref="ResultScroll_ScrollChanged"/>。缩略图本身与
+    /// 浏览区卡片来自同一条流水线（以及同一个缓存）。
     /// </summary>
     private void Row_Loaded(object sender, RoutedEventArgs e)
     {
@@ -79,9 +77,8 @@ public partial class DuplicateVideosDialog : Window
     private void ResultScroll_ScrollChanged(object sender, ScrollChangedEventArgs e) => FlushPendingThumbnails();
 
     /// <summary>
-    /// Loads the thumbnails of the pending rows that are inside the viewport now. Rows report
-    /// themselves in <see cref="Row_Loaded"/>; the ones that were realized before the list had a
-    /// viewport height (the first layout) are flushed here once the layout is ready.
+    /// 为当前位于视口内的待处理行加载缩略图。各行会在 <see cref="Row_Loaded"/> 中自行登记；
+    /// 在列表还没有视口高度时（首次布局）就已实例化的行，会在布局就绪后由这里统一处理。
     /// </summary>
     private void FlushPendingThumbnails()
     {
@@ -111,7 +108,7 @@ public partial class DuplicateVideosDialog : Window
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e) =>
-        // Deferred: at Loaded time the scroll viewer has not necessarily measured its viewport yet.
+        // 延迟处理：在 Loaded 时刻，滚动视图不一定已经测量好视口。
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(FlushPendingThumbnails));
 
     private bool IsInViewport(FrameworkElement row)
@@ -129,7 +126,7 @@ public partial class DuplicateVideosDialog : Window
         }
         catch (InvalidOperationException)
         {
-            // The row left the visual tree between the layout and this check.
+            // 在布局与这次检查之间，该行已离开可视化树。
             return false;
         }
     }
@@ -160,7 +157,7 @@ public partial class DuplicateVideosDialog : Window
             return;
         }
 
-        // Same as a double click on a card in the browser: hand the file to the default program.
+        // 与在浏览区双击卡片相同：把文件交给默认程序打开。
         viewModel.OpenExternalCommand.Execute(null);
         e.Handled = true;
     }
@@ -181,7 +178,7 @@ public partial class DuplicateVideosDialog : Window
             return;
         }
 
-        // A drop-down or a text box keeps its own keys; only the result list navigates the preview.
+        // 下拉框或文本框会保留自己的按键；只有结果列表会控制预览的跳转。
         if (Keyboard.FocusedElement is TextBoxBase or ComboBox)
         {
             return;
@@ -208,7 +205,7 @@ public partial class DuplicateVideosDialog : Window
                 break;
 
             case Key.Space:
-                // A focused button would be clicked by the space bar; leave that to the button.
+                // 获得焦点的按钮会被空格键点击，这种情况交给按钮自己处理。
                 if (Keyboard.FocusedElement is ButtonBase)
                 {
                     return;

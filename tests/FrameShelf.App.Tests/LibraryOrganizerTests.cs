@@ -8,7 +8,7 @@ public sealed class LibraryOrganizerTests
 {
     private readonly LibraryOrganizer _organizer = new();
 
-    /// <summary>An organizer that deletes files and folders permanently and records the paths it was asked to delete.</summary>
+    /// <summary>一个永久删除文件和文件夹，并记录所请求删除路径的整理器。</summary>
     private static (LibraryOrganizer Organizer, List<string> DeletedFiles, List<string> DeletedFolders) CreateRecordingOrganizer()
     {
         var deletedFiles = new List<string>();
@@ -226,7 +226,7 @@ public sealed class LibraryOrganizerTests
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
-        // The second record already owns the target path, so the database update of the first one fails.
+        // 第二条记录已经占用了目标路径，因此第一条记录的数据库更新会失败。
         workspace.CreateFile(Path.Combine("Library", "照片", "a.jpg"), "moving");
         var inserted = await store.AddMediaAsync(
         [
@@ -325,8 +325,8 @@ public sealed class LibraryOrganizerTests
 
         await _organizer.MoveMediaAsync(library, store, inserted, "旅行", progress);
 
-        // The referenced file is skipped, but it still counts as handled: the number describes how
-        // much of the list is behind the operation, not how much of it was moved.
+        // 外部引用的文件会被跳过，但仍计为已处理：这个数字表示列表中有多少
+        // 已完成操作，而不是有多少被移动。
         Assert.Equal(
             [
                 new MediaOperationProgress(2, 0),
@@ -505,7 +505,7 @@ public sealed class LibraryOrganizerTests
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
-        // The second record already owns the target path, so the database update of the first one fails.
+        // 第二条记录已经占用了目标路径，因此第一条记录的数据库更新会失败。
         var source = workspace.CreateFile(Path.Combine("Library", "a.jpg"), "moving");
         var inserted = await store.AddMediaAsync(
         [
@@ -564,7 +564,7 @@ public sealed class LibraryOrganizerTests
         Assert.Equal(Path.Combine("相册", "2024", "b.jpg"), nested.StoredPath);
         Assert.Equal(Path.Combine("相册", "2024"), nested.Folder);
 
-        // A folder whose name only starts with the renamed one keeps its records.
+        // 名字只是以重命名后名称开头的文件夹，其记录保持不变。
         var sibling = records.Single(record => record.FileName == "c.jpg");
         Assert.Equal(Path.Combine("旅行2", "c.jpg"), sibling.StoredPath);
 
@@ -680,8 +680,8 @@ public sealed class LibraryOrganizerTests
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
-        // The target folder exists only in the database, so the folder can be renamed on disk but
-        // the unique path of its new records is already taken.
+        // 目标文件夹只存在于数据库中，因此磁盘上的文件夹可以重命名，但它新记录的
+        // 唯一路径已经被占用。
         var source = workspace.CreateFile(Path.Combine("Library", "旅行", "a.jpg"), "moving");
         var inserted = await store.AddMediaAsync(
         [
@@ -736,7 +736,7 @@ public sealed class LibraryOrganizerTests
         Assert.Equal(3, removedCount);
         Assert.Equal(Path.Combine(library.RootPath, "旅行"), Assert.Single(deletedFolders));
 
-        // The folder and everything inside it is gone, including files that were never imported.
+        // 该文件夹及其中的一切都不在了，包括从未导入过的文件。
         Assert.False(Directory.Exists(Path.Combine(library.RootPath, "旅行")));
         Assert.True(File.Exists(Path.Combine(library.RootPath, "旅行2", "c.jpg")));
         Assert.True(File.Exists(referencedPath));
@@ -798,7 +798,7 @@ public sealed class LibraryOrganizerTests
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
-        // "旅行" was moved out of the library by hand: its records are still there but the folder is not.
+        // 「旅行」被手动移出了资源库：它的记录仍在，但文件夹已经不存在了。
         workspace.CreateFile(Path.Combine("Library", "旅行2", "c.jpg"), "c");
 
         var inserted = await store.AddMediaAsync(
@@ -819,7 +819,7 @@ public sealed class LibraryOrganizerTests
 
         var removedCount = await organizer.DeleteFolderAsync(library, store, "旅行");
 
-        // Nothing was on disk to send to the Recycle Bin, but the records and thumbnails are gone.
+        // 磁盘上已无内容可送往回收站，但记录和缩略图都已被清除。
         Assert.Equal(2, removedCount);
         Assert.Empty(deletedFolders);
         Assert.False(File.Exists(removedThumbnail));
@@ -851,8 +851,8 @@ public sealed class LibraryOrganizerTests
 
         var result = await organizer.DeleteMediaFilesAsync(library, records);
 
-        // Every record can go: the present file is deleted, the missing ones are already gone and
-        // referenced files are never touched.
+        // 每条记录都可以移除：存在的文件被删除，缺失的文件本就不在，而外部引用的
+        // 文件永远不会被触碰。
         Assert.Equal(records.Select(record => record.Id).Order(), result.RemovableIds.Order());
         Assert.Empty(result.Failures);
         Assert.Equal(present, Assert.Single(deletedFiles));
@@ -860,7 +860,7 @@ public sealed class LibraryOrganizerTests
         Assert.False(File.Exists(present));
         Assert.True(File.Exists(referenced));
 
-        // The records whose files are gone can be removed, exactly like the "移出资源库" flow does.
+        // 文件已不存在的记录可以被移除，与「移出资源库」流程完全一致。
         await store.RemoveMediaAsync(result.RemovableIds);
 
         Assert.Empty(await store.QueryMediaAsync(new MediaQuery()));
@@ -930,8 +930,8 @@ public sealed class LibraryOrganizerTests
 
         await organizer.DeleteMediaFilesAsync(library, records, progress);
 
-        // One report before the first file and one after each record, including the missing library
-        // file and the referenced file that is never touched.
+        // 第一个文件之前报告一次，之后每条记录报告一次，包括缺失的资源库文件
+        // 和从未被触碰的外部引用文件。
         Assert.Equal(
             [
                 new MediaOperationProgress(3, 0),
@@ -1048,7 +1048,7 @@ public sealed class LibraryOrganizerTests
         Assert.Equal(1, result.FailedCount);
         Assert.Contains("gone.jpg", Assert.Single(result.Errors), StringComparison.Ordinal);
 
-        // The missing file does not take a number: the remaining files stay consecutive.
+        // 缺失的文件不占用编号：其余文件的编号保持连续。
         var folder = Path.Combine(library.RootPath, "照片");
         Assert.True(File.Exists(Path.Combine(folder, "假期 (1).jpg")));
         Assert.True(File.Exists(Path.Combine(folder, "假期 (2).jpg")));
@@ -1097,9 +1097,8 @@ public sealed class LibraryOrganizerTests
             TestRecords.Library(Path.Combine("照片", "a (2).jpg"), "a (2).jpg")
         ]);
 
-        // The display order makes the two files want each other's names. A name that is still held
-        // by a file that has not been renamed yet is skipped, so neither file is overwritten and no
-        // two records briefly share a path.
+        // 按显示顺序，两个文件正好想要对方的名字。仍被尚未重命名的文件占用的名字
+        // 会被跳过，因此两个文件都不会被覆盖，也不会出现两条记录短暂共用同一个路径。
         var result = await _organizer.RenameMediaBatchAsync(
             library,
             store,

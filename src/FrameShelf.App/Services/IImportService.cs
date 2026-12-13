@@ -3,13 +3,13 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Imports media files into a library, either by copying them into the library folder or by referencing them in place.
+/// 将媒体文件导入资源库：可以复制到资源库文件夹内，也可以就地引用。
 /// </summary>
 public interface IImportService
 {
     /// <summary>
-    /// Lists the supported media files found in the given files and folders, without importing them.
-    /// Unsupported files and everything inside a library data directory are left out.
+    /// 列出在给定文件和文件夹中找到的受支持媒体文件，但不执行导入。
+    /// 不支持的文件以及资源库数据目录中的所有内容都会被排除。
     /// </summary>
     Task<IReadOnlyList<MediaItem>> EnumerateCandidatesAsync(
         IEnumerable<string> sourcePaths,
@@ -17,8 +17,8 @@ public interface IImportService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Imports the media files found in <see cref="ImportRequest.SourcePaths"/>.
-    /// Items already registered in the library are skipped. When cancelled, the items imported so far stay in the library.
+    /// 导入在 <see cref="ImportRequest.SourcePaths"/> 中找到的媒体文件。
+    /// 资源库中已登记的项会被跳过。取消时，已导入的项会保留在资源库中。
     /// </summary>
     Task<ImportResult> ImportAsync(
         Library library,

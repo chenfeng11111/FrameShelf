@@ -3,16 +3,16 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// Decides which node of the folder tree shows a media item, and whether the tree can select it at
-/// all. Library files record their folder relative to the library root, referenced files an absolute
-/// path. The library root has no node of its own: "全部媒体" is shown for its media, together with
-/// every other folder, so a file stored directly in the root cannot be located in the tree.
+/// 决定文件夹树的哪个节点展示某个媒体项，以及树能否选中该节点。
+/// 库内文件记录的是相对于资源库根目录的文件夹，外部引用文件记录的是绝对路径。
+/// 资源库根目录没有自己的节点：其中的媒体会连同所有其他文件夹一起在「全部媒体」中显示，
+/// 因此直接存放在根目录下的文件无法在树中定位。
 /// </summary>
 internal static class RevealRules
 {
     /// <summary>
-    /// The tree node that shows <paramref name="record"/>. A null kind selects "全部媒体", which is
-    /// also the answer for a file stored directly in the library root.
+    /// 展示 <paramref name="record"/> 的树节点。类型为 null 表示选中「全部媒体」，
+    /// 对于直接存放在资源库根目录下的文件，答案同样是它。
     /// </summary>
     public static (MediaLocationKind? Kind, string? Folder) Target(MediaRecord record)
     {
@@ -26,12 +26,12 @@ internal static class RevealRules
     }
 
     /// <summary>
-    /// True when selecting the folder of <paramref name="record"/> changes the tree: a library file in
-    /// the root has no node of its own, and neither has a referenced file without a folder.
+    /// 当选中 <paramref name="record"/> 所在的文件夹会改变树时为 true：位于根目录的库内文件没有
+    /// 自己的节点，没有文件夹的外部引用文件同样没有。
     /// </summary>
     public static bool CanReveal(MediaRecord record) => Target(record).Folder is { Length: > 0 };
 
-    /// <summary>The folder as named in the detail panel.</summary>
+    /// <summary>详情面板中显示的文件夹名称。</summary>
     public static string FolderLabel(MediaRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);

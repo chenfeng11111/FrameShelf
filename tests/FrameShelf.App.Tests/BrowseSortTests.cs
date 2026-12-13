@@ -35,8 +35,8 @@ public sealed class BrowseSortTests
 
         browse.SelectedSort = browse.SortOptions.Single(option => option.Field == MediaSortField.Duration);
 
-        // Changing the sort starts a reload in the background; reload once more so the assertion
-        // observes the finished query deterministically.
+        // 更改排序会在后台启动一次重新加载；再加载一次，让断言
+        // 确定性地观察到已完成的查询结果。
         await browse.ReloadAsync(preserveSelection: true);
 
         Assert.Equal(["a.jpg", "b.mp4", "c.mp4"], browse.Items.Select(item => item.FileName));
@@ -63,7 +63,7 @@ public sealed class BrowseSortTests
         var browse = new BrowseViewModel(thumbnailLoader, new FakeSettings());
         browse.Attach(store, CancellationToken.None);
 
-        // The toolbar button is bound to this command, so exercise the same entry point.
+        // 工具栏按钮绑定到这个命令，因此这里走同一个入口。
         browse.ShuffleCommand.Execute(null);
         await browse.ReloadAsync(preserveSelection: false);
 
@@ -80,7 +80,7 @@ public sealed class BrowseSortTests
 
         var third = browse.Items.Select(item => item.Id).ToArray();
 
-        // Every card is still shown exactly once; only the order changed.
+        // 每张卡片仍然只出现一次；只是顺序变了。
         Assert.Equal(first.Order(), second.Order());
         Assert.Equal(first.Order(), third.Order());
         Assert.NotEqual(first, second);
@@ -108,8 +108,8 @@ public sealed class BrowseSortTests
         await browse.ReloadAsync(preserveSelection: false);
         var shuffled = browse.Items.Select(item => item.Id).ToArray();
 
-        // Deleting, renaming, assigning a tag or a background refresh reloads the query without
-        // asking for a new shuffle; the cards have to stay where the user last saw them.
+        // 删除、重命名、打标签或后台刷新都会重新加载查询，但不会请求新的随机排序；
+        // 卡片必须停留在用户最后看到的位置。
         await browse.ReloadAsync(preserveSelection: true);
 
         Assert.Equal(shuffled, browse.Items.Select(item => item.Id));
@@ -138,7 +138,7 @@ public sealed class BrowseSortTests
         await browse.ReloadAsync(preserveSelection: true);
         var first = browse.Items.Select(item => item.Id).ToArray();
 
-        // Leave random sorting and come back: that is another explicit choice of a random order.
+        // 离开随机排序再回来：这算作又一次明确选择了随机顺序。
         browse.SelectedSort = fileNameSort;
         await browse.ReloadAsync(preserveSelection: true);
 
@@ -181,7 +181,7 @@ public sealed class BrowseSortTests
             workspace.CreateFile(Path.Combine("Library", name), name);
         }
 
-        // The file names sort differently from the durations, so the test cannot pass by accident.
+        // 文件名的排序与时长排序不同，因此测试不会偶然通过。
         await store.AddMediaAsync(
         [
             TestRecords.Library("a.mp4", "a.mp4", kind: MediaKind.Video),
@@ -238,8 +238,8 @@ public sealed class BrowseSortTests
 
         browse.SelectedSort = browse.SortOptions.Single(option => option.Field == MediaSortField.Duration);
 
-        // The setter is what the sort combo box calls on the UI thread. Filling the list here would
-        // mean the whole query ran on that thread, which is what freezes the window on a slow disk.
+        // setter 是排序下拉框在 UI 线程上调用的地方。如果在这里就把列表填好，
+        // 就意味着整个查询都在该线程上运行，而这正是慢速磁盘上窗口卡死的原因。
         Assert.Empty(browse.Items);
         Assert.True(browse.IsLoading);
 
@@ -271,8 +271,8 @@ public sealed class BrowseSortTests
         browse.SelectedSort = browse.SortOptions.Single(option => option.Field == MediaSortField.Size);
         await browse.ReloadAsync(preserveSelection: false);
 
-        // "file11.jpg" is the first card of the last row here; sorting by size descending moves it
-        // up to the second card, which is in the first row.
+        // 这里的「file11.jpg」是最后一行的第一张卡片；按大小降序排序后，
+        // 它会前移到第一行的第二张卡片。
         browse.SetTopRow(2);
         var rows = new List<int>();
         browse.ScrollToRowRequested += row => rows.Add(row);
@@ -291,8 +291,8 @@ public sealed class BrowseSortTests
         var library = await TestLibrary.CreateAsync(workspace);
         using var store = await TestLibrary.OpenStoreAsync(library);
 
-        // Twelve cards in three rows of five, so the row of the viewport can be something else than
-        // the first one.
+        // 十二张卡片分三行、每行五张，这样视口所在的行可以不是
+        // 第一行。
         await store.AddMediaAsync(
             Enumerable.Range(1, 12)
                 .Select(index => TestRecords.Library(
@@ -315,8 +315,8 @@ public sealed class BrowseSortTests
         var rows = new List<int>();
         browse.ScrollToRowRequested += row => rows.Add(row);
 
-        // Deleting or renaming a file ends in a reload like this one; the view has to put the same
-        // row back on top, otherwise the list steps forward when it is scrolled near its end.
+        // 删除或重命名文件最终都会触发这样一次重新加载；视图必须把同一行
+        // 放回顶部，否则在滚动到接近末尾时列表会向前跳动。
         await browse.ReloadAsync(preserveSelection: true);
 
         Assert.Equal(2, Assert.Single(rows));
@@ -350,7 +350,7 @@ public sealed class BrowseSortTests
         var rows = new List<int>();
         browse.ScrollToRowRequested += row => rows.Add(row);
 
-        // The anchored card is gone, so the viewport stays on the row it was on instead of jumping.
+        // 作为锚点的卡片已不存在，因此视口保持在原来的行上，而不是发生跳动。
         await browse.ReloadAsync(preserveSelection: true, keepScrollPosition: true);
 
         Assert.DoesNotContain(browse.Items, item => item.Id == removed.Id);

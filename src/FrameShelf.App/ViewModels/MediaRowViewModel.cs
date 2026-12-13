@@ -1,14 +1,14 @@
 namespace FrameShelf.App.ViewModels;
 
-/// <summary>A row of media cards; the outer virtualized list is bound to these rows.</summary>
+/// <summary>一行媒体卡片；外层的虚拟化列表绑定到这些行。</summary>
 public sealed class MediaRowViewModel
 {
-    /// <summary>Creates a row that holds up to <c>ItemsPerRow</c> consecutive cards.</summary>
+    /// <summary>创建一行，最多容纳 <c>ItemsPerRow</c> 张连续卡片。</summary>
     public MediaRowViewModel(IReadOnlyList<MediaItemViewModel> items)
     {
         Items = items ?? throw new ArgumentNullException(nameof(items));
     }
 
-    /// <summary>Cards shown in this row.</summary>
+    /// <summary>本行显示的卡片。</summary>
     public IReadOnlyList<MediaItemViewModel> Items { get; }
 }

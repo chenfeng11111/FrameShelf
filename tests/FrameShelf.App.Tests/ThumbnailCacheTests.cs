@@ -49,7 +49,7 @@ public sealed class ThumbnailCacheTests
         CreateEntry(workspace, "3.jpg", 100, hoursAgo: 2);
         CreateEntry(workspace, "4.jpg", 100, hoursAgo: 1);
 
-        // One entry is removed although the cache would already fit exactly into the limit.
+        // 尽管缓存的容量本来就刚好符合上限，仍会删掉一个条目。
         var deleted = await cache.TrimAsync(workspace.Path, limitBytes: 350);
 
         Assert.Equal(1, deleted);
@@ -121,7 +121,7 @@ public sealed class ThumbnailCacheTests
         using var workspace = new TempDirectory();
         var cache = new ThumbnailCache();
 
-        // The empty cache is remembered first, so the check below relies on the tracked size.
+        // 先记下空缓存的尺寸，因此下面的检查依赖这个被记录的尺寸。
         Assert.Equal(0, cache.GetSize(workspace.Path));
 
         var thumbnail = CreateEntry(workspace, "1.jpg", 100, hoursAgo: 1);

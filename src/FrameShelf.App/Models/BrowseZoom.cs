@@ -1,14 +1,14 @@
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Zoom limits of the media browser, expressed as the number of items shown per row.
+/// 媒体浏览区的缩放范围，以每行显示的条目数表示。
 /// </summary>
 public static class BrowseZoom
 {
-    /// <summary>Largest zoom: two items per row.</summary>
+    /// <summary>最大缩放：每行两个条目。</summary>
     public const int MinItemsPerRow = 2;
 
-    /// <summary>Smallest zoom: ten items per row.</summary>
+    /// <summary>最小缩放：每行十个条目。</summary>
     public const int MaxItemsPerRow = 10;
 
     public const int DefaultItemsPerRow = 5;

@@ -10,9 +10,8 @@ using System.Windows.Media.Imaging;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Produces thumbnails with the Windows Shell (<c>IShellItemImageFactory</c>), which reuses the
-/// decoders and the thumbnail cache of the system. The COM call has to run on an STA thread,
-/// therefore a dedicated background thread with an STA apartment serves all requests.
+/// 使用 Windows Shell（<c>IShellItemImageFactory</c>）生成缩略图，从而复用系统的解码器与
+/// 缩略图缓存。COM 调用必须在 STA 线程上执行，因此由一个专用的 STA 单元后台线程处理所有请求。
 /// </summary>
 internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
 {
@@ -24,7 +23,7 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
 
     private const int CoInitApartmentThreaded = 0x2;
 
-    /// <summary>Number of STA threads that serve the Shell requests in parallel.</summary>
+    /// <summary>并行处理 Shell 请求的 STA 线程数量。</summary>
     private const int WorkerCount = 4;
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
@@ -32,7 +31,7 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
 
     private readonly BlockingCollection<ShellRequest> _requests = new();
 
-    /// <summary>Starts the STA worker threads that serve the Shell requests.</summary>
+    /// <summary>启动处理 Shell 请求的 STA 工作线程。</summary>
     public ShellThumbnailGenerator()
     {
         for (var index = 0; index < WorkerCount; index++)
@@ -70,7 +69,7 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
         }
         catch (OperationCanceledException)
         {
-            // The caller gave up; the worker skips writing the file when it notices the cancellation.
+            // 调用方已放弃；工作线程发现取消后就会跳过写文件。
             completion.TrySetResult(false);
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -86,7 +85,7 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
-            // COM is always available on Windows; the worker keeps running without an apartment.
+            // Windows 上 COM 总是可用的；工作线程就在没有单元的情况下继续运行。
         }
 
         try
@@ -115,7 +114,7 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
             }
             catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
             {
-                // Nothing to release.
+                // 无需释放任何内容。
             }
         }
     }
@@ -131,12 +130,12 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
 
         try
         {
-            // A cached thumbnail is preferred: the thumbnail-only flag never answers with an icon.
+            // 优先使用已缓存的缩略图：仅缩略图标志绝不会返回图标。
             source = GetThumbnail(request.Request.SourcePath, SiiGbfBiggersizeOk | SiiGbfThumbnailOnly);
 
             if (source is null)
             {
-                // Nothing cached: let the Shell extract a thumbnail with the installed handlers.
+                // 没有缓存：让 Shell 用已安装的处理程序提取缩略图。
                 var generated = GetThumbnail(request.Request.SourcePath, SiiGbfBiggersizeOk);
 
                 if (generated is null || IsIcon(generated))
@@ -180,7 +179,7 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
     }
 
     /// <summary>
-    /// Asks the Shell for the thumbnail of a file and returns it as a bitmap source.
+    /// 向 Shell 请求某个文件的缩略图，并以位图源的形式返回。
     /// </summary>
     private static BitmapSource? GetThumbnail(string sourcePath, int flags)
     {
@@ -236,17 +235,16 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
     }
 
     /// <summary>
-    /// Returns true when a bitmap extracted without the thumbnail-only flag looks like the icon of
-    /// the file type: the Shell draws that icon centered on a square canvas, while a real thumbnail
-    /// keeps the aspect ratio of the media. A square picture is therefore left to the fallback
-    /// generator, which produces a correct thumbnail.
+    /// 当未使用仅缩略图标志提取出的位图看起来是该文件类型的图标时返回 true：Shell 会把该图标
+    /// 居中绘制在正方形画布上，而真正的缩略图会保留媒体的宽高比。因此正方形图片交给兜底生成器
+    /// 处理，由它生成正确的缩略图。
     /// </summary>
     private static bool IsIcon(BitmapSource source) =>
         source.PixelWidth == source.PixelHeight;
 
     /// <summary>
-    /// Shrinks a thumbnail that the Shell returned larger than the thumbnail box; smaller ones
-    /// are kept as they are, a thumbnail is never enlarged.
+    /// 缩小 Shell 返回的、尺寸超过缩略图框的缩略图；较小的缩略图保持原样，
+    /// 缩略图永远不会被放大。
     /// </summary>
     private static BitmapSource LimitSize(BitmapSource source)
     {

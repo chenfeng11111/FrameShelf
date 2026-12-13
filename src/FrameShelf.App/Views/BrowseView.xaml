@@ -47,7 +47,7 @@
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <!-- Browser toolbar -->
+    <!-- 浏览区工具栏 -->
     <Border Grid.Row="0"
             Padding="14,9"
             BorderBrush="{StaticResource BorderBrush}"
@@ -218,10 +218,10 @@
       </Grid>
     </Border>
 
-    <!-- Virtualized rows of cards; also the drop area for files dragged in from outside.
-         The transparent background is what makes the gaps between the cards part of the drop
-         area: a panel without a background is not hit tested, so a drag over it would fall
-         through to the window and never reach these handlers. -->
+    <!-- 虚拟化的卡片行；同时也是从外部拖入文件的拖放区域。
+         透明背景正是让卡片之间的空隙也属于拖放区域的原因：
+         没有背景的面板不参与命中测试，拖到其上的操作会穿透到窗口，
+         永远不会到达这些处理函数。 -->
     <Grid x:Name="DropArea"
           Grid.Row="1"
           AllowDrop="True"
@@ -349,7 +349,7 @@
         </ListBox.ItemTemplate>
       </ListBox>
 
-      <!-- No library is open yet -->
+      <!-- 尚未打开资源库 -->
       <StackPanel HorizontalAlignment="Center"
                   VerticalAlignment="Center"
                   Visibility="{Binding HasLibrary, Converter={StaticResource InverseBoolToVisibility}}">
@@ -369,7 +369,7 @@
         </StackPanel>
       </StackPanel>
 
-      <!-- A library is open but nothing matches the current filters -->
+      <!-- 已打开资源库，但没有内容匹配当前的筛选条件 -->
       <StackPanel HorizontalAlignment="Center"
                   VerticalAlignment="Center"
                   IsHitTestVisible="False"
@@ -387,7 +387,7 @@
                    Text="使用工具栏的“导入…”，或把文件拖到这里。" />
       </StackPanel>
 
-      <!-- Shown while external files that can be imported are dragged over the list -->
+      <!-- 当可导入的外部文件被拖到列表上方时显示 -->
       <Grid x:Name="DropOverlay"
             Margin="16"
             IsHitTestVisible="False"

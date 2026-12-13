@@ -13,8 +13,8 @@ public sealed class BackgroundWorkTests
         var callerThreadId = 0;
         var operationThreadId = 0;
 
-        // A dedicated thread stands in for the UI thread: it waits for the result, so it cannot be the
-        // thread that runs the operation.
+        // 一个专用线程代替 UI 线程：它会等待结果，因此不可能
+        // 是执行该操作的那个线程。
         var caller = new Thread(() =>
         {
             callerThreadId = Environment.CurrentManagedThreadId;
@@ -57,7 +57,7 @@ public sealed class BackgroundWorkTests
 
         await Task.WhenAll(tasks);
 
-        // One disk head serves the database and the media files, so the operations never overlap.
+        // 一个磁盘磁头同时服务数据库和媒体文件，因此这些操作永远不会重叠。
         Assert.Equal(1, observed);
     }
 

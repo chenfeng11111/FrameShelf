@@ -32,7 +32,7 @@ public sealed class BrowseZoomTests
 
         browse.ZoomIn();
 
-        // The largest zoom cannot go beyond two items per row.
+        // 最大缩放不会超过每行两个项目。
         Assert.Equal(BrowseZoom.MinItemsPerRow, browse.ItemsPerRow);
     }
 

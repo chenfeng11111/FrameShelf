@@ -4,7 +4,7 @@ using System.Windows.Data;
 
 namespace FrameShelf.App.Converters;
 
-/// <summary>Shows an element when a boolean value is <c>false</c>.</summary>
+/// <summary>布尔值为 <c>false</c> 时显示元素。</summary>
 public sealed class InverseBooleanToVisibilityConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -14,7 +14,7 @@ public sealed class InverseBooleanToVisibilityConverter : IValueConverter
         Binding.DoNothing;
 }
 
-/// <summary>Negates a boolean value.</summary>
+/// <summary>对布尔值取反。</summary>
 public sealed class InverseBooleanConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -24,7 +24,7 @@ public sealed class InverseBooleanConverter : IValueConverter
         value is not true;
 }
 
-/// <summary>Shows an element when the bound value is not null; pass <c>invert</c> to reverse it.</summary>
+/// <summary>绑定值不为 null 时显示元素；传入 <c>invert</c> 可反转判断。</summary>
 public sealed class NullToVisibilityConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
@@ -44,7 +44,7 @@ public sealed class NullToVisibilityConverter : IValueConverter
         Binding.DoNothing;
 }
 
-/// <summary>Shows an element when a string value is not null or whitespace.</summary>
+/// <summary>字符串值不为 null 或空白时显示元素。</summary>
 public sealed class StringToVisibilityConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>

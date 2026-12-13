@@ -5,7 +5,7 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Creates and opens libraries stored in a folder. The service keeps no state and is thread-safe.
+/// 在一个文件夹中创建和打开资源库。该服务不保存任何状态，并且是线程安全的。
 /// </summary>
 public sealed class LibraryService : ILibraryService
 {
@@ -173,7 +173,7 @@ public sealed class LibraryService : ILibraryService
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // Hiding is best effort: a library must remain usable on file systems without the attribute.
+            // 隐藏只是尽力而为：即使文件系统不支持该属性，资源库也必须保持可用。
         }
     }
 }

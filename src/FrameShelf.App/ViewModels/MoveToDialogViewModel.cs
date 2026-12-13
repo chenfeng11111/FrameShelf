@@ -6,16 +6,15 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// State of the "move to" dialog: the library folders as a tree whose first node is the library root.
-/// The tree follows the presentation rules of the folder tree of the main window: sibling folders are
-/// sorted by name and the tree opens collapsed down to the folder that holds the files being moved, so
-/// that the user starts where those files are instead of at the top of the library. The manual order
-/// that "置顶" records for the top-level folders of the main window does not apply here, so a folder is
-/// always found at the same place in this picker.
+/// 「移动到…」弹窗的状态：资源库下的各个文件夹构成一棵树，其首个节点为资源库根目录。
+/// 该树遵循主窗口文件夹树的展示规则：同级文件夹按名称排序，并且树默认折叠，
+/// 只展开到包含待移动文件的文件夹，使用户从这些文件所在的位置开始，而不是从资源库顶部开始。
+/// 主窗口顶层文件夹由「置顶」记录的手动顺序在此不适用，
+/// 因此同一个文件夹在这个选择框里总出现在同一位置。
 /// </summary>
 public sealed partial class MoveToDialogViewModel : ObservableObject
 {
-    /// <summary>Creates the dialog state and preselects <paramref name="initialFolder"/> when it exists.</summary>
+    /// <summary>创建弹窗状态，并在 <paramref name="initialFolder"/> 存在时预选它。</summary>
     public MoveToDialogViewModel(IReadOnlyList<string> folders, string? initialFolder)
     {
         ArgumentNullException.ThrowIfNull(folders);
@@ -59,11 +58,11 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
             }
         }
 
-        // Same as the folder tree of the main window: siblings are sorted by name, not by path.
+        // 与主窗口的文件夹树一致：同级文件夹按名称排序，而不是按路径。
         FolderTreeRules.SortAllChildren(Roots);
 
-        // The tree opens collapsed, showing the top-level folders like the library folder tree. The
-        // path to the preselected folder is opened so that the current selection stays visible.
+        // 树默认折叠，像资源库文件夹树那样只显示顶层文件夹。指向预选文件夹的路径会被展开，
+        // 以便当前选中项保持可见。
         root.IsExpanded = true;
 
         var selected = initialFolder is null ? root : nodes.GetValueOrDefault(initialFolder) ?? root;
@@ -77,10 +76,9 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The folder the picker starts at for the files being moved: the folder of the primary selection
-    /// when it is one of those files, otherwise the folder of the first one. Files can be selected from
-    /// several folders while "全部媒体" or a search shows them together; the primary selection is the
-    /// file the user started with, so its folder is the one the picker shows.
+    /// 待移动文件在选择框中起始所在的文件夹：如果主选中项属于这些文件，则为它的文件夹，
+    /// 否则为第一个文件的文件夹。在「全部媒体」或搜索结果中，文件可能来自多个文件夹并一起显示；
+    /// 主选中项是用户最先选中的文件，因此选择框显示它的文件夹。
     /// </summary>
     public static string? SourceFolder(IReadOnlyList<MediaRecord> files, MediaRecord? primary)
     {
@@ -102,10 +100,10 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorText;
 
-    /// <summary>Set when the user accepts the dialog; a null folder means the library root.</summary>
+    /// <summary>用户确认弹窗时设置；文件夹为 null 表示资源库根目录。</summary>
     public MoveToRequest? Result { get; private set; }
 
-    /// <summary>Validates the selection and prepares the result.</summary>
+    /// <summary>校验选中项并准备结果。</summary>
     public bool TryAccept()
     {
         if (SelectedNode is null)
@@ -119,7 +117,7 @@ public sealed partial class MoveToDialogViewModel : ObservableObject
         return true;
     }
 
-    // The tree view toggles IsSelected on the nodes; the selected one becomes the dialog result.
+    // 树视图会切换节点的 IsSelected；被选中的节点成为弹窗结果。
     private void OnNodeSelected(FolderNodeViewModel node)
     {
         if (node.IsSelected)

@@ -3,7 +3,7 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Placeholder thumbnail service used until the real cache and generator are implemented.
+/// 占位缩略图服务，在实现真正的缓存与生成器之前使用。
 /// </summary>
 public sealed class NullThumbnailService : IThumbnailService
 {

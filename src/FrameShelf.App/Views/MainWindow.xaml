@@ -28,7 +28,7 @@
       <RowDefinition Height="30" />
     </Grid.RowDefinitions>
 
-    <!-- Toolbar -->
+    <!-- 工具栏 -->
     <Border Grid.Row="0"
             Background="{StaticResource SurfaceBrush}"
             BorderBrush="{StaticResource BorderBrush}"
@@ -172,10 +172,9 @@
       </Grid>
     </Border>
 
-    <!-- Three columns: folder tree and tag manager, browser, preview and details.
-         All three are star-sized, so the width the user drags into the splitters is a share of the
-         window that holds when the window is resized. The shares are restored from the settings
-         in MainWindow.OnLoaded; the ones here only fill the first layout pass. -->
+    <!-- 三列：文件夹树与标签管理、浏览区、预览与详细信息。
+         三列都使用星号分配，因此用户拖到分隔条上的宽度是窗口的一部分，窗口缩放时仍按该比例
+         保持。这些比例会在 MainWindow.OnLoaded 中从设置恢复；这里的值只用于填充第一次布局过程。 -->
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
         <ColumnDefinition x:Name="LeftColumn" Width="0.2006*" MinWidth="140" />
@@ -260,7 +259,7 @@
       </Border>
     </Grid>
 
-    <!-- Status bar -->
+    <!-- 状态栏 -->
     <Border Grid.Row="2"
             Background="{StaticResource SurfaceBrush}"
             BorderBrush="{StaticResource BorderBrush}"
@@ -271,8 +270,8 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <!-- Progress and the message it describes share the left corner, so that the bar sits next
-             to the text that says what is running instead of at the far end of the status bar. -->
+        <!-- 进度条以及它所描述的消息共用左侧区域，这样进度条紧挨着说明当前操作的文字，
+             而不会跑到状态栏的最右端。 -->
         <Grid Grid.Column="0" Margin="0,0,12,0">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />

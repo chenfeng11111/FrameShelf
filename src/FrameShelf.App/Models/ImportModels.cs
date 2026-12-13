@@ -1,28 +1,28 @@
 namespace FrameShelf.App.Models;
 
-/// <summary>How imported files are handled.</summary>
+/// <summary>导入文件的处理方式。</summary>
 public enum ImportMode
 {
-    /// <summary>Copy the files into the library folder.</summary>
+    /// <summary>把文件复制到资源库文件夹中。</summary>
     Copy,
 
-    /// <summary>Leave the files where they are and only record their paths.</summary>
+    /// <summary>保持文件在原位置，只记录它们的路径。</summary>
     Reference,
 
-    /// <summary>Move the files into the library folder; the originals are removed from their location.</summary>
+    /// <summary>把文件移动到资源库文件夹中；原位置的文件会被移除。</summary>
     Move
 }
 
 public sealed class ImportRequest
 {
-    /// <summary>Files and folders selected by the user.</summary>
+    /// <summary>用户选中的文件和文件夹。</summary>
     public required IReadOnlyList<string> SourcePaths { get; init; }
 
     public required ImportMode Mode { get; init; }
 
     /// <summary>
-    /// Library-relative folder that receives copied or moved files; null or empty means the library root.
-    /// Ignored for <see cref="ImportMode.Reference"/> and for sources already inside the library.
+    /// 用于接收复制或移动文件的资源库相对文件夹；为 null 或空表示资源库根目录。
+    /// 对 <see cref="ImportMode.Reference"/> 以及已在资源库内的源文件忽略此项。
     /// </summary>
     public string? TargetFolder { get; init; }
 
@@ -44,14 +44,14 @@ public sealed class ImportProgress
 
 public sealed class ImportResult
 {
-    /// <summary>Files registered in the library.</summary>
+    /// <summary>已登记到资源库中的文件数。</summary>
     public int ImportedCount { get; init; }
 
-    /// <summary>Files left out because they are already in the library or an identical copy exists.</summary>
+    /// <summary>因已在资源库中或已存在完全相同的副本而跳过的文件数。</summary>
     public int SkippedCount { get; init; }
 
     public int FailedCount { get; init; }
 
-    /// <summary>Per-file failures and notes about files that were left in place.</summary>
+    /// <summary>逐个文件的失败信息，以及关于保持原位的文件的说明。</summary>
     public IReadOnlyList<string> Errors { get; init; } = [];
 }

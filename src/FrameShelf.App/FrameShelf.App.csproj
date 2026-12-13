@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -27,9 +27,9 @@
   </ItemGroup>
 
   <!--
-    Release packaging for x64: the published folder keeps only what the x64 build loads.
-    The LibVLC package also copies the 32-bit and ARM64 players, and SkiaSharp ships a 96 MB
-    native symbol file; none of them is used at run time.
+    针对 x64 的 Release 打包：发布目录只保留 x64 构建需要加载的文件。
+    LibVLC 包还会复制 32 位与 ARM64 播放器，SkiaSharp 则附带一个 96 MB 的
+    原生符号文件；这些在运行时都不会用到。
   -->
   <Target Name="TrimReleaseOutput"
           AfterTargets="Publish"

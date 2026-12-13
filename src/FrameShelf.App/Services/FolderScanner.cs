@@ -4,7 +4,7 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// Enumerates supported image and video files. Used to collect import candidates; it never enters a library data directory.
+/// 枚举受支持的图片和视频文件。用于收集导入候选；它永远不会进入资源库的数据目录。
 /// </summary>
 public sealed class FolderScanner : IFolderScanner
 {

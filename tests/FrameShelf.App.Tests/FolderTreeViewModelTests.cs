@@ -150,7 +150,7 @@ public sealed class FolderTreeViewModelTests
         Assert.True(parent.IsExpanded);
         Assert.Equal(Path.Combine("a", "b"), tree.SelectedFolder);
 
-        // A reload restores the selection and reopens the path to it.
+        // 重新加载会恢复选中项，并重新展开通向它的路径。
         parent.IsExpanded = false;
         tree.Load(folders, 1, ["a", Path.Combine("a", "b")]);
 
@@ -175,8 +175,8 @@ public sealed class FolderTreeViewModelTests
         tree.RestoreOrder(new FolderOrderState(FolderSortMode.Manual, ["gamma", "beta"]));
         tree.Load(folders, 5, ["Alpha", "beta", "gamma", Path.Combine("beta", "Alpha"), Path.Combine("beta", "zulu")]);
 
-        // Recorded folders first in their recorded order; a folder without a recorded position is
-        // appended in name order. Subfolders are still sorted by name.
+        // 已记录的文件夹按记录顺序排在前；没有记录位置的文件夹按名称顺序
+        // 追加在后。子文件夹仍按名称排序。
         Assert.Equal(["全部媒体", "gamma", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
         Assert.Equal(
             ["Alpha", "zulu"],
@@ -205,7 +205,7 @@ public sealed class FolderTreeViewModelTests
         Assert.Equal(FolderSortMode.Manual, tree.SortMode);
         Assert.Equal(["全部媒体", "gamma", "Alpha", "beta"], tree.Roots.Select(node => node.Label));
 
-        // Pinning the folder that is already on top changes nothing else.
+        // 置顶已经在顶部的文件夹不会改变其他任何顺序。
         tree.PinToTop("gamma");
         Assert.Equal(["gamma", "Alpha", "beta"], tree.Roots.Skip(1).Select(node => node.Label));
     }
@@ -226,7 +226,7 @@ public sealed class FolderTreeViewModelTests
 
         Assert.Equal(["全部媒体", "beta", "Alpha", "gamma"], tree.Roots.Select(node => node.Label));
 
-        // "gamma" was not recorded and sat at the end; pinning it keeps the recorded pair in order.
+        // 「gamma」没有记录位置，原本排在末尾；把它置顶后，已记录的两个文件夹仍保持原有顺序。
         tree.PinToTop("gamma");
 
         Assert.Equal(["gamma", "beta", "Alpha"], tree.ManualOrder);
@@ -256,7 +256,7 @@ public sealed class FolderTreeViewModelTests
 
         Assert.Equal(["全部媒体", "gamma", "Alpha", "beta"], tree.Roots.Select(node => node.Label));
 
-        // A reload (import, rename, refresh...) keeps the manual order as well.
+        // 重新加载（导入、重命名、刷新……）同样会保留手动顺序。
         tree.Load(folders, 0);
 
         Assert.Equal(["全部媒体", "gamma", "Alpha", "beta"], tree.Roots.Select(node => node.Label));
@@ -278,7 +278,7 @@ public sealed class FolderTreeViewModelTests
 
         Assert.Equal(["全部媒体", "gamma", "beta", "Alpha"], tree.Roots.Select(node => node.Label));
 
-        // "zzz" would be the last folder in the name order; the recorded position is kept instead.
+        // 「zzz」在名称顺序里会排在最后；这里改为保留它已记录的位置。
         tree.RenameInManualOrder("gamma", "zzz");
         tree.Load(
             [
@@ -369,8 +369,8 @@ public sealed class FolderTreeViewModelTests
         Assert.Equal(Path.Combine("a", "b"), tree.SelectedFolder);
         Assert.True(tree.Roots.Single(node => node.Label == "a").IsExpanded);
 
-        // The browser filter is applied by the caller, not by the tree: the media view model already
-        // knows the folder and a second query would fight the reload it started.
+        // 浏览区的筛选由调用方应用，文件夹树并不负责：媒体视图模型已经知道
+        // 该文件夹，再发一次查询会与它刚发起的重新加载相互冲突。
         Assert.False(folderChanged);
     }
 

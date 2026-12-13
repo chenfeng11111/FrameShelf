@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Threading;
 using FrameShelf.App.ViewModels;
 using FrameShelf.App.Views;
@@ -26,7 +26,7 @@ public partial class App : Application
 
         MainWindow.Show();
 
-        // Supports "FrameShelf.exe --library <path>" to open a library directly.
+        // 支持通过「FrameShelf.exe --library <path>」直接打开一个资源库。
         await viewModel.InitializeAsync(e.Args);
     }
 

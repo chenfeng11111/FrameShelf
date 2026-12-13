@@ -62,7 +62,7 @@ public sealed class MetadataIndexerTests
         indexer.Request(FolderScope("旅行"));
         await indexer.WaitForIdleAsync().WaitAsync(Timeout);
 
-        // Only videos of the selected folder are analysed; the image and the other folder are left alone.
+        // 只分析选中文件夹里的视频；图片和另一个文件夹都不会被处理。
         Assert.Equal(["a.mp4", "c.mp4"], metadata.Requested);
         Assert.Equal(TimeSpan.FromSeconds(5), (await store.GetMetadataAsync(ids["a.mp4"]))?.Duration);
         Assert.Equal(TimeSpan.FromSeconds(90), (await store.GetMetadataAsync(ids["c.mp4"]))?.Duration);
@@ -88,7 +88,7 @@ public sealed class MetadataIndexerTests
         workspace.CreateFile(Path.Combine("Library", "b", "b1.mp4"), "b1");
         workspace.CreateFile(Path.Combine("Library", "a", "a1.mp4"), "a1");
 
-        // The video of folder "a" is registered last, so its id is higher than the one of "b".
+        // 文件夹「a」中的视频最后登记，因此它的 id 比「b」中的更大。
         await store.AddMediaAsync(
         [
             TestRecords.Library(Path.Combine("b", "b1.mp4"), "b1.mp4", kind: MediaKind.Video),
@@ -155,8 +155,7 @@ public sealed class MetadataIndexerTests
 
         await indexer.WaitForIdleAsync().WaitAsync(Timeout);
 
-        // The folder that was opened while the run was busy is finished first, and its count is what
-        // the progress reports.
+        // 在运行期间打开的文件夹会先完成处理，进度报告的就是它的计数。
         Assert.Equal(0, await store.CountVideosWithoutMetadataAsync(FolderScope("b")));
         Assert.Equal([new MetadataIndexProgress(2, 2, 2)], finished);
     }
@@ -190,10 +189,10 @@ public sealed class MetadataIndexerTests
 
         await indexer.WaitForIdleAsync().WaitAsync(Timeout);
 
-        // The run was stopped, so the remaining videos are still pending.
+        // 运行已被停止，因此剩下的视频仍处于待处理状态。
         Assert.Equal(3, await store.CountVideosWithoutMetadataAsync(FolderScope(string.Empty)));
 
-        // A later request for the same folder reads them; nothing is lost by stopping.
+        // 之后对同一文件夹的请求会读取它们；停止不会丢失任何东西。
         indexer.Request(FolderScope(string.Empty));
         await indexer.WaitForIdleAsync().WaitAsync(Timeout);
 
@@ -220,7 +219,7 @@ public sealed class MetadataIndexerTests
 
         Assert.Equal(1, metadata.CallCount);
 
-        // The empty row records the attempt, so the file is not read again on every start.
+        // 空记录记下了这次尝试，因此每次启动时都不会再读取该文件。
         Assert.NotNull(await store.GetMetadataAsync(inserted[0].Id));
         Assert.Equal(0, await store.CountVideosWithoutMetadataAsync(FolderScope(string.Empty)));
 
@@ -244,8 +243,8 @@ public sealed class MetadataIndexerTests
 
         indexer.Request(FolderScope(string.Empty));
 
-        // The run has to end even though the video stays pending; a missing file must not make the
-        // indexer walk over the same record forever.
+        // 即使该视频仍处于待处理状态，本次运行也必须结束；缺失的文件绝不能让索引器
+        // 反复遍历同一条记录。
         await indexer.WaitForIdleAsync().WaitAsync(Timeout);
 
         Assert.Equal(0, metadata.CallCount);
@@ -309,7 +308,7 @@ public sealed class MetadataIndexerTests
         Assert.InRange(metadata.Duration!.Value.TotalSeconds, 0.9, 1.1);
         Assert.Equal(0, await store.CountVideosWithoutMetadataAsync(FolderScope(string.Empty)));
 
-        // The image sorts as zero, so the measured video comes after it.
+        // 图片按零参与排序，因此测出时长的视频排在它之后。
         var sorted = await store.QueryMediaAsync(new MediaQuery { SortField = MediaSortField.Duration });
         Assert.Equal(["photo.png", "clip.mp4"], sorted.Select(record => record.FileName));
     }
@@ -407,7 +406,7 @@ public sealed class MetadataIndexerTests
         }
     }
 
-    /// <summary>Holds the first analysis so that a test can stop or re-target the indexer while it runs.</summary>
+    /// <summary>阻塞第一次分析，以便测试在索引器运行期间停止它或改变目标。</summary>
     private sealed class BlockingMetadataService : IMetadataService
     {
         private readonly TaskCompletionSource _release =

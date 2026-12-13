@@ -17,7 +17,7 @@ public sealed class DuplicateScanRulesTests
         ],
         1_000);
 
-        // c (1.2 s away from the anchor) belongs to no group of its own, and d is alone as well.
+        // c（与锚点相差 1.2 s）不能自成一组，d 同样也是单独一个。
         var group = Assert.Single(groups);
         Assert.Equal(["a.mp4", "b.mp4"], group.Items.Select(item => item.Record.FileName));
         Assert.Equal(400, group.MaxDeltaMs);
@@ -26,7 +26,7 @@ public sealed class DuplicateScanRulesTests
     [Fact]
     public void DoesNotChainNeighboursIntoOneGroup()
     {
-        // Each neighbour is 0.9 s away from the previous one, but the last is 1.8 s from the anchor.
+        // 每个相邻项与前一个相差 0.9 s，但最后一个与锚点相差 1.8 s。
         var groups = DuplicateScanRules.GroupByDuration(
         [
             Candidate("a.mp4", 10_000),
@@ -208,7 +208,7 @@ public sealed class DuplicateScanRulesTests
 
         Assert.Equal(["a.mp4", "b.mp4", "c.mp4", "d.mp4"], needed.Select(entry => entry.Record.FileName));
 
-        // A narrower window covers only the pair that is 0.2 s apart.
+        // 更窄的容差窗口只覆盖相差 0.2 s 的那一对。
         var narrow = DuplicateScanRules.PicturesThatCouldBeCompared(entries, 250);
         Assert.Equal(["c.mp4", "d.mp4"], narrow.Select(entry => entry.Record.FileName));
     }
@@ -216,7 +216,7 @@ public sealed class DuplicateScanRulesTests
     [Fact]
     public void ALongGroupIsSplitIntoGroupsOfMatchingPictures()
     {
-        // Four videos of about the same length, but two pairs: two different clips, each duplicated.
+        // 四个时长相近的视频，但分成两对：两个不同的片段，各自重复了一次。
         var groups = DuplicateScanRules.Group(
         [
             Candidate("a1.mp4", 10_000, hash: 0UL),

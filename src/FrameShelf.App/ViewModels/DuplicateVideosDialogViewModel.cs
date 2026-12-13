@@ -10,21 +10,18 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// State of the "find suspected duplicate videos" window: scans the folder selected in the tree by the
-/// durations of its videos, shows the groups with their thumbnails and the preview player of the
-/// selected row, and lets the user mark copies for removal.
+/// 「查找疑似重复视频」窗口的状态：按文件夹树中选中文件夹内视频的时长查重，显示带缩略图的分组以及
+/// 选中行的预览播放器，并允许用户勾选要移除的副本。
 /// </summary>
 /// <remarks>
 /// <para>
-/// The scan itself runs in <see cref="IDuplicateScanService"/>; this view model only decides the scope
-/// (the selected folder, optionally with its subfolders) and the tolerance. Changing the tolerance
-/// re-groups the candidates the last scan returned, so the disk is not touched again; changing the
-/// scope needs a new scan because other videos may have to be measured.
+/// 查重本身由 <see cref="IDuplicateScanService"/> 执行；此视图模型只决定范围（选中的文件夹，可选
+/// 是否包含子文件夹）和容差。更改容差会对上次查重返回的候选重新分组，不会再次访问磁盘；更改范围则
+/// 需要重新查重，因为可能还有其他视频需要采集时长。
 /// </para>
 /// <para>
-/// The thumbnails come from the same <see cref="ThumbnailLoader"/> pipeline as the cards of the
-/// browser, so a thumbnail that was already shown there is served from the cache and no second,
-/// separate thumbnail is generated for the dialog.
+/// 缩略图与浏览区的卡片走同一条 <see cref="ThumbnailLoader"/> 流程，因此已经在浏览区显示过的缩略图
+/// 会直接从缓存提供，不会为弹窗另外生成一份缩略图。
 /// </para>
 /// </remarks>
 public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, IDisposable
@@ -46,20 +43,20 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     private bool _disposed;
     private bool _ready;
 
-    /// <summary>Groups the user merged by hand; they override the automatic grouping until dissolved.</summary>
+    /// <summary>用户手动合并的分组；在取消合并之前，它们优先于自动分组。</summary>
     private readonly List<ManualGroup> _manualGroups = [];
 
-    /// <summary>The row a Shift range starts from, the last one clicked without Ctrl.</summary>
+    /// <summary>Shift 范围选择的起始行，即最后一次不带 Ctrl 点击的行。</summary>
     private DuplicateItemViewModel? _selectionAnchor;
 
-    /// <summary>Creates the dialog state and starts the first scan.</summary>
-    /// <param name="library">The open library, used to resolve the paths of the videos.</param>
-    /// <param name="folder">Library-relative folder selected in the tree.</param>
-    /// <param name="store">Store of the open library.</param>
-    /// <param name="scan">The comparison itself.</param>
-    /// <param name="thumbnailService">Used by the thumbnails, which share the browser's cache.</param>
-    /// <param name="preview">The player panel of the right column; owned by this view model.</param>
-    /// <param name="libraryToken">Cancelled when the library is closed.</param>
+    /// <summary>创建弹窗状态并开始首次查重。</summary>
+    /// <param name="library">已打开的资源库，用于解析视频路径。</param>
+    /// <param name="folder">文件夹树中选中的、相对于资源库的文件夹。</param>
+    /// <param name="store">已打开资源库的存储。</param>
+    /// <param name="scan">执行比对的对象本身。</param>
+    /// <param name="thumbnailService">供缩略图使用，与浏览区共用缓存。</param>
+    /// <param name="preview">右栏的播放器面板；由此视图模型持有。</param>
+    /// <param name="libraryToken">资源库关闭时触发取消。</param>
     public DuplicateVideosDialogViewModel(
         Library library,
         string folder,
@@ -83,8 +80,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
         Preview = preview;
 
-        // The duplicate window compares copies; progress markers would only take room away from the
-        // player, so the preview hides that strip and does not read the marker table.
+        // 查重窗口用来比较副本；进度标记只会占用播放器的空间，所以预览会隐藏该条带，也不读取标记表。
         Preview.MarkerEditingEnabled = false;
         Preview.StatusRequested += OnPreviewStatus;
 
@@ -92,15 +88,15 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         _scanRun = ScanAsync();
     }
 
-    /// <summary>The player panel bound by the right column of the window.</summary>
+    /// <summary>窗口右栏绑定的播放器面板。</summary>
     public PreviewViewModel Preview { get; }
 
-    /// <summary>The groups of suspected duplicates, in length order.</summary>
+    /// <summary>疑似重复的分组，按时长排序。</summary>
     public ObservableCollection<DuplicateGroupViewModel> Groups { get; } = [];
 
     public IReadOnlyList<DuplicateToleranceOption> ToleranceOptions => DuplicateScanRules.ToleranceOptions;
 
-    /// <summary>Folder label shown in the header, for example <c>旅行\2024</c>.</summary>
+    /// <summary>头部显示的文件夹标签，例如 <c>旅行\2024</c>。</summary>
     public string FolderLabel => _folder.Length == 0 ? "资源库根目录" : _folder;
 
     public string ScopeText => IncludeSubfolders ? $"{FolderLabel}（含子文件夹）" : FolderLabel;
@@ -112,8 +108,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     private bool _includeSubfolders;
 
     /// <summary>
-    /// True when the thumbnails are compared on top of the lengths. Turning it off keeps the scan to
-    /// the durations — no thumbnail is generated — and the rows then say "画面未知".
+    /// 为 true 表示在时长之外还比对缩略图。关闭后查重只按时长进行，不生成缩略图，各行的画面状态
+    /// 显示为「画面未知」。
     /// </summary>
     [ObservableProperty]
     private bool _compareThumbnails = true;
@@ -121,7 +117,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     [ObservableProperty]
     private bool _isScanning;
 
-    /// <summary>Percent of the duration measuring that the window shows while it runs.</summary>
+    /// <summary>运行期间窗口显示的时长采集进度百分比。</summary>
     [ObservableProperty]
     private double _scanPercent;
 
@@ -131,22 +127,22 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     [ObservableProperty]
     private string _summaryText = "正在查找疑似重复的视频…";
 
-    /// <summary>Text shown in the middle of the list while there is nothing to display.</summary>
+    /// <summary>列表中没有内容可显示时，显示在列表中间的提示文字。</summary>
     [ObservableProperty]
     private string _emptyMessage = string.Empty;
 
-    /// <summary>Second line of the header: what was skipped and why.</summary>
+    /// <summary>头部第二行：哪些内容未参与比对及原因。</summary>
     [ObservableProperty]
     private string _detailText = string.Empty;
 
-    /// <summary>The row the preview shows, or null while there is none.</summary>
+    /// <summary>预览正在显示的行；没有时为 null。</summary>
     [ObservableProperty]
     private DuplicateItemViewModel? _currentItem;
 
-    /// <summary>Set when the window has to close; the result is in <see cref="Result"/>.</summary>
+    /// <summary>窗口需要关闭时设置；结果放在 <see cref="Result"/> 中。</summary>
     public DuplicateDialogResult? Result { get; private set; }
 
-    /// <summary>Raised when the view model wants the window to close.</summary>
+    /// <summary>视图模型请求关闭窗口时触发。</summary>
     public event Action? CloseRequested;
 
     public bool HasGroups => Groups.Count > 0;
@@ -155,7 +151,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
     public bool HasEmptyMessage => EmptyMessage.Length > 0;
 
-    /// <summary>True while the scan can still be stopped, which is only while one runs.</summary>
+    /// <summary>为 true 表示查重仍可停止，即只有在查重进行中才为 true。</summary>
     public bool CanCancelScan => IsScanning;
 
     public int SelectedCount => Groups.SelectMany(group => group.Items).Count(item => item.IsChecked);
@@ -173,23 +169,23 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
     public bool CanRevealCurrent => CurrentItem is not null;
 
-    /// <summary>Rows selected with Ctrl / Shift, the candidates of the next manual merge.</summary>
+    /// <summary>用 Ctrl / Shift 选中的行，即下一次手动合并的候选。</summary>
     public int SelectedRowCount => SelectedRows.Count;
 
     public string MergeHintText => SelectedRowCount == 0
         ? "Ctrl / Shift 点击可多选行，再点「合并所选」；合并后可用「设为保留」指定保留项"
         : $"已选 {SelectedRowCount} 行";
 
-    /// <summary>At least two rows are needed to build a group out of them.</summary>
+    /// <summary>至少需要两行才能合并成一个分组。</summary>
     public bool CanMergeSelection => !IsScanning && SelectedRowCount >= 2;
 
-    /// <summary>True when at least one selected row belongs to a hand-made group.</summary>
+    /// <summary>为 true 表示至少有一个选中行属于手动合并的分组。</summary>
     public bool CanDissolveSelection =>
         !IsScanning && Groups.Any(group => group.IsManual && group.Items.Any(item => item.IsSelected));
 
     /// <summary>
-    /// True when the row shown in the preview can become the kept copy of its hand-made group. Only
-    /// hand-made groups allow that: an automatic group keeps the largest file as its suggestion.
+    /// 为 true 表示预览中显示的行可以成为其手动分组的保留项。只有手动合并的分组允许这样做：自动
+    /// 分组以文件最大的那个作为建议保留项。
     /// </summary>
     public bool CanSetKeepCurrent =>
         !IsScanning
@@ -200,12 +196,12 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     private List<DuplicateItemViewModel> SelectedRows =>
         Groups.SelectMany(group => group.Items).Where(item => item.IsSelected).ToList();
 
-    /// <summary>Waits for the scan that was started when the dialog was created (used by tests).</summary>
+    /// <summary>等待弹窗创建时启动的那次查重（供测试使用）。</summary>
     public Task WaitForScanAsync() => _scanRun;
 
     /// <summary>
-    /// Loads the thumbnail of a row through the browser's thumbnail pipeline. Called when the row
-    /// becomes visible; a failure leaves the placeholder in place instead of failing the window.
+    /// 通过浏览区的缩略图流程加载某一行的缩略图。在该行可见时调用；失败时保留占位图，而不会让
+    /// 窗口出错。
     /// </summary>
     public async Task LoadThumbnailAsync(DuplicateItemViewModel item)
     {
@@ -224,11 +220,11 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         }
         catch (OperationCanceledException)
         {
-            // The window or the library was closed while the thumbnail was being produced.
+            // 缩略图生成期间窗口或资源库被关闭。
         }
     }
 
-    /// <summary>Makes a row the one the preview shows.</summary>
+    /// <summary>把某一行设为预览显示的行。</summary>
     public void SelectItem(DuplicateItemViewModel? item)
     {
         foreach (var candidate in Groups.SelectMany(group => group.Items))
@@ -250,7 +246,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         }
     }
 
-    /// <summary>Moves the preview to the previous or the next row and returns true when it moved.</summary>
+    /// <summary>把预览移到上一行或下一行，移动成功时返回 true。</summary>
     public bool MoveSelection(int delta)
     {
         var items = Groups.SelectMany(group => group.Items).ToList();
@@ -273,8 +269,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     }
 
     /// <summary>
-    /// Handles a click on a row: the preview always follows the clicked row, and Ctrl / Shift build
-    /// the multi-selection the manual merge works on, the same way the browser selects cards.
+    /// 处理行的点击：预览始终跟随被点击的行；Ctrl / Shift 用于构建手动合并所依据的多选，规则与
+    /// 浏览区选中卡片一致。
     /// </summary>
     public void HandleRowClick(DuplicateItemViewModel item, bool control, bool shift)
     {
@@ -330,7 +326,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         NotifySelectionState();
     }
 
-    /// <summary>Merges the selected rows into one hand-made group, regardless of their durations.</summary>
+    /// <summary>把选中的行合并成一个手动分组，不考虑它们的时长。</summary>
     [RelayCommand(CanExecute = nameof(CanMergeSelection))]
     private void MergeSelected()
     {
@@ -343,7 +339,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
         var ids = selected.Select(item => item.Id).Distinct().ToList();
 
-        // Extending an existing hand-made group keeps the copy the user already chose there.
+        // 扩展现有的手动分组时，保留用户此前在该分组中已选定的副本。
         var existing = _manualGroups.FirstOrDefault(group => ids.All(group.MediaIds.Contains));
         var previousKeep = existing?.KeepId;
 
@@ -369,7 +365,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             }
         }
 
-        // 0 means "no choice yet": the rebuild then proposes the largest file of the group.
+        // 0 表示「尚未选择」：重建分组时会建议组内文件最大的那个。
         target.KeepId = previousKeep is { } keep && ids.Contains(keep) ? keep : 0;
 
         RebuildGroups();
@@ -382,7 +378,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         NotifySelectionState();
     }
 
-    /// <summary>Dissolves every hand-made group that contains a selected row.</summary>
+    /// <summary>取消合并所有包含选中行的手动分组。</summary>
     [RelayCommand(CanExecute = nameof(CanDissolveSelection))]
     private void DissolveSelected()
     {
@@ -397,7 +393,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         NotifySelectionState();
     }
 
-    /// <summary>Makes the row shown in the preview the kept copy of its hand-made group.</summary>
+    /// <summary>把预览中显示的行设为它所属手动分组的保留项。</summary>
     [RelayCommand(CanExecute = nameof(CanSetKeepCurrent))]
     private void SetKeep()
     {
@@ -419,7 +415,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     {
         foreach (var item in Groups.SelectMany(group => group.Items))
         {
-            // A video without a matching picture has no copy to remove.
+            // 画面与其他视频都匹配不上的视频没有副本需要移除。
             item.IsChecked = !item.IsAlone && !item.IsSuggestedKeep;
         }
     }
@@ -463,7 +459,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         CloseRequested?.Invoke();
     }
 
-    /// <summary>Opens the row the preview shows with the program Windows uses for its file type.</summary>
+    /// <summary>用 Windows 中该文件类型的默认程序打开预览中显示的行。</summary>
     [RelayCommand(CanExecute = nameof(CanRevealCurrent))]
     private void OpenExternal()
     {
@@ -504,8 +500,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         _disposed = true;
         Preview.StatusRequested -= OnPreviewStatus;
 
-        // Only cancelled here: the scan owns the disposal of its token source, so releasing it from
-        // this thread cannot pull the token out from under a pending Task.Delay or metadata read.
+        // 这里只做取消：取消源的释放由查重自己负责，这样在此线程释放它，就不会在 Task.Delay 或
+        // 元数据读取挂起期间把令牌抽走。
         _scanCancellation?.Cancel();
         _scanCancellation = null;
 
@@ -524,8 +520,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         var cancellation = new CancellationTokenSource();
         var previous = Interlocked.Exchange(ref _scanCancellation, cancellation);
 
-        // A superseded scan is cancelled, not disposed: it disposes its own token source when it
-        // unwinds, which happens after any read it already started has finished.
+        // 被取代的查重只取消、不释放：它在退出时自行释放自己的取消源，而这一步发生在它已启动的
+        // 读取全部结束之后。
         previous?.Cancel();
 
         var generation = ++_scanGeneration;
@@ -539,8 +535,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         ScanText = "正在采集视频时长…";
         SummaryText = "正在采集视频时长，采集完成后自动开始比对。";
 
-        // A scan never shows the groups of an older one: the comparison only starts once every
-        // duration of the folder has been collected, so results must not stay on screen meanwhile.
+        // 一次查重绝不显示上一次查重的分组：比对要等文件夹里所有时长都采集完成后才开始，因此这期间
+        // 旧结果不能留在界面上。
         ClearResult();
         UpdateCommandStates();
 
@@ -560,8 +556,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
                 CompareThumbnails = CompareThumbnails
             };
 
-            // Progress is raised on the UI thread, but a scan that is already superseded must not
-            // paint its numbers over the one that replaced it.
+            // 进度在 UI 线程上触发，但已被取代的查重不能把自己的数字覆盖到取代它的那次查重上。
             var progress = new Progress<DuplicateScanProgress>(value =>
             {
                 if (generation == _scanGeneration && !_disposed)
@@ -593,8 +588,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         {
             if (generation == _scanGeneration)
             {
-                // Kept for UpdateEmptyState, which runs from the finally block as well; the header
-                // line shows it too, so a failed rescan over an older result is not silent.
+                // 保留给 UpdateEmptyState 使用（它在 finally 块中也会执行）；头部那行也会显示它，
+                // 这样在旧结果之上重新查重失败时不会悄无声息。
                 _scanError = exception.Message;
                 SummaryText = "查重失败。";
                 DetailText = $"查重失败：{exception.Message}";
@@ -645,15 +640,14 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             return;
         }
 
-        // Every duration and every available picture is known at this point; the comparison itself is
-        // a pure in-memory step.
+        // 此时所有时长和所有可用画面都已取得；比对本身是纯内存操作。
         ScanText = "正在比对时长…";
         ScanPercent = 100;
     }
 
     /// <summary>
-    /// Drops the result of a previous scan. The list is only filled after all durations of the folder
-    /// have been collected, so a running scan must not leave the groups of an older scan on screen.
+    /// 丢弃上一次查重的结果。列表要等文件夹里所有时长都采集完成后才会填充，因此正在进行的查重不能
+    /// 让上一次查重的分组留在界面上。
     /// </summary>
     private void ClearResult()
     {
@@ -677,11 +671,10 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     }
 
     /// <summary>
-    /// Rebuilds the groups from the candidates of the last scan and the hand-made groups. Called after
-    /// a scan finished, whenever the tolerance changes, and after every manual merge; only the last
-    /// case needs the disk-free regrouping.
+    /// 根据上次查重的候选和手动分组重建分组。在查重结束后、容差变化时以及每次手动合并后调用；
+    /// 只有最后一种情况才需要这种不访问磁盘的重新分组。
     /// </summary>
-    /// <param name="selectId">Row to show in the preview afterwards, or null for the first row.</param>
+    /// <param name="selectId">重建后在预览中显示的行；为 null 时显示第一行。</param>
     private void RebuildGroups(long? selectId = null)
     {
         foreach (var item in Groups.SelectMany(group => group.Items))
@@ -689,9 +682,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             item.PropertyChanged -= OnItemPropertyChanged;
         }
 
-        // When the pictures were compared, the length groups are split by picture: two different
-        // clips with the same length become two groups, and a clip that matches nothing is listed
-        // alone so it does not disappear from the result. Hand-made groups override all of that.
+        // 比对过画面时，时长分组会按画面拆分：两个时长相同但内容不同的片段会变成两个分组，匹配不上
+        // 任何画面的片段会单独列出，以免从结果中消失。手动分组优先于以上所有规则。
         var picturesCompared = _result?.ComparedThumbnails ?? CompareThumbnails;
         var automaticGroups = DuplicateScanRules.Group(
             _candidates,
@@ -731,10 +723,9 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     }
 
     /// <summary>
-    /// Puts the hand-made groups in front of the automatic ones and removes their members from the
-    /// automatic groups they came from. Ids that are no longer part of the scan (the folder changed)
-    /// are dropped, and a group that falls below two members disappears. The kept copy of a hand-made
-    /// group is the one the user chose, or the largest file when nothing was chosen yet.
+    /// 把手动分组排在自动分组之前，并把它们的成员从原属的自动分组中移除。已不属于本次查重的 id
+    /// （文件夹变了）会被丢弃，成员少于两个的分组会消失。手动分组的保留项是用户选择的那一个；尚未
+    /// 选择时为文件最大的那个。
     /// </summary>
     private List<DuplicateGroup> ApplyManualGroups(IReadOnlyList<DuplicateGroup> automaticGroups)
     {
@@ -804,10 +795,10 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
                 continue;
             }
 
-            // The group lost members to a hand-made group: re-pick its kept copy among the rest.
+            // 该分组有成员被手动分组取走：在剩余成员中重新挑选保留项。
             if (remaining.Count == 1)
             {
-                // A single leftover has no copy left in its group, so it is not a "keep" candidate.
+                // 只剩一个成员时，组内已没有与它对应的副本，因此它不能作为保留项。
                 remaining[0].IsSuggestedKeep = false;
 
                 groups.Add(new DuplicateGroup
@@ -944,7 +935,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         NotifySelectionState();
     }
 
-    /// <summary>Refreshes the texts and the availability of the manual grouping commands.</summary>
+    /// <summary>刷新手动分组相关命令的文字与可用状态。</summary>
     private void NotifySelectionState()
     {
         OnPropertyChanged(nameof(SelectedRowCount));
@@ -968,8 +959,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
     private void OnPreviewStatus(string message)
     {
-        // The status bar of the main window is behind the modal dialog and cannot be seen while it is
-        // open, so messages of the player (for example a failed seek) are dropped here.
+        // 主窗口的状态栏被模态弹窗挡住，弹窗打开期间看不到，所以播放器的消息（例如跳转失败）在这里
+        // 直接丢弃。
         _ = message;
     }
 
@@ -980,7 +971,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             return;
         }
 
-        // The durations are already known: only the grouping changes, so the disk stays idle.
+        // 时长已经采集过了：只有分组需要改变，因此不访问磁盘。
         RebuildGroups();
         UpdateSummary();
     }
@@ -994,7 +985,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             return;
         }
 
-        // Another set of videos may take part, including ones whose duration was never read.
+        // 参与的视频集合可能变化，也包括那些从未采集过时长的视频。
         _scanRun = ScanAsync();
     }
 
@@ -1005,8 +996,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
             return;
         }
 
-        // The pictures have to be hashed (or not) for every candidate, so the scan runs again. The
-        // durations are already stored, which keeps this pass to the thumbnails.
+        // 每个候选的画面都需要（或不再需要）计算指纹，因此要重新查重。时长已经存下来了，所以这一遍
+        // 只处理缩略图。
         _scanRun = ScanAsync();
     }
 
@@ -1018,12 +1009,12 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         UpdateEmptyState();
     }
 
-    /// <summary>A group the user merged by hand, kept by media id so it survives a rescan.</summary>
+    /// <summary>用户手动合并的分组，按媒体 id 保存，以便在重新查重后仍然存在。</summary>
     private sealed class ManualGroup
     {
         public List<long> MediaIds { get; } = [];
 
-        /// <summary>Id of the copy to keep; 0 means "not chosen yet", the rebuild proposes one.</summary>
+        /// <summary>要保留的副本 id；0 表示「尚未选择」，重建分组时会给出建议。</summary>
         public long KeepId { get; set; }
     }
 }

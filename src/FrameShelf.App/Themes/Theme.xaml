@@ -2,14 +2,14 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:converters="clr-namespace:FrameShelf.App.Converters">
 
-  <!-- Converters -->
+  <!-- 转换器 -->
   <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
   <converters:InverseBooleanToVisibilityConverter x:Key="InverseBoolToVisibility" />
   <converters:InverseBooleanConverter x:Key="InverseBool" />
   <converters:NullToVisibilityConverter x:Key="NullToVisibility" />
   <converters:StringToVisibilityConverter x:Key="StringToVisibility" />
 
-  <!-- Palette -->
+  <!-- 调色板 -->
   <SolidColorBrush x:Key="AppBackgroundBrush" Color="#0F1115" />
   <SolidColorBrush x:Key="SurfaceBrush" Color="#171A21" />
   <SolidColorBrush x:Key="SurfaceAltBrush" Color="#1E222B" />
@@ -27,7 +27,7 @@
   <SolidColorBrush x:Key="StarBrush" Color="#E8B34B" />
   <SolidColorBrush x:Key="BadgeBrush" Color="#B3212731" />
 
-  <!-- Text styles -->
+  <!-- 文本样式 -->
   <Style TargetType="TextBlock">
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
@@ -60,7 +60,7 @@
     <Setter Property="Margin" Value="12,10,12,8" />
   </Style>
 
-  <!-- Buttons -->
+  <!-- 按钮 -->
   <Style x:Key="ToolbarButtonStyle" TargetType="Button">
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="{StaticResource SurfaceAltBrush}" />
@@ -165,7 +165,7 @@
     <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
   </Style>
 
-  <!-- Collapsible section header used by the tag manager and the tag picker. Checked = expanded. -->
+  <!-- 标签管理与标签选择框使用的可折叠分组标题。勾选即展开。 -->
   <Style x:Key="GroupHeaderToggleStyle" TargetType="ToggleButton">
     <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
     <Setter Property="Background" Value="Transparent" />
@@ -260,7 +260,7 @@
     </Setter>
   </Style>
 
-  <!-- Inputs -->
+  <!-- 输入控件 -->
   <Style TargetType="TextBox">
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="{StaticResource SurfaceAltBrush}" />
@@ -299,8 +299,8 @@
     </Setter>
   </Style>
 
-  <!-- Multiline input (the rating note): the content host stretches so that text starts at the
-       top of the box instead of being centered in it. -->
+  <!-- 多行输入框（评分备注）：内容宿主会拉伸，使文字从输入框顶部开始，
+       而不是在框内垂直居中。 -->
   <Style x:Key="NoteTextBoxStyle"
          TargetType="TextBox"
          BasedOn="{StaticResource {x:Type TextBox}}">
@@ -555,7 +555,7 @@
     </Setter>
   </Style>
 
-  <!-- Slider -->
+  <!-- 滑块 -->
   <Style x:Key="SliderThumbStyle" TargetType="Thumb">
     <Setter Property="Width" Value="14" />
     <Setter Property="Height" Value="14" />
@@ -624,7 +624,7 @@
     </Setter>
   </Style>
 
-  <!-- Splitters -->
+  <!-- 分隔条 -->
   <Style TargetType="GridSplitter">
     <Setter Property="Background" Value="{StaticResource BorderBrush}" />
     <Setter Property="ShowsPreview" Value="False" />
@@ -648,7 +648,7 @@
     </Setter>
   </Style>
 
-  <!-- Scroll bars -->
+  <!-- 滚动条 -->
   <Style TargetType="ScrollBar">
     <Setter Property="Width" Value="10" />
     <Setter Property="Background" Value="Transparent" />
@@ -705,7 +705,7 @@
     </Style.Triggers>
   </Style>
 
-  <!-- List boxes -->
+  <!-- 列表框 -->
   <Style TargetType="ListBox">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -741,7 +741,7 @@
     </Setter>
   </Style>
 
-  <!-- Tree view -->
+  <!-- 树视图 -->
   <Style x:Key="TreeExpanderStyle" TargetType="ToggleButton">
     <Setter Property="Focusable" Value="False" />
     <Setter Property="Width" Value="16" />
@@ -801,11 +801,10 @@
                 <ToggleButton x:Name="Expander"
                               Style="{StaticResource TreeExpanderStyle}"
                               IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-                <!-- PART_Header tells TreeViewItem which element is the row: focusing an item
-                     (a click does) makes WPF bring it into view, and TreeViewItem hands that
-                     request to its header. Without the name the request covers the whole item -
-                     header plus every expanded child - and the tree scrolls the clicked folder
-                     to the top of the viewport. -->
+                <!-- PART_Header 告诉 TreeViewItem 哪一个是行元素：当某一项获得焦点时
+                     （点击即会触发），WPF 会把它滚动到可见区域，而 TreeViewItem 会把这个
+                     请求交给它的标题部分。若没有该名称，请求会覆盖整个项（标题加上所有
+                     已展开的子项），文件夹树就会把被点击的文件夹滚动到视口顶部。 -->
                 <ContentPresenter x:Name="PART_Header"
                                   Grid.Column="1"
                                   ContentSource="Header"
@@ -840,16 +839,16 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ProgressBar">
-          <!-- ClipToBounds: the indeterminate sweep is a narrow bar travelling across the track and
-               must disappear at both ends instead of painting outside it. -->
+          <!-- ClipToBounds：不确定进度的扫光是一条横穿轨道的窄条，必须在两端消失，
+               而不能绘制到轨道之外。 -->
           <Grid x:Name="PART_Track" ClipToBounds="True">
             <Border Background="{TemplateBinding Background}" CornerRadius="3" />
             <Border x:Name="PART_Indicator"
                     HorizontalAlignment="Left"
                     Background="{TemplateBinding Foreground}"
                     CornerRadius="3" />
-            <!-- A progress without a known end: a short glow that keeps moving, which reads as
-                 "working" where an empty bar would look stuck. -->
+            <!-- 没有确定终点的进度：一小段持续移动的光条，用来传达「正在工作」，
+                 而空进度条会让人以为卡住了。 -->
             <Border x:Name="PART_Indeterminate"
                     Width="34"
                     HorizontalAlignment="Left"
@@ -908,7 +907,7 @@
     </Setter>
   </Style>
 
-  <!-- Context menus (folder tree, tag manager): the default light theme is unreadable on the dark UI. -->
+  <!-- 右键菜单（文件夹树、标签管理）：默认的浅色主题在深色界面上无法辨认。 -->
   <Style TargetType="ContextMenu">
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="{StaticResource SurfaceAltBrush}" />
@@ -930,7 +929,7 @@
     </Setter>
   </Style>
 
-  <!-- Keyed so that generated submenu items (ItemContainerStyle) can keep the dark template. -->
+  <!-- 设置 x:Key，使生成的子菜单项（ItemContainerStyle）也能沿用深色模板。 -->
   <Style x:Key="MenuItemStyle" TargetType="MenuItem">
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     <Setter Property="FontSize" Value="12" />

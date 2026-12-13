@@ -77,7 +77,7 @@ public partial class PreviewView : UserControl
         }
     }
 
-    /// <summary>Draws one dot per progress marker on top of the seek bar.</summary>
+    /// <summary>在进度条上方为每个进度标记绘制一个圆点。</summary>
     private void RebuildMarkerLayer()
     {
         MarkerLayer.Children.Clear();
@@ -104,7 +104,7 @@ public partial class PreviewView : UserControl
 
         if (MarkerLayer.ActualWidth <= 0)
         {
-            // The layer is only measured once the panel is laid out; SizeChanged rebuilds it then.
+            // 该层只有在面板完成布局后才会被测量；届时 SizeChanged 会重建它。
             return;
         }
 
@@ -136,7 +136,7 @@ public partial class PreviewView : UserControl
         }
     }
 
-    /// <summary>Returns the horizontal range of the seek bar between the centres of both track ends.</summary>
+    /// <summary>返回进度条两端圆心之间的水平范围。</summary>
     private (double Start, double Width) GetTrackRange()
     {
         SeekSlider.ApplyTemplate();
@@ -156,7 +156,7 @@ public partial class PreviewView : UserControl
         }
         catch (InvalidOperationException)
         {
-            // The template is not in the visual tree yet; the track starts at the slider's left edge.
+            // 模板尚未进入可视化树；此时轨道从滑块左边缘开始。
         }
 
         return (start, Math.Max(0, track.ActualWidth - thumbWidth));
@@ -172,19 +172,18 @@ public partial class PreviewView : UserControl
     }
 
     /// <summary>
-    /// Hands the keyboard focus back to the panel after the speed drop-down closes. The selector is
-    /// deliberately not focusable (it must not keep the arrow keys from scrubbing), so WPF otherwise
-    /// leaves the focus on the closed drop-down item and the arrow and bracket keys stop working
-    /// until the user clicks somewhere. The restore is deferred because the drop-down hands the
-    /// focus to its item while closing, and it only takes over when no real control owns the focus.
+    /// 倍速下拉框关闭后把键盘焦点交回面板。该选择器刻意不可获得焦点（否则它会拦住方向键，
+    /// 使其无法拖动进度），于是 WPF 会把焦点留在已关闭的下拉项上，方向键和方括号键会一直失效，
+    /// 直到用户点击别处。恢复焦点的操作是延迟执行的，因为下拉框在关闭过程中会把焦点交给它的项；
+    /// 并且只有当没有任何真实控件持有焦点时才会接管。
     /// </summary>
     private void PlaybackRateBox_DropDownClosed(object sender, EventArgs e) =>
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(TakeFocusAfterPlaybackRate));
 
     private void TakeFocusAfterPlaybackRate()
     {
-        // The window and the closed drop-down item are where the focus ends up when nobody else
-        // claimed it; any other control is a real target that must keep its focus.
+        // 当没有别处认领焦点时，焦点最终会落在窗口或已关闭的下拉项上；
+        // 其他任何控件都是真实的目标，必须保留自己的焦点。
         if (Keyboard.FocusedElement is UIElement current
             && current is not ComboBoxItem
             && current is not Window)
@@ -330,11 +329,11 @@ public partial class PreviewView : UserControl
             || track.Thumb is not Thumb thumb
             || thumb.IsMouseOver)
         {
-            // No track to measure, or the thumb itself was pressed: the default drag applies.
+            // 没有可测量的轨道，或者按下的正是滑块本身：此时采用默认的拖动行为。
             return;
         }
 
-        // A click anywhere on the track jumps to that position; the thumb then keeps dragging from there.
+        // 点击轨道上的任意位置都会跳到该位置；随后滑块会从那里继续拖动。
         var value = track.ValueFromPoint(e.GetPosition(track));
 
         SeekSlider.Value = value;

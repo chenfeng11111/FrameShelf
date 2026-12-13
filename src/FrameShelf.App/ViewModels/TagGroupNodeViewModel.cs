@@ -5,12 +5,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One section of the tag manager: a tag group, or the "未分组" section for tags without a group.
-/// The section header can be collapsed; the manager keeps that state while the list is rebuilt.
+/// 标签管理器中的一个分区：一个标签分组，或用于无分组标签的「未分组」分区。
+/// 分区标题栏可以折叠；列表重建时管理器会保留该状态。
 /// </summary>
 public partial class TagGroupNodeViewModel : ObservableObject
 {
-    /// <summary>Creates a section. A null <paramref name="id"/> is the "未分组" section.</summary>
+    /// <summary>创建一个分区。<paramref name="id"/> 为 null 时即「未分组」分区。</summary>
     public TagGroupNodeViewModel(long? id, string name, bool showHeader, bool isExpanded = true)
     {
         Id = id;
@@ -19,23 +19,23 @@ public partial class TagGroupNodeViewModel : ObservableObject
         _isExpanded = isExpanded;
     }
 
-    /// <summary>Group id, or null for the "未分组" section.</summary>
+    /// <summary>分组 ID；「未分组」分区为 null。</summary>
     public long? Id { get; }
 
     public string Name { get; }
 
     /// <summary>
-    /// False only when the library has no groups at all: the single section is then shown as a plain
-    /// list, without a header.
+    /// 仅当资源库中完全没有分组时为 false：此时唯一的那个分区会作为普通列表显示，
+    /// 不带标题栏。
     /// </summary>
     public bool ShowHeader { get; }
 
     public bool IsUngrouped => Id is null;
 
-    /// <summary>False for "未分组", which cannot be renamed or deleted.</summary>
+    /// <summary>「未分组」为 false，它不能重命名或删除。</summary>
     public bool CanManage => Id is not null;
 
-    /// <summary>Identity used to remember the collapsed state; includes the "未分组" section.</summary>
+    /// <summary>用于记住折叠状态的标识；包含「未分组」分区。</summary>
     public long Key => Id ?? TagGroupRules.UngroupedKey;
 
     public string HeaderText => $"{Name}（{Tags.Count}）";

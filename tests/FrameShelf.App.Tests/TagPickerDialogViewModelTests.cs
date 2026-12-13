@@ -193,7 +193,7 @@ public sealed class TagPickerDialogViewModelTests
         Assert.Equal(["Mono"], dialog.Groups[1].Items.Select(item => item.Name));
         Assert.Equal(["Misc"], dialog.Groups[2].Items.Select(item => item.Name));
 
-        // The flat list keeps every visible tag, which the dialog uses to count the selection.
+        // 扁平列表保留所有可见标签，弹窗用它来统计选中数量。
         Assert.Equal(4, dialog.Items.Count);
     }
 

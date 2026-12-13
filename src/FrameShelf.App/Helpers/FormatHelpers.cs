@@ -2,10 +2,10 @@ using System.Globalization;
 
 namespace FrameShelf.App.Helpers;
 
-/// <summary>Formatting helpers shared by the media cards and the detail panel.</summary>
+/// <summary>媒体卡片和详情面板共用的格式化辅助方法。</summary>
 public static class FormatHelpers
 {
-    /// <summary>Formats a byte count with binary units, for example <c>12.4 MB</c>.</summary>
+    /// <summary>按二进制单位格式化字节数，例如 <c>12.4 MB</c>。</summary>
     public static string FormatSize(long bytes)
     {
         if (bytes < 0)
@@ -28,7 +28,7 @@ public static class FormatHelpers
             : string.Create(CultureInfo.InvariantCulture, $"{value:0.#} {units[unit]}");
     }
 
-    /// <summary>Formats a duration as <c>hh:mm:ss</c> or <c>mm:ss</c> for short clips.</summary>
+    /// <summary>把时长格式化为 <c>hh:mm:ss</c>，较短的片段用 <c>mm:ss</c>。</summary>
     public static string FormatDuration(TimeSpan duration)
     {
         if (duration < TimeSpan.Zero)
@@ -45,7 +45,7 @@ public static class FormatHelpers
                 $"{duration.Minutes:00}:{duration.Seconds:00}");
     }
 
-    /// <summary>Formats a bit rate given in bits per second.</summary>
+    /// <summary>格式化以每秒比特数给出的码率。</summary>
     public static string FormatBitrate(long? bitsPerSecond)
     {
         if (bitsPerSecond is not { } bitrate || bitrate <= 0)
@@ -61,25 +61,25 @@ public static class FormatHelpers
         return string.Create(CultureInfo.InvariantCulture, $"{bitrate / 1_000.0:0.#} kbps");
     }
 
-    /// <summary>Formats a frame rate with up to two decimals.</summary>
+    /// <summary>格式化帧率，最多保留两位小数。</summary>
     public static string FormatFrameRate(double? framesPerSecond) =>
         framesPerSecond is not { } frameRate || frameRate <= 0
             ? "—"
             : string.Create(CultureInfo.InvariantCulture, $"{frameRate:0.##} fps");
 
-    /// <summary>Formats a resolution, or returns an em dash when either side is unknown.</summary>
+    /// <summary>格式化分辨率；只要有一边未知就返回破折号。</summary>
     public static string FormatResolution(int? width, int? height) =>
         width is > 0 && height is > 0
             ? string.Create(CultureInfo.InvariantCulture, $"{width} × {height}")
             : "—";
 
-    /// <summary>Formats a local timestamp used in cards and the detail panel.</summary>
+    /// <summary>格式化卡片和详情面板中使用的本地时间戳。</summary>
     public static string FormatTimestamp(DateTimeOffset value) =>
         value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Formats a playback position given in milliseconds as <c>mm:ss</c>, or <c>h:mm:ss</c> for
-    /// media longer than an hour. Negative values (an unknown position) become <c>00:00</c>.
+    /// 把以毫秒给出的播放位置格式化为 <c>mm:ss</c>，时长超过一小时的媒体用 <c>h:mm:ss</c>。
+    /// 负值（未知位置）会显示为 <c>00:00</c>。
     /// </summary>
     public static string FormatTime(long milliseconds)
     {

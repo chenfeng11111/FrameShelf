@@ -3,12 +3,12 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One tag chip in the detail panel. A chip is partial when only some of the selected media items
-/// carry the tag; removing it removes the tag from every selected item.
+/// 详情面板中的一个标签块。当只有部分选中媒体项带有该标签时，该标签块即为部分状态；
+/// 移除它会从所有选中项上移除该标签。
 /// </summary>
 public sealed class TagAssignmentViewModel
 {
-    /// <summary>Creates a chip for a tag of the current selection.</summary>
+    /// <summary>为当前选中项的一个标签创建标签块。</summary>
     public TagAssignmentViewModel(Tag tag, bool isPartial)
     {
         Tag = tag ?? throw new ArgumentNullException(nameof(tag));
@@ -21,10 +21,10 @@ public sealed class TagAssignmentViewModel
 
     public string Name => Tag.Name;
 
-    /// <summary>True when only some of the selected media items carry the tag.</summary>
+    /// <summary>当只有部分选中媒体项带有该标签时为 true。</summary>
     public bool IsPartial { get; }
 
-    /// <summary>Chip text; partial assignments are marked so batch edits are predictable.</summary>
+    /// <summary>标签块文本；部分分配会被标记，使批量编辑的结果可预期。</summary>
     public string DisplayName => IsPartial ? $"{Name}（部分）" : Name;
 
     public string ToolTip => IsPartial

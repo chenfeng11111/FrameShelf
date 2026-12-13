@@ -9,9 +9,8 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// One video of a suspected duplicate group: the row of the duplicate dialog, with the length it was
-/// matched by, its file size, the thumbnail the browser shows for it as well, and how much its picture
-/// agrees with the copy the dialog suggests keeping.
+/// 疑似重复分组中的一个视频：即查重弹窗中的一行，包含它据以匹配的时长、文件大小、浏览区同样会显示
+/// 的缩略图，以及它的画面与弹窗建议保留的那份副本的相似程度。
 /// </summary>
 public sealed partial class DuplicateItemViewModel : ObservableObject
 {
@@ -21,10 +20,9 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
     private readonly bool _isManualGroup;
 
     /// <summary>
-    /// Creates the row of a candidate. <paramref name="keep"/> is the member of its picture cluster
-    /// the dialog suggests keeping, or null when the candidate matched no other picture and is listed
-    /// on its own. <paramref name="isManualGroup"/> marks a group the user merged by hand: its copies
-    /// are checked even when their covers differ, because the user already decided they are copies.
+    /// 创建一个候选视频的行。<paramref name="keep"/> 是弹窗在它所属画面簇中建议保留的成员；如果该
+    /// 候选与其他任何画面都对不上、需要单独列出，则为 null。<paramref name="isManualGroup"/> 表示该
+    /// 分组是用户手动合并的：即使封面不同，其副本也会被勾选，因为用户已经认定它们是副本。
     /// </summary>
     public DuplicateItemViewModel(
         DuplicateCandidate candidate,
@@ -43,12 +41,10 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
             ImageSimilarityPercent = ThumbnailFingerprint.SimilarityPercent(hash, keepHash);
         }
 
-        // Everything but the suggested copy starts checked, unless the pictures clearly differ: two
-        // videos of the same length that show something else are exactly the false positive the
-        // visual comparison is meant to keep out of the removal set. Without a picture to judge, the
-        // duration-only behaviour is kept. A candidate that matches no other picture is never
-        // checked: there is no copy to remove. A hand-made group is the user's decision, so its
-        // copies stay checked even when their covers differ.
+        // 除建议保留的副本外，其余都默认勾选，除非画面明显不同：两个时长相同但内容不同的视频，正是
+        // 画面比对要排除在待移除集合之外的误报。没有画面可判断时，沿用只看时长的行为。与其他画面都
+        // 对不上的候选永远不勾选：没有副本需要移除。手动合并的分组是用户的决定，所以即使封面不同，
+        // 其副本仍保持勾选。
         _isChecked = !isAlone
             && !candidate.IsSuggestedKeep
             && (isManualGroup || !IsVisuallyDifferent);
@@ -60,14 +56,14 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 
     public string FileName => Record.FileName;
 
-    /// <summary>Folder inside the library, or the original location of an external reference.</summary>
+    /// <summary>资源库内的文件夹；对于外部引用，则是其原始位置。</summary>
     public string FolderText => Record.LocationKind == MediaLocationKind.Referenced
         ? $"外部引用 · {Record.Folder}"
         : Record.Folder.Length == 0 ? "资源库根目录" : Record.Folder;
 
     public string SizeText => FormatHelpers.FormatSize(Record.SizeBytes);
 
-    /// <summary>Length with a tenth of a second, because the members of a group differ that little.</summary>
+    /// <summary>精确到 0.1 秒的时长，因为同一分组内成员的差异就有这么小。</summary>
     public string DurationText
     {
         get
@@ -84,34 +80,33 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 
     public bool IsSuggestedKeep => _candidate.IsSuggestedKeep;
 
-    /// <summary>True when this video matched no other picture and is listed on its own.</summary>
+    /// <summary>为 true 表示该视频的画面与其他视频都对不上，因此单独列出。</summary>
     public bool IsAlone => _isAlone;
 
     public string SuggestedText => IsSuggestedKeep ? "建议保留" : string.Empty;
 
     /// <summary>
-    /// How much this thumbnail agrees with the thumbnail of the suggested copy, or null when one of
-    /// the two has no picture to compare.
+    /// 该缩略图与建议保留的那份副本的缩略图的相似百分比；两者中有一个没有可比对的画面时为 null。
     /// </summary>
     public int? ImageSimilarityPercent { get; }
 
-    /// <summary>True when both pictures are known and they show the same frame.</summary>
+    /// <summary>为 true 表示两张画面都已知，且是同一帧。</summary>
     public bool IsImageSimilar =>
         ImageSimilarityPercent is { } percent
         && percent >= ThumbnailFingerprint.SimilarityThresholdPercent;
 
-    /// <summary>True when both pictures are known and they clearly differ.</summary>
+    /// <summary>为 true 表示两张画面都已知，且明显不同。</summary>
     public bool IsVisuallyDifferent =>
         ImageSimilarityPercent is { } percent
         && percent < ThumbnailFingerprint.SimilarityThresholdPercent;
 
     /// <summary>
-    /// Whether the red "picture differs" badge is shown. A hand-made group hides it: the user merged
-    /// those videos knowing that their covers do not match.
+    /// 是否显示红色的「画面不同」标记。手动合并的分组不显示：用户合并这些视频时已经知道它们的封面
+    /// 并不一致。
     /// </summary>
     public bool ShowVisuallyDifferentBadge => !_isManualGroup && IsVisuallyDifferent;
 
-    /// <summary>Line shown for the picture of a copy; the suggested copy itself is the reference.</summary>
+    /// <summary>副本画面的说明文字；建议保留的副本本身作为参照。</summary>
     public string ImageSimilarityText
     {
         get
@@ -138,7 +133,7 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
         }
     }
 
-    /// <summary>How this file compares with the copy the dialog suggests keeping.</summary>
+    /// <summary>该文件与弹窗建议保留的副本相比的大小关系。</summary>
     public string RelativeSizeText
     {
         get
@@ -171,22 +166,22 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 
     public string Extension => Path.GetExtension(FileName).TrimStart('.').ToUpperInvariant();
 
-    /// <summary>Thumbnail of the browser, loaded on demand when the row becomes visible.</summary>
+    /// <summary>浏览区的缩略图，在该行可见时按需加载。</summary>
     [ObservableProperty]
     private ImageSource? _thumbnail;
 
-    /// <summary>True once the row asked for its thumbnail, so a scroll does not ask twice.</summary>
+    /// <summary>该行请求过缩略图后为 true，避免滚动时重复请求。</summary>
     public bool ThumbnailRequested { get; set; }
 
-    /// <summary>True while this is checked for removal.</summary>
+    /// <summary>为 true 表示该项已勾选，将被移出资源库。</summary>
     [ObservableProperty]
     private bool _isChecked;
 
-    /// <summary>True for the row the preview panel currently shows.</summary>
+    /// <summary>为 true 表示这是预览面板当前显示的行。</summary>
     [ObservableProperty]
     private bool _isCurrent;
 
-    /// <summary>True while the row is part of the multi-selection used to merge groups by hand.</summary>
+    /// <summary>为 true 表示该行属于用于手动合并分组的多选。</summary>
     [ObservableProperty]
     private bool _isSelected;
 

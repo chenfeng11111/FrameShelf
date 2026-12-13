@@ -19,7 +19,7 @@ public sealed class ThumbnailGeneratorTests
 
         if (format == "bmp")
         {
-            // Skia decodes BMP files but cannot encode them, so the fixture is written by hand.
+            // Skia 能解码 BMP 文件但无法编码，因此这个测试文件是手动写出的。
             WriteBmp(source, width, height);
         }
         else
@@ -41,7 +41,7 @@ public sealed class ThumbnailGeneratorTests
         Assert.NotNull(thumbnail);
         Assert.True(thumbnail.Width <= 480 && thumbnail.Height <= 480);
 
-        // Large pictures fill the box on their long side; small ones are never enlarged.
+        // 大图会按长边填满缩略图范围；小图永远不会被放大。
         Assert.Equal(Math.Min(480, Math.Max(width, height)), Math.Max(thumbnail.Width, thumbnail.Height));
     }
 
@@ -84,7 +84,7 @@ public sealed class ThumbnailGeneratorTests
         data.SaveTo(stream);
     }
 
-    /// <summary>Writes an uncompressed 24-bit BMP with bottom-up rows.</summary>
+    /// <summary>写一个未压缩的 24 位 BMP，行序为自下而上。</summary>
     private static void WriteBmp(string path, int width, int height)
     {
         var rowSize = ((width * 3) + 3) / 4 * 4;

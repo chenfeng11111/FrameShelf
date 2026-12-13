@@ -1,10 +1,10 @@
 using System.Windows;
 
 [assembly:ThemeInfo(
-    ResourceDictionaryLocation.None,            //where theme specific resource dictionaries are located
-                                                //(used if a resource is not found in the page,
-                                                // or application resource dictionaries)
-    ResourceDictionaryLocation.SourceAssembly   //where the generic resource dictionary is located
-                                                //(used if a resource is not found in the page,
-                                                // app, or any theme specific resource dictionaries)
+    ResourceDictionaryLocation.None,            // 主题专用资源字典的存放位置
+                                                // （当页面中找不到该资源，
+                                                // 或应用程序资源字典中也找不到时使用）
+    ResourceDictionaryLocation.SourceAssembly   // 通用资源字典的存放位置
+                                                // （当页面中找不到该资源，
+                                                // 或应用程序、任意主题专用资源字典中也找不到时使用）
 )]

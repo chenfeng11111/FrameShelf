@@ -15,7 +15,7 @@
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <!-- Header: the group button only organizes the tag dictionary -->
+    <!-- 头部：分组按钮只用于整理标签字典 -->
     <Grid Grid.Row="0" Margin="12,10,10,8">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
@@ -64,7 +64,7 @@
               Style="{StaticResource AccentButtonStyle}" />
     </Grid>
 
-    <!-- New tags go into the selected group; hidden while the library has no groups yet -->
+    <!-- 新标签会放入所选分组；资源库还没有分组时隐藏 -->
     <Grid Grid.Row="2" Margin="10,0,10,8" Visibility="{Binding HasGroups, Converter={StaticResource BoolToVisibility}}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto" />
@@ -99,7 +99,7 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="{x:Type vm:TagGroupNodeViewModel}">
               <StackPanel Margin="0,0,0,4">
-                <!-- Group header: click the name to collapse or expand -->
+                <!-- 分组标题：点击名称可折叠或展开 -->
                 <Grid Margin="0,2,0,1"
                       ContextMenuService.IsEnabled="{Binding CanManage}"
                       Visibility="{Binding ShowHeader, Converter={StaticResource BoolToVisibility}}">
@@ -145,7 +145,7 @@
                               Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisibility}}">
                   <ItemsControl.Style>
                     <Style TargetType="ItemsControl">
-                      <!-- Tags are indented below a group header, and keep a small inset when the list is flat. -->
+                      <!-- 标签在分组标题下缩进显示，列表为平铺结构时保留一个小内缩。 -->
                       <Setter Property="Margin" Value="10,0,0,0" />
                       <Style.Triggers>
                         <DataTrigger Binding="{Binding ShowHeader}" Value="True">

@@ -3,7 +3,7 @@ using System.IO;
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// A single image or video discovered in the selected folder.
+/// 在所选文件夹中发现的一个图片或视频。
 /// </summary>
 public sealed class MediaItem
 {

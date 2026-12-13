@@ -5,8 +5,8 @@ using FrameShelf.App.Services;
 namespace FrameShelf.App.Helpers;
 
 /// <summary>
-/// Stable ids of the resizable dialogs whose size is remembered between sessions. The ids are
-/// written into the settings file, so they must not change: renaming one forgets its size.
+/// 可调整大小、且尺寸会在会话之间被记住的弹窗所使用的稳定 id。这些 id 会被写入设置文件，
+/// 因此不能修改：一旦重命名，其尺寸就会被遗忘。
 /// </summary>
 public static class DialogSizeKeys
 {
@@ -20,17 +20,16 @@ public static class DialogSizeKeys
 }
 
 /// <summary>
-/// Remembers the size of a resizable dialog: it opens with the size the user left it at, and the
-/// size is written back when the dialog closes - so it survives a restart of the application.
-/// The size is clamped with <see cref="WindowSizeRules"/> when it is applied, because the saved
-/// value may have been stored on a larger screen.
+/// 记住可调整大小的弹窗的尺寸：弹窗会以用户上次留下的尺寸打开，并在关闭时把尺寸写回——
+/// 因此该尺寸能跨应用程序重启保留。应用尺寸时会用 <see cref="WindowSizeRules"/> 进行裁剪，
+/// 因为保存的值可能来自更大的屏幕。
 /// </summary>
 public static class DialogSizeMemory
 {
     /// <summary>
-    /// Gives <paramref name="window"/> its saved size and stores the size again when it closes.
-    /// Call this after the window was constructed (its <c>MinWidth</c> / <c>MinHeight</c> are read)
-    /// and before it is shown, so that it is still centered on its owner.
+    /// 让 <paramref name="window"/> 使用其已保存的尺寸，并在其关闭时再次保存尺寸。
+    /// 请在窗口构造完成之后（此时已读取其 <c>MinWidth</c> / <c>MinHeight</c>）、显示之前调用，
+    /// 这样它仍能相对其所有者居中。
     /// </summary>
     public static void Attach(Window window, IAppSettingsService settings, string key)
     {
@@ -71,8 +70,8 @@ public static class DialogSizeMemory
 
     private static void RememberSize(Window window, IAppSettingsService settings, string key)
     {
-        // A maximized window reports the maximized size in ActualWidth/ActualHeight; the size the
-        // user would get after restoring it is what belongs in the settings.
+        // 最大化的窗口在 ActualWidth/ActualHeight 中报告的是最大化后的尺寸；应当写入设置的
+        // 是用户还原后得到的尺寸。
         var maximized = window.WindowState == WindowState.Maximized;
         var width = maximized ? window.RestoreBounds.Width : window.ActualWidth;
         var height = maximized ? window.RestoreBounds.Height : window.ActualHeight;
@@ -102,7 +101,7 @@ public static class DialogSizeMemory
         }
         catch (Exception)
         {
-            // Preferences are best effort: a dialog that cannot write its size still closes.
+            // 首选项写入尽力而为：无法写入自身尺寸的弹窗仍然会关闭。
         }
     }
 
@@ -131,8 +130,8 @@ public static class DialogSizeMemory
             return sizes;
         }
 
-        // A settings file that contained a null dictionary (or a settings instance built in a test)
-        // still has to accept a new size.
+        // 即使设置文件中包含一个为 null 的字典（或测试中构造的设置实例），
+        // 也仍然必须能够接受新尺寸。
         var created = new Dictionary<string, WindowSize>(StringComparer.OrdinalIgnoreCase);
         settings.DialogSizes = created;
 

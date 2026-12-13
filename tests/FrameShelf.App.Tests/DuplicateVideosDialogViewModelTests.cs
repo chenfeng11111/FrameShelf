@@ -23,12 +23,12 @@ public sealed class DuplicateVideosDialogViewModelTests
         Assert.Equal(["original.mp4", "copy.mp4"], group.Items.Select(item => item.FileName));
         Assert.Equal("最大差 0.2 秒", group.DetailText);
 
-        // The suggested copy stays unchecked, the other one is checked for removal.
+        // 建议保留的副本保持未勾选，另一个则勾选以待移除。
         Assert.False(group.Items[0].IsChecked);
         Assert.True(group.Items[0].IsSuggestedKeep);
         Assert.True(group.Items[1].IsChecked);
 
-        // No thumbnails are involved here: the picture is unknown and the duration decides.
+        // 这里不涉及缩略图：画面未知，由时长决定。
         Assert.Null(group.Items[1].ImageSimilarityPercent);
         Assert.Equal("画面未知", group.Items[1].ImageSimilarityText);
 
@@ -50,7 +50,7 @@ public sealed class DuplicateVideosDialogViewModelTests
 
         Assert.Single(viewModel.Groups);
 
-        // Strict tolerance: 0.6 s apart is no match any more.
+        // 严格容差：相差 0.6 秒不再算作匹配。
         viewModel.SelectedTolerance = viewModel.ToleranceOptions[0];
 
         Assert.Empty(viewModel.Groups);
@@ -167,7 +167,7 @@ public sealed class DuplicateVideosDialogViewModelTests
 
         Assert.Equal(1, fixture.Thumbnails.CallCount);
 
-        // No thumbnail can be produced for these records, so the placeholder stays and never throws.
+        // 这些记录无法生成缩略图，因此保留占位图，并且不会抛出异常。
         Assert.False(item.HasThumbnail);
     }
 
@@ -188,7 +188,7 @@ public sealed class DuplicateVideosDialogViewModelTests
         using var viewModel = fixture.CreateViewModel();
         await viewModel.WaitForScanAsync();
 
-        // The length group is split by picture: the copy pair and the lone different clip.
+        // 按时长分出的组再按画面拆分：一对副本和一个画面不同的单独片段。
         Assert.Equal(2, viewModel.Groups.Count);
 
         var pair = viewModel.Groups[0];
@@ -254,7 +254,7 @@ public sealed class DuplicateVideosDialogViewModelTests
 
         using var viewModel = fixture.CreateViewModel();
 
-        // The window exists, but the comparison hasn't started: no groups, no preview, no selection.
+        // 窗口已经打开，但比对尚未开始：没有分组、没有预览、没有选中项。
         Assert.True(viewModel.IsScanning);
         Assert.False(viewModel.HasGroups);
         Assert.Empty(viewModel.Groups);
@@ -289,7 +289,7 @@ public sealed class DuplicateVideosDialogViewModelTests
 
         viewModel.RescanCommand.Execute(null);
 
-        // The new collection pass runs without the result of the previous one on screen.
+        // 新一轮采集运行时，界面上不会保留上一轮的结果。
         Assert.True(viewModel.IsScanning);
         Assert.Empty(viewModel.Groups);
         Assert.Null(viewModel.CurrentItem);
@@ -326,7 +326,7 @@ public sealed class DuplicateVideosDialogViewModelTests
         Assert.Contains("手动合并", manual.HeaderText);
         Assert.Contains("手动合并", manual.DetailText);
 
-        // The larger file is kept; the other one is checked for removal even though its cover differs.
+        // 较大的文件会被保留；另一个即使封面不同，也会被勾选以待移除。
         var keep = Assert.Single(manual.Items, item => item.IsSuggestedKeep);
         Assert.Equal("sea - copy.mp4", keep.FileName);
         Assert.False(keep.IsChecked);
@@ -336,8 +336,8 @@ public sealed class DuplicateVideosDialogViewModelTests
         Assert.False(copy.ShowVisuallyDifferentBadge);
         Assert.True(copy.IsChecked);
 
-        // The leftovers of the two picture pairs stay visible, each on its own and without a
-        // "keep" badge: they have no copy left in their group.
+        // 两个画面配对剩下的条目仍然可见，各自独立且不带「保留」标记：
+        // 它们的组里已经没有副本了。
         Assert.Equal(3, viewModel.Groups.Count);
         var singles = viewModel.Groups.Where(group => group.VisualKind == DuplicateGroupVisualKind.SinglePicture).ToList();
         Assert.Equal(2, singles.Count);
@@ -410,7 +410,7 @@ public sealed class DuplicateVideosDialogViewModelTests
         viewModel.HandleRowClick(Find(viewModel, "forest.mp4"), control: true, shift: false);
         viewModel.MergeSelectedCommand.Execute(null);
 
-        // The strict tolerance would not group anything by length, but the hand-made group stays.
+        // 严格容差不会按任何时长分组，但手动创建的分组依然保留。
         viewModel.SelectedTolerance = viewModel.ToleranceOptions[0];
 
         var manual = Assert.Single(viewModel.Groups, group => group.IsManual);
@@ -434,13 +434,13 @@ public sealed class DuplicateVideosDialogViewModelTests
 
         viewModel.HandleRowClick(rows[3], control: false, shift: true);
 
-        // Shift replaces the selection with the range from the anchor, like the browser does.
+        // Shift 会用从锚点开始的区间替换选中项，与浏览区的行为一致。
         Assert.Equal(2, viewModel.SelectedRowCount);
         Assert.True(rows[2].IsSelected);
         Assert.True(rows[3].IsSelected);
         Assert.False(rows[0].IsSelected);
 
-        // A plain click replaces the whole selection.
+        // 普通点击会替换整个选中项。
         viewModel.HandleRowClick(rows[1], control: false, shift: false);
         Assert.Equal(1, viewModel.SelectedRowCount);
         Assert.True(rows[1].IsSelected);
@@ -479,7 +479,7 @@ public sealed class DuplicateVideosDialogViewModelTests
     private static DuplicateItemViewModel Find(DuplicateVideosDialogViewModel viewModel, string fileName) =>
         viewModel.Groups.SelectMany(group => group.Items).Single(item => item.FileName == fileName);
 
-    /// <summary>Four videos of about the same length: two copies of the sea clip and two of the forest clip.</summary>
+    /// <summary>四个时长相近的视频：两个海洋片段的副本和两个森林片段的副本。</summary>
     private static DuplicateCandidate[] FourVideos() =>
     [
         Candidate(1, "sea.mp4", 10_000, size: 900, hash: 0UL),
@@ -551,7 +551,7 @@ public sealed class DuplicateVideosDialogViewModelTests
             return new Fixture(workspace, library, store, scan, new CountingThumbnailService());
         }
 
-        /// <summary>The result a fake scan returns for the given candidates.</summary>
+        /// <summary>假扫描为给定候选项返回的结果。</summary>
         public static DuplicateScanResult BuildResult(int comparedCount, params DuplicateCandidate[] candidates)
         {
             var fingerprinted = candidates.Count(candidate => candidate.VisualHash is not null);
@@ -598,7 +598,7 @@ public sealed class DuplicateVideosDialogViewModelTests
 
         public DuplicateScanOptions? LastOptions { get; private set; }
 
-        /// <summary>When set, the scan waits for it instead of answering at once.</summary>
+        /// <summary>设置后，扫描会等待它完成，而不是立即返回结果。</summary>
         public TaskCompletionSource<DuplicateScanResult>? Pending { get; set; }
 
         public Task<DuplicateScanResult> ScanAsync(
@@ -617,7 +617,7 @@ public sealed class DuplicateVideosDialogViewModelTests
         }
     }
 
-    /// <summary>Counts the thumbnail requests and never produces one.</summary>
+    /// <summary>统计缩略图请求次数，但从不生成缩略图。</summary>
     private sealed class CountingThumbnailService : IThumbnailService
     {
         private int _calls;

@@ -3,21 +3,20 @@ using System.Globalization;
 namespace FrameShelf.App.Models;
 
 /// <summary>
-/// Playback speeds offered for videos, expressed as multiples of normal speed. LibVLC accepts any
-/// rate between roughly 0.25× and 4×; the preview only offers the speeds people actually pick.
+/// 为视频提供的播放速度，以正常速度的倍数表示。LibVLC 接受大约 0.25× 到 4× 之间的任意速率；
+/// 预览只提供用户实际会选用的那几档速度。
 /// </summary>
 public static class PlaybackRates
 {
-    /// <summary>Normal speed, used when no other speed was chosen.</summary>
+    /// <summary>正常速度；未选择其他速度时使用。</summary>
     public const double Normal = 1.0;
 
-    /// <summary>The speeds offered by the preview speed selector, slowest first.</summary>
+    /// <summary>预览速度选择器提供的速度，最慢的排在最前。</summary>
     public static IReadOnlyList<double> Supported { get; } = [0.5, 0.75, Normal, 1.25, 1.5, 2];
 
     /// <summary>
-    /// Maps a stored or computed speed to the closest offered speed. A missing or invalid value
-    /// (zero, negative, NaN or infinite) becomes <see cref="Normal"/> instead of a speed the player
-    /// would reject.
+    /// 把已保存或计算出的速度映射为最接近的可用速度。缺失或无效的值（零、负数、NaN 或无穷大）
+    /// 会被换成 <see cref="Normal"/>，而不是一个播放器会拒绝的速度。
     /// </summary>
     public static double Normalize(double rate)
     {
@@ -43,7 +42,7 @@ public static class PlaybackRates
         return closest;
     }
 
-    /// <summary>Label of a speed, for example <c>1.25×</c>. Always uses a dot as decimal separator.</summary>
+    /// <summary>速度的显示文本，例如 <c>1.25×</c>。始终使用点作为小数分隔符。</summary>
     public static string Format(double rate) =>
         rate.ToString("0.##", CultureInfo.InvariantCulture) + "×";
 }

@@ -7,9 +7,8 @@ using FrameShelf.App.Models;
 namespace FrameShelf.App.ViewModels;
 
 /// <summary>
-/// State of the "add tags" dialog: the library tags as a searchable check list, grouped exactly like
-/// the tag manager so that a tag is easy to find in a long dictionary. Tags that all selected media
-/// items already carry are listed as applied and cannot be checked again.
+/// 「添加标签」弹窗的状态：资源库标签以可搜索的复选列表呈现，分组方式与标签管理器完全一致，
+/// 以便在很长的字典中轻松找到标签。所有选中项均已带有的标签会列为已应用，并且不能再次勾选。
 /// </summary>
 public sealed partial class TagPickerDialogViewModel : ObservableObject
 {
@@ -17,13 +16,13 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
     private readonly IReadOnlyList<TagGroup> _groups;
     private readonly IReadOnlyDictionary<long, string> _groupNames;
 
-    /// <summary>Keys of the collapsed sections; searching expands every section.</summary>
+    /// <summary>已折叠分区的键；搜索时会展开所有分区。</summary>
     private readonly HashSet<long> _collapsedSections = [];
 
     /// <summary>
-    /// Creates the dialog state. <paramref name="groups"/> are the library tag groups,
-    /// <paramref name="assignedTagIds"/> are the tags carried by every selected item,
-    /// <paramref name="partiallyAssignedTagIds"/> the tags carried by only some of them.
+    /// 创建弹窗状态。<paramref name="groups"/> 是资源库的标签分组，
+    /// <paramref name="assignedTagIds"/> 是所有选中项都带有的标签，
+    /// <paramref name="partiallyAssignedTagIds"/> 是只有部分选中项带有的标签。
     /// </summary>
     public TagPickerDialogViewModel(
         IReadOnlyList<Tag> tags,
@@ -56,13 +55,13 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
         RebuildItems();
     }
 
-    /// <summary>The tags matching the current search text, in name order.</summary>
+    /// <summary>与当前搜索文本匹配的标签，按名称排序。</summary>
     public ObservableCollection<TagPickerItemViewModel> Items { get; } = [];
 
-    /// <summary>The same tags as <see cref="Items"/>, arranged in the sections shown by the dialog.</summary>
+    /// <summary>与 <see cref="Items"/> 相同的标签，按弹窗中显示的分区排列。</summary>
     public ObservableCollection<TagPickerGroupViewModel> Groups { get; } = [];
 
-    /// <summary>Tags accepted by the dialog; only tags that were not applied yet are returned.</summary>
+    /// <summary>弹窗确认的标签；只返回尚未应用的标签。</summary>
     public IReadOnlyList<Tag> Result { get; private set; } = [];
 
     public int MediaCount { get; }
@@ -74,7 +73,7 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
     [ObservableProperty]
     private string _searchText = string.Empty;
 
-    /// <summary>When false, tags that are already applied to the whole selection are hidden.</summary>
+    /// <summary>为 false 时，已应用到全部选中项的标签会被隐藏。</summary>
     [ObservableProperty]
     private bool _showAssignedTags;
 
@@ -87,10 +86,10 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
     [ObservableProperty]
     private string _emptyText = string.Empty;
 
-    /// <summary>True when at least one tag that is not applied yet is checked.</summary>
+    /// <summary>当至少勾选了一个尚未应用的标签时为 true。</summary>
     public bool CanAccept => _allItems.Any(item => item.IsChecked && !item.IsAssigned);
 
-    /// <summary>Validates the selection and prepares <see cref="Result"/>.</summary>
+    /// <summary>校验选中项并准备 <see cref="Result"/>。</summary>
     public bool TryAccept()
     {
         var selected = _allItems
@@ -141,8 +140,8 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
     }
 
     /// <summary>
-    /// A tag matches by its own name or by the name of its group, so searching "题材" lists every tag
-    /// of that group: the group names are part of what the user is looking for.
+    /// 标签按自身名称或其所属分组的名称匹配，因此搜索「题材」会列出该分组下的所有标签：
+    /// 分组名称也是用户查找内容的一部分。
     /// </summary>
     private bool Matches(TagPickerItemViewModel item, string keyword)
     {
@@ -171,7 +170,7 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
         {
             var items = Items.Where(item => item.GroupId == group.Id).ToList();
 
-            // Unlike the tag manager, the picker hides groups that have nothing left to show.
+            // 与标签管理器不同，选择框会隐藏已无可显示内容的分组。
             if (items.Count > 0)
             {
                 Groups.Add(CreateSection(group.Id, group.Name, items, showHeader, keyword));
@@ -197,8 +196,7 @@ public sealed partial class TagPickerDialogViewModel : ObservableObject
     {
         var key = groupId ?? TagGroupRules.UngroupedKey;
 
-        // While a search is active every section is open, otherwise a match could stay hidden
-        // behind a collapsed header.
+        // 搜索进行中时所有分区都展开，否则匹配项可能藏在折叠的标题栏后面。
         var isExpanded = keyword.Length > 0 || !_collapsedSections.Contains(key);
 
         var section = new TagPickerGroupViewModel(groupId, name, showHeader, isExpanded, items);

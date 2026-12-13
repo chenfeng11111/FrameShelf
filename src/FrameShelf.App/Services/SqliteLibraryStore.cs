@@ -6,14 +6,14 @@ using Microsoft.Data.Sqlite;
 namespace FrameShelf.App.Services;
 
 /// <summary>
-/// SQLite implementation of <see cref="ILibraryStore"/>. Every operation uses its own pooled-disabled
-/// connection, so the store can be shared by the UI thread and background import tasks.
+/// <see cref="ILibraryStore"/> 的 SQLite 实现。每个操作都使用自己独立的、已禁用连接池的
+/// 连接，因此该存储可由 UI 线程和后台导入任务共用。
 /// </summary>
 public sealed class SqliteLibraryStore : ILibraryStore
 {
     private const int MaxParametersPerStatement = 900;
 
-    /// <summary>Key of the folder sort mode inside <c>library_info</c>.</summary>
+    /// <summary>文件夹排序模式在 <c>library_info</c> 中的键。</summary>
     private const string FolderSortModeKey = "folder_sort_mode";
 
     private const string ManualFolderSortValue = "manual";
@@ -22,7 +22,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
     private const string MediaColumns =
         "id, location_kind, path, folder, file_name, kind, size_bytes, modified_at, imported_at, rating";
 
-    /// <summary>The metadata row of a media item; joined when a query needs the duration.</summary>
+    /// <summary>媒体项的元数据行；查询需要时长时参与连接。</summary>
     private const string MetadataJoin =
         " LEFT JOIN media_metadata ON media_metadata.media_id = media.id";
 
@@ -92,8 +92,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
         {
             [MediaSortField.FileName] = "file_name",
             [MediaSortField.Size] = "size_bytes",
-            // Only videos have a meaningful length: images count as zero even when their metadata
-            // row carries a duration, and so do videos whose metadata is missing or has none.
+            // 只有视频的时长才有意义：即使图片的元数据行带有持续时间，也算作零；元数据缺失
+            // 或不含时长的视频同样算作零。
             [MediaSortField.Duration] =
                 "CASE WHEN kind = 0 THEN 0 ELSE COALESCE(media_metadata.duration_ms, 0) END",
             [MediaSortField.LastWriteTime] = "modified_at",
@@ -106,7 +106,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
     private bool _initialized;
     private bool _disposed;
 
-    /// <summary>Creates a store for the given library database.</summary>
+    /// <summary>为给定的资源库数据库创建存储。</summary>
     public SqliteLibraryStore(Library library)
     {
         Library = library ?? throw new ArgumentNullException(nameof(library));
@@ -194,10 +194,9 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     /// <summary>
-    /// Adds the <c>tags.group_id</c> column to libraries created before tag groups existed. The
-    /// tables themselves are created by <see cref="CreateSchemaSql"/>; only the new column has to be
-    /// added to an existing <c>tags</c> table, so the schema version is not raised and the library
-    /// stays readable by older builds (they simply ignore the column).
+    /// 为在标签分组功能出现之前创建的资源库补上 <c>tags.group_id</c> 列。各表本身由
+    /// <see cref="CreateSchemaSql"/> 创建；只有已存在的 <c>tags</c> 表需要添加这个新列，
+    /// 因此不提升架构版本，资源库对旧版本仍然可读（旧版本只是忽略该列）。
     /// </summary>
     private static async Task EnsureTagGroupColumnAsync(
         SqliteConnection connection,
@@ -226,8 +225,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
             return;
         }
 
-        // SQLite allows a REFERENCES clause on ADD COLUMN as long as the new column defaults to
-        // NULL, which it does here.
+        // 只要新列默认为 NULL（此处正是如此），SQLite 就允许在 ADD COLUMN 时带上
+        // REFERENCES 子句。
         using var alter = connection.CreateCommand();
         alter.CommandText =
             "ALTER TABLE tags ADD COLUMN group_id INTEGER REFERENCES tag_groups(id) ON DELETE SET NULL;";
@@ -254,9 +253,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
 
         if (query.SortField == MediaSortField.Random)
         {
-            // The database cannot shuffle with a seed, so the rows come back in a stable order and
-            // the permutation is applied below: the same seed has to keep the cards in place when
-            // the list is reloaded for a reason other than a new shuffle.
+            // 数据库无法按种子打乱，因此行以稳定的顺序返回，再由下面施加排列：当列表因
+            // 重新打乱之外的原因重新加载时，同一个种子必须让卡片保持原位。
             command.CommandText = $"SELECT {MediaColumns} FROM media {where} ORDER BY media.id ASC;";
         }
         else
@@ -281,14 +279,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
 
         if (query.SortField == MediaSortField.Random)
         {
-            // Reversing a shuffle is another shuffle, so the direction does not apply here.
+            // 把一次打乱反序等于另一次打乱，因此这里的排序方向不适用。
             Shuffle(records, query.RandomSeed);
         }
 
         return records;
     }
 
-    /// <summary>Shuffles in place with Fisher-Yates; the same seed always gives the same order.</summary>
+    /// <summary>用 Fisher-Yates 原地打乱；同一个种子总是得到相同的顺序。</summary>
     private static void Shuffle(IList<MediaRecord> records, int seed)
     {
         var random = new Random(seed);
@@ -325,8 +323,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
 
         var where = BuildFilter(scope, command);
 
-        // "Never analysed" is a missing row: the analysis writes a row even when MediaInfo found
-        // nothing usable, so a file is read at most once instead of on every start.
+        // 「从未分析」表现为缺少行：即使 MediaInfo 没找到可用信息，分析也会写入一行，
+        // 因此每个文件最多只被读取一次，而不是每次启动都读。
         command.Parameters.AddWithValue("@videoKind", (int)MediaKind.Video);
         command.Parameters.AddWithValue("@afterId", afterId);
         command.Parameters.AddWithValue("@limit", limit);
@@ -395,8 +393,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
         var where = BuildFilter(scope, command);
         command.Parameters.AddWithValue("@videoKind", (int)MediaKind.Video);
 
-        // Videos without a metadata row come back with a duration of zero; the duplicate scan counts
-        // them as unreadable instead of reading the files here.
+        // 没有元数据行的视频返回的时长为零；查重会把这些视频当作不可读，而不是在此处读取文件。
         command.CommandText =
             $"SELECT {MediaColumns}, " +
             "COALESCE(media_metadata.duration_ms, 0), media_metadata.width, media_metadata.height " +
@@ -707,8 +704,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         using var command = connection.CreateCommand();
 
-        // Both the path and the folder of a library file start with the folder being renamed, so the
-        // prefix is replaced for the folder itself and for every subfolder.
+        // 资源库文件的路径和文件夹都以被重命名的文件夹开头，因此对该文件夹本身以及每个
+        // 子文件夹都替换这一前缀。
         command.CommandText = """
             UPDATE media
             SET path = @newFolder || substr(path, length(@oldFolder) + 1),
@@ -808,7 +805,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
         ArgumentNullException.ThrowIfNull(state);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        // The order is a list of folders; storing the same folder twice would break the primary key.
+        // 顺序是一份文件夹列表；重复存储同一个文件夹会违反主键约束。
         var folders = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -1187,8 +1184,8 @@ public sealed class SqliteLibraryStore : ILibraryStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         using var transaction = connection.BeginTransaction();
 
-        // The tags of the group are kept and become ungrouped. The foreign key would do the same,
-        // but the update is explicit so the result does not depend on foreign key enforcement.
+        // 该分组的标签会保留下来并变为未分组。外键也会达到同样的效果，但这里显式更新，
+        // 这样结果就不依赖外键约束是否生效。
         using (var detach = connection.CreateCommand())
         {
             detach.Transaction = transaction;
@@ -1236,7 +1233,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Throws when the group no longer exists, so a tag is never attached to a missing group.</summary>
+    /// <summary>当分组已不存在时抛出异常，避免把标签挂到已缺失的分组上。</summary>
     private static async Task EnsureTagGroupExistsAsync(
         SqliteConnection connection,
         long groupId,
@@ -1669,7 +1666,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
 
                 if (query.IncludeSubfolders)
                 {
-                    // An empty folder means the library root: every stored folder is a descendant.
+                    // 空文件夹表示资源库根目录：所有已存储的文件夹都是它的子孙。
                     var prefix = query.Folder.Length == 0
                         ? "%"
                         : EscapeLike(query.Folder + "\\") + "%";

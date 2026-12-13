@@ -7,9 +7,9 @@ using FrameShelf.App.ViewModels;
 namespace FrameShelf.App.Tests;
 
 /// <summary>
-/// Files dragged in from outside the application open the import dialog with their paths already in
-/// the source list. The browser decides which paths of the drop can be imported at all and reports
-/// them, so these tests cover the payload rules and the folder the dialog offers as the target.
+/// 从应用外部拖入的文件会打开导入弹窗，其路径已预先填入来源列表。浏览区决定
+/// 拖放内容中哪些路径可以导入并上报它们，因此这些测试覆盖载荷规则
+/// 以及弹窗提供的目标文件夹。
 /// </summary>
 public sealed class BrowseDropTests : IDisposable
 {
@@ -34,8 +34,8 @@ public sealed class BrowseDropTests : IDisposable
         var accepted = BrowseDropRules.AcceptedPaths(
             [image, video, text, folder, workspace.Combine("missing.jpg")]);
 
-        // A folder is always accepted: the importer walks it, so its media are found even though the
-        // folder itself is not a media file.
+        // 文件夹总是被接受：导入器会遍历它，因此即使文件夹本身不是媒体文件，
+        // 其中的媒体也能被找到。
         Assert.Equal([image, video, folder], accepted);
     }
 
@@ -82,7 +82,7 @@ public sealed class BrowseDropTests : IDisposable
         Assert.True(_browse.HandleDrop([image, text]));
         Assert.Equal([image], Assert.Single(imported));
 
-        // A payload without a single media file is not taken, so nothing is imported.
+        // 载荷中没有任何媒体文件时不会被接受，因此不会导入任何内容。
         Assert.False(_browse.HandleDrop([text]));
         Assert.Single(imported);
     }
@@ -108,7 +108,7 @@ public sealed class BrowseDropTests : IDisposable
         Assert.Equal($"默认目标文件夹：{folder}", _browse.DropTargetLabel);
         Assert.Contains(nameof(BrowseViewModel.DropTargetLabel), changed);
 
-        // Referenced folders are not import targets: the dialog offers the library root instead.
+        // 外部引用的文件夹不是导入目标：弹窗改为提供资源库根目录。
         _browse.SetFolderFilter(MediaLocationKind.Referenced, @"D:\外部素材");
 
         Assert.Equal("默认目标文件夹：资源库根目录", _browse.DropTargetLabel);

@@ -6,9 +6,9 @@ using FrameShelf.App.ViewModels;
 namespace FrameShelf.App.Tests;
 
 /// <summary>
-/// A drop onto the browser opens the import dialog with the dropped files and folders already in
-/// its source list. The dialog itself is unchanged: the user still picks copy, move or reference,
-/// and the target folder defaults to the one selected in the tree.
+/// 把文件或文件夹拖放到浏览区会打开导入弹窗，拖放的来源已经在
+/// 其来源列表里。弹窗本身没有变化：用户仍需选择复制、剪切或引用，
+/// 目标文件夹默认取文件夹树中选中的那一项。
 /// </summary>
 public sealed class ImportDialogViewModelTests
 {
@@ -25,7 +25,7 @@ public sealed class ImportDialogViewModelTests
         workspace.CreateFile(Path.Combine("相册", "c.png"), "image-c");
         var text = workspace.CreateFile("notes.txt", "text");
 
-        // Only the supported part of the payload reaches the dialog.
+        // 只有受支持的那部分拖放内容会进入弹窗。
         var dropped = BrowseDropRules.AcceptedPaths([image, video, folder, text]);
         Assert.Equal([image, video, folder], dropped);
 
@@ -33,8 +33,8 @@ public sealed class ImportDialogViewModelTests
 
         Assert.Equal(dropped, dialog.Sources);
 
-        // The drop does not decide how the files are imported: the dialog opens on copy, like the
-        // "导入…" button, and every mode can still be picked.
+        // 拖放并不决定文件的导入方式：弹窗和「导入…」按钮一样默认打开为复制模式，
+        // 而且所有模式仍然可以手动选择。
         Assert.True(dialog.IsCopyMode);
         Assert.False(dialog.IsMoveMode);
         Assert.False(dialog.IsReferenceMode);
@@ -42,7 +42,7 @@ public sealed class ImportDialogViewModelTests
 
         await WaitUntilAsync(() => !dialog.IsEnumerating);
 
-        // a.jpg + b.mp4 + c.png; notes.txt is not a media file.
+        // a.jpg + b.mp4 + c.png；notes.txt 不是媒体文件。
         Assert.Equal(3, dialog.CandidateCount);
         Assert.True(dialog.CanStart);
     }
@@ -134,7 +134,7 @@ public sealed class ImportDialogViewModelTests
 
         using var dropped = CreateDialog(library, store, "旅行", BrowseDropRules.AcceptedPaths([image]));
 
-        // A file dropped onto the browser is the same source as one chosen with "添加文件…".
+        // 拖放到浏览区的文件与通过「添加文件…」选择的文件是同一种来源。
         Assert.Equal([image], picked.Sources);
         Assert.Equal(picked.Sources, dropped.Sources);
 
@@ -166,8 +166,8 @@ public sealed class ImportDialogViewModelTests
 
         using var dropped = CreateDialog(library, store, "旅行", BrowseDropRules.AcceptedPaths([folder]));
 
-        // A folder dropped onto the browser stays one folder source, exactly like "添加文件夹…":
-        // it is not expanded into the media files inside it.
+        // 拖放到浏览区的文件夹与「添加文件夹…」完全一样，只作为一条文件夹来源保留：
+        // 不会展开成其中的媒体文件。
         Assert.Equal([folder], picked.Sources);
         Assert.Equal(picked.Sources, dropped.Sources);
 
@@ -193,8 +193,8 @@ public sealed class ImportDialogViewModelTests
 
         var record = Assert.Single(await store.QueryMediaAsync(new MediaQuery()));
 
-        // A single file lands in the selected folder itself, unlike a folder source which keeps
-        // its own directory below the target.
+        // 单个文件直接落在选中的文件夹里，而文件夹来源会在目标下保留
+        // 它自己的目录。
         Assert.Equal(Path.Combine("旅行", "a.jpg"), record.StoredPath);
         Assert.True(File.Exists(record.ResolvePath(library.RootPath)));
         Assert.True(File.Exists(image));
@@ -229,10 +229,10 @@ public sealed class ImportDialogViewModelTests
 
         Assert.Equal(2, storedPaths.Count);
 
-        // The dropped file goes straight into the selected folder ...
+        // 拖放的文件直接放入选中的文件夹……
         Assert.Contains(Path.Combine("旅行", "b.jpg"), storedPaths);
 
-        // ... while the dropped folder is rebuilt below it like a folder picked in the dialog.
+        // ……而拖放的文件夹则在它下面重建，就像在弹窗里选择的文件夹一样。
         Assert.Contains(Path.Combine("旅行", "来源", "旅行", "a.jpg"), storedPaths);
     }
 
@@ -254,8 +254,8 @@ public sealed class ImportDialogViewModelTests
         await WaitUntilAsync(() => !dialog.IsEnumerating);
         await dialog.StartImportCommand.ExecuteAsync(null);
 
-        // Copying keeps the originals, so nothing has to be confirmed: the dialog is on copy by
-        // default and only a move is dangerous enough to ask first.
+        // 复制会保留原文件，因此不需要任何确认：弹窗默认就是复制模式，
+        // 只有剪切足够危险，才需要事先询问。
         Assert.Empty(dialogs.ConfirmMessages);
         Assert.True(dialog.WasStarted);
         Assert.True(File.Exists(sourceFile));
@@ -334,8 +334,8 @@ public sealed class ImportDialogViewModelTests
 
         await WaitUntilAsync(() => !dialog.IsEnumerating);
 
-        // A missing cut confirmation must never be a mystery: the mode is on screen while the
-        // source list is still being scanned, before the start button can be pressed.
+        // 剪切确认的缺失绝不能让人费解：在来源列表还在扫描、开始按钮尚未可按时，
+        // 模式就已经显示在界面上。
         Assert.Equal("开始复制", dialog.StartButtonText);
         Assert.Contains("复制到资源库", dialog.ModeBanner);
         Assert.Contains("原文件保留在原位置", dialog.ModeBanner);
@@ -388,7 +388,7 @@ public sealed class ImportDialogViewModelTests
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
-        // The dialog scans its sources in the background; there is no completion task to await.
+        // 弹窗在后台扫描来源，没有可等待的完成任务。
         var deadline = DateTime.UtcNow.AddSeconds(15);
 
         while (!condition())
@@ -400,16 +400,16 @@ public sealed class ImportDialogViewModelTests
 
     private sealed class FakeDialogs : IDialogService
     {
-        /// <summary>Files the "添加文件…" picker returns, if any.</summary>
+        /// <summary>「添加文件…」选择器返回的文件（如果有）。</summary>
         public IReadOnlyList<string>? Files { get; init; }
 
-        /// <summary>Folders the "添加文件夹…" picker returns, if any.</summary>
+        /// <summary>「添加文件夹…」选择器返回的文件夹（如果有）。</summary>
         public IReadOnlyList<string>? Folders { get; init; }
 
-        /// <summary>Answer to a confirmation question; false is the user declining.</summary>
+        /// <summary>对确认询问的回答；false 表示用户拒绝。</summary>
         public bool ConfirmResult { get; init; } = true;
 
-        /// <summary>Every confirmation message the view model asked for, in order.</summary>
+        /// <summary>视图模型按顺序请求过的所有确认消息。</summary>
         public List<string> ConfirmMessages { get; } = [];
 
         public string? PickFolder(string title, string? initialDirectory = null) => null;
