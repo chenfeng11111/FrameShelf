@@ -354,6 +354,12 @@ public sealed class SqliteLibraryStore : ILibraryStore
         CancellationToken cancellationToken = default) =>
         _work.RunAsync(token => CountVideosWithoutMetadataCoreAsync(scope, token), cancellationToken);
 
+    /// <inheritdoc />
+    public Task<IReadOnlyList<VideoDurationEntry>> QueryVideoDurationsAsync(
+        MediaQuery scope,
+        CancellationToken cancellationToken = default) =>
+        _work.RunAsync(token => QueryVideoDurationsCoreAsync(scope, token), cancellationToken);
+
     private async Task<int> CountVideosWithoutMetadataCoreAsync(
         MediaQuery scope,
         CancellationToken cancellationToken)
@@ -374,6 +380,46 @@ public sealed class SqliteLibraryStore : ILibraryStore
 
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return Convert.ToInt32(result, CultureInfo.InvariantCulture);
+    }
+
+    private async Task<IReadOnlyList<VideoDurationEntry>> QueryVideoDurationsCoreAsync(
+        MediaQuery scope,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+
+        var where = BuildFilter(scope, command);
+        command.Parameters.AddWithValue("@videoKind", (int)MediaKind.Video);
+
+        // Videos without a metadata row come back with a duration of zero; the duplicate scan counts
+        // them as unreadable instead of reading the files here.
+        command.CommandText =
+            $"SELECT {MediaColumns}, " +
+            "COALESCE(media_metadata.duration_ms, 0), media_metadata.width, media_metadata.height " +
+            $"FROM media{MetadataJoin} " +
+            (where.Length == 0 ? "WHERE " : where + " AND ") +
+            "media.kind = @videoKind " +
+            "ORDER BY COALESCE(media_metadata.duration_ms, 0) ASC, media.file_name COLLATE NOCASE ASC;";
+
+        var entries = new List<VideoDurationEntry>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            entries.Add(new VideoDurationEntry
+            {
+                Record = ReadMediaRecord(reader),
+                DurationMs = reader.GetInt64(10),
+                Width = reader.IsDBNull(11) ? null : reader.GetInt32(11),
+                Height = reader.IsDBNull(12) ? null : reader.GetInt32(12)
+            });
+        }
+
+        return entries;
     }
 
     /// <inheritdoc />

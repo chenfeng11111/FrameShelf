@@ -130,6 +130,31 @@ public sealed class DialogService : IDialogService
     }
 
     /// <inheritdoc />
+    public DuplicateDialogResult? ShowDuplicateVideosDialog(DuplicateVideosDialogViewModel viewModel)
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+
+        var dialog = new DuplicateVideosDialog
+        {
+            DataContext = viewModel,
+            Owner = MainWindow
+        };
+
+        void OnCloseRequested() => dialog.DialogResult = true;
+
+        viewModel.CloseRequested += OnCloseRequested;
+
+        try
+        {
+            return dialog.ShowDialog() == true ? viewModel.Result : null;
+        }
+        finally
+        {
+            viewModel.CloseRequested -= OnCloseRequested;
+        }
+    }
+
+    /// <inheritdoc />
     public IReadOnlyList<Tag>? PickTagsToAdd(
         IReadOnlyList<Tag> libraryTags,
         IReadOnlyList<TagGroup> tagGroups,

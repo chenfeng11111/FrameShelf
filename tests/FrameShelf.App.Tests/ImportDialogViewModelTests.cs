@@ -435,6 +435,9 @@ public sealed class ImportDialogViewModelTests
         public bool ShowImportDialog(ImportDialogViewModel viewModel) =>
             throw new NotSupportedException("对话框只由主窗口打开。");
 
+        public DuplicateDialogResult? ShowDuplicateVideosDialog(DuplicateVideosDialogViewModel viewModel) =>
+            throw new NotSupportedException("对话框只由主窗口打开。");
+
         public MoveToRequest? PickLibraryFolder(
             string title,
             IReadOnlyList<string> folders,

@@ -1,4 +1,3 @@
-using System.IO;
 using FrameShelf.App.Models;
 
 namespace FrameShelf.App.Services;
@@ -240,44 +239,8 @@ public sealed class MetadataIndexer : IDisposable
     /// <summary>
     /// Analyses one video and stores the result. Returns true when a duration was found.
     /// </summary>
-    private async Task<bool> IndexAsync(MediaRecord record, CancellationToken cancellationToken)
-    {
-        var path = record.ResolvePath(_library.RootPath);
-
-        if (!File.Exists(path))
-        {
-            // The file is gone for now. No row is written, so the video is analysed once the file is
-            // back; the cursor moves past it and the run does not come back to it.
-            return false;
-        }
-
-        MediaMetadata? metadata;
-
-        try
-        {
-            metadata = await _metadata.ExtractAsync(path, MediaKind.Video, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            metadata = null;
-        }
-
-        // An empty row records that the file was analysed and that nothing usable came back, so a
-        // video that MediaInfo cannot read is not opened again on every start.
-        await _store
-            .SaveMetadataAsync(
-                record.Id,
-                metadata ?? new MediaMetadata { ExtractedAt = DateTimeOffset.UtcNow },
-                cancellationToken)
-            .ConfigureAwait(false);
-
-        return metadata?.Duration is { } duration && duration > TimeSpan.Zero;
-    }
+    private Task<bool> IndexAsync(MediaRecord record, CancellationToken cancellationToken) =>
+        VideoDurationReader.EnsureMetadataAsync(record, _library, _store, _metadata, cancellationToken);
 
     private MediaQuery? TakeScope()
     {

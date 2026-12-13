@@ -30,6 +30,16 @@ public interface ILibraryStore : IDisposable
     Task<int> CountVideosWithoutMetadataAsync(MediaQuery scope, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Returns every video of <paramref name="scope"/> with the duration stored in
+    /// <c>media_metadata</c> (0 when the video was never analysed or has no usable duration) and the
+    /// resolution of that row, ordered by duration and then by file name. Used by the duplicate scan,
+    /// which compares the durations of one folder.
+    /// </summary>
+    Task<IReadOnlyList<VideoDurationEntry>> QueryVideoDurationsAsync(
+        MediaQuery scope,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Inserts the records and returns the ones actually inserted, with their ids.
     /// Records whose (location kind, stored path) already exists are skipped.
     /// </summary>

@@ -262,7 +262,14 @@ public partial class FolderTreeViewModel : ObservableObject
     /// Selects the node of a library folder, or the root when the folder no longer exists.
     /// </summary>
     public void SelectLibraryFolder(string folder, bool notify = true) =>
-        SelectNode(FindNode(MediaLocationKind.Library, folder) ?? _rootNode!, notify);
+        SelectFolder(MediaLocationKind.Library, folder, notify);
+
+    /// <summary>
+    /// Selects the node that shows a folder, where a null <paramref name="locationKind"/> selects
+    /// "全部媒体". Used when a media item has to be shown in the browser.
+    /// </summary>
+    public void SelectFolder(MediaLocationKind? locationKind, string? folder, bool notify = true) =>
+        SelectNode(FindNode(locationKind, folder) ?? _rootNode!, notify);
 
     private void SelectNode(FolderNodeViewModel node, bool notify)
     {

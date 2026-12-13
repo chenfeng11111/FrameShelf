@@ -11,6 +11,7 @@ public sealed class AppServices : IDisposable
     {
         ImportService = new ImportService(FolderScanner);
         ThumbnailService = new ThumbnailService(Settings);
+        DuplicateScanService = new DuplicateScanService(MetadataService);
         Settings.Load();
     }
 
@@ -27,6 +28,9 @@ public sealed class AppServices : IDisposable
     public IThumbnailService ThumbnailService { get; }
 
     public IMetadataService MetadataService { get; } = new MediaInfoMetadataService();
+
+    /// <summary>Compares the videos of one folder by duration for the duplicate window.</summary>
+    public IDuplicateScanService DuplicateScanService { get; }
 
     public IDialogService Dialogs { get; } = new DialogService();
 

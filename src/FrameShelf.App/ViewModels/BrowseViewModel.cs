@@ -635,6 +635,31 @@ public partial class BrowseViewModel : ObservableObject
         RaiseSelectionChanged();
     }
 
+    /// <summary>
+    /// Selects the item with the given id, for example after the duplicate window asked to show one
+    /// of its videos. Returns false when the item is not part of the current result.
+    /// </summary>
+    public bool SelectById(long mediaId)
+    {
+        var item = Items.FirstOrDefault(candidate => candidate.Id == mediaId);
+
+        if (item is null)
+        {
+            return false;
+        }
+
+        HandleItemClick(item, control: false, shift: false);
+
+        var index = Items.IndexOf(item);
+
+        if (index >= 0)
+        {
+            RequestScrollToRow(index / Math.Max(1, _itemsPerRow), null);
+        }
+
+        return true;
+    }
+
     /// <summary>Handles keyboard navigation. Returns true when the key was consumed.</summary>
     public bool HandleKey(Key key, bool control, bool shift)
     {

@@ -94,6 +94,15 @@
                   Content="移出资源库"
                   Style="{StaticResource DangerButtonStyle}"
                   ToolTip="从资源库移出选中的媒体（Delete）" />
+
+          <Border Width="1"
+                  Margin="10,2"
+                  Background="{StaticResource BorderBrush}" />
+
+          <Button AutomationProperties.AutomationId="FindDuplicatesButton"
+                  Command="{Binding FindDuplicatesCommand}"
+                  Content="查重…"
+                  ToolTip="在左侧选中的文件夹里按时长查找疑似重复的视频，可先看缩略图与预览再移出" />
         </WrapPanel>
 
         <StackPanel Grid.Column="1"

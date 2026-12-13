@@ -130,8 +130,14 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     /// <summary>Progress markers of the shown video, ordered by position.</summary>
     public ObservableCollection<MediaMarkerViewModel> Markers { get; } = [];
 
+    /// <summary>
+    /// False hides the progress marker strip and stops marker editing; the duplicate window sets it
+    /// because it only compares copies and never attaches a store for markers.
+    /// </summary>
+    public bool MarkerEditingEnabled { get; set; } = true;
+
     /// <summary>True when a video is selected; the marker strip is only shown for videos.</summary>
-    public bool ShowMarkers => IsVideo;
+    public bool ShowMarkers => MarkerEditingEnabled && IsVideo;
 
     /// <summary>True when the shown video has at least one progress marker.</summary>
     public bool HasMarkers => Markers.Count > 0;

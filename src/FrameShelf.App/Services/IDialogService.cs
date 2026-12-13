@@ -10,6 +10,12 @@ public sealed record NewLibraryRequest(string FolderPath, string Name);
 public sealed record MoveToRequest(string? TargetFolder);
 
 /// <summary>
+/// What the duplicate window asks the main window to do once it closes: remove the checked copies
+/// (they go to the Recycle Bin after the user confirms), or show one video in the browser.
+/// </summary>
+public sealed record DuplicateDialogResult(IReadOnlyList<MediaRecord> Remove, MediaRecord? Reveal);
+
+/// <summary>
 /// Window and dialog interaction used by view models. Implementations create WPF dialogs so that
 /// view models never reference a window type directly.
 /// </summary>
@@ -38,6 +44,12 @@ public interface IDialogService
 
     /// <summary>Shows the import dialog modally. Returns true when the user closed it after starting an import.</summary>
     bool ShowImportDialog(ImportDialogViewModel viewModel);
+
+    /// <summary>
+    /// Shows the duplicate window modally. Returns what the user asked for — the checked copies to
+    /// remove or one video to reveal — or null when the window was closed without an action.
+    /// </summary>
+    DuplicateDialogResult? ShowDuplicateVideosDialog(DuplicateVideosDialogViewModel viewModel);
 
     /// <summary>
     /// Shows the folder chooser of a library. <paramref name="folders"/> are library-relative paths;

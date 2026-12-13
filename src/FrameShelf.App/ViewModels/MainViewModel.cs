@@ -17,9 +17,11 @@ namespace FrameShelf.App.ViewModels;
 /// </summary>
 public partial class MainViewModel : ObservableObject
 {
+    private readonly AppServices _services;
     private readonly ILibraryService _libraryService;
     private readonly IImportService _importService;
     private readonly ILibraryOrganizer _libraryOrganizer;
+    private readonly IDuplicateScanService _duplicateScanService;
     private readonly IAppSettingsService _settings;
     private readonly IDialogService _dialogs;
     private readonly IThumbnailService _thumbnailService;
@@ -51,9 +53,11 @@ public partial class MainViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        _services = services;
         _libraryService = services.LibraryService;
         _importService = services.ImportService;
         _libraryOrganizer = services.LibraryOrganizer;
+        _duplicateScanService = services.DuplicateScanService;
         _settings = services.Settings;
         _dialogs = services.Dialogs;
         _thumbnailService = services.ThumbnailService;
@@ -75,6 +79,7 @@ public partial class MainViewModel : ObservableObject
                 DeleteFolderCommand.NotifyCanExecuteChanged();
                 RenameFolderCommand.NotifyCanExecuteChanged();
                 PinFolderCommand.NotifyCanExecuteChanged();
+                FindDuplicatesCommand.NotifyCanExecuteChanged();
             }
             else if (e.PropertyName == nameof(FolderTreeViewModel.SelectedSortOption))
             {
@@ -843,6 +848,24 @@ public partial class MainViewModel : ObservableObject
 
         var records = items.Select(item => item.Record).ToList();
 
+        await RemoveRecordsAsync(records);
+    }
+
+    /// <summary>
+    /// Moves the given media out of the library: library files go to the Recycle Bin, referenced files
+    /// only lose their record. Shows the progress in the status bar and reloads the views afterwards.
+    /// The caller has already confirmed the removal.
+    /// </summary>
+    private async Task RemoveRecordsAsync(IReadOnlyList<MediaRecord> records)
+    {
+        var library = _currentLibrary;
+        var store = _store;
+
+        if (library is null || store is null || records.Count == 0)
+        {
+            return;
+        }
+
         IsBusy = true;
         SetStatus($"正在移出 {records.Count} 项…");
         ShowOperationProgress($"正在移出 0/{records.Count}", 0, records.Count);
@@ -889,6 +912,120 @@ public partial class MainViewModel : ObservableObject
         {
             ClearOperationProgress();
             IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Shows the duplicate window for the folder selected in the tree. The window scans by duration,
+    /// lets the user compare the thumbnails and the videos, and returns the checked copies or one
+    /// video to reveal in the browser.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanFindDuplicates))]
+    private async Task FindDuplicatesAsync()
+    {
+        var library = _currentLibrary;
+        var store = _store;
+        var node = FolderTree.SelectedNode;
+
+        if (library is null
+            || store is null
+            || IsBusy
+            || node is not { LocationKind: MediaLocationKind.Library, Folder.Length: > 0 })
+        {
+            return;
+        }
+
+        var folder = node.Folder;
+        var preview = new PreviewViewModel(_services);
+        DuplicateVideosDialogViewModel viewModel;
+
+        try
+        {
+            viewModel = new DuplicateVideosDialogViewModel(
+                library,
+                folder,
+                store,
+                _duplicateScanService,
+                _thumbnailService,
+                preview,
+                _libraryToken);
+        }
+        catch (Exception exception)
+        {
+            preview.Dispose();
+            SetStatus($"无法打开查重窗口：{exception.Message}");
+            return;
+        }
+
+        DuplicateDialogResult? result;
+        SetStatus($"正在查找“{folder}”中疑似重复的视频…");
+
+        try
+        {
+            result = _dialogs.ShowDuplicateVideosDialog(viewModel);
+        }
+        finally
+        {
+            // The window may have played a video: its player has to release the file before anything
+            // is moved to the Recycle Bin, so it is disposed with the window.
+            viewModel.Dispose();
+        }
+
+        if (result is null)
+        {
+            SetStatus("已关闭查重窗口。");
+            return;
+        }
+
+        if (result.Reveal is { } reveal)
+        {
+            await RevealInBrowserAsync(reveal);
+            return;
+        }
+
+        if (result.Remove.Count == 0)
+        {
+            return;
+        }
+
+        var confirmed = _dialogs.Confirm(
+            $"确定要移出 {result.Remove.Count} 个视频吗？\n"
+            + "库内文件会被移入回收站，外部引用只删除记录。\n"
+            + "它们只是按时长判断的疑似重复项，请确认没有被误选的文件。",
+            "移出疑似重复视频");
+
+        if (confirmed)
+        {
+            await RemoveRecordsAsync(result.Remove);
+        }
+    }
+
+    /// <summary>Selects a media item in the browser, switching to its folder when it is not shown.</summary>
+    private async Task RevealInBrowserAsync(MediaRecord record)
+    {
+        // The library root has no node of its own: "全部媒体" is the node that shows its media.
+        var kind = record.LocationKind == MediaLocationKind.Library && record.Folder.Length == 0
+            ? (MediaLocationKind?)null
+            : record.LocationKind;
+        var folder = kind is null ? null : record.Folder;
+
+        var alreadyShown = FolderTree.SelectedKind == kind
+            && string.Equals(FolderTree.SelectedFolder, folder, StringComparison.OrdinalIgnoreCase);
+
+        if (!alreadyShown)
+        {
+            FolderTree.SelectFolder(kind, folder, notify: false);
+            Browse.SetFolderFilter(kind, folder);
+            await Browse.ReloadAsync(preserveSelection: false);
+        }
+
+        if (Browse.SelectById(record.Id))
+        {
+            SetStatus($"已在浏览区选中“{record.FileName}”。");
+        }
+        else
+        {
+            SetStatus($"浏览区里没有找到“{record.FileName}”，它可能已被移出。");
         }
     }
 
@@ -1553,6 +1690,15 @@ public partial class MainViewModel : ObservableObject
 
     private bool CanUseLibrary() => HasLibrary;
 
+    /// <summary>
+    /// Only a real folder inside the library can be scanned: "全部媒体" and "外部引用" are
+    /// aggregates without a folder of their own, so there is nothing to read for them.
+    /// </summary>
+    private bool CanFindDuplicates() =>
+        HasLibrary
+        && !IsBusy
+        && FolderTree.SelectedNode is { LocationKind: MediaLocationKind.Library, Folder.Length: > 0 };
+
     /// <summary>Only a real folder inside the library can be deleted, not the root or "外部引用".</summary>
     private bool CanDeleteFolder() =>
         HasLibrary
@@ -1644,7 +1790,10 @@ public partial class MainViewModel : ObservableObject
         MoveSelectedCommand.NotifyCanExecuteChanged();
         RenameMediaCommand.NotifyCanExecuteChanged();
         RemoveSelectedCommand.NotifyCanExecuteChanged();
+        FindDuplicatesCommand.NotifyCanExecuteChanged();
     }
+
+    partial void OnIsBusyChanged(bool value) => FindDuplicatesCommand.NotifyCanExecuteChanged();
 
     partial void OnTotalMediaCountChanged(int value) =>
         OnPropertyChanged(nameof(IsLibraryEmpty));
