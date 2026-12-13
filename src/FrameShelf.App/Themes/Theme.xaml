@@ -801,7 +801,13 @@
                 <ToggleButton x:Name="Expander"
                               Style="{StaticResource TreeExpanderStyle}"
                               IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-                <ContentPresenter Grid.Column="1"
+                <!-- PART_Header tells TreeViewItem which element is the row: focusing an item
+                     (a click does) makes WPF bring it into view, and TreeViewItem hands that
+                     request to its header. Without the name the request covers the whole item -
+                     header plus every expanded child - and the tree scrolls the clicked folder
+                     to the top of the viewport. -->
+                <ContentPresenter x:Name="PART_Header"
+                                  Grid.Column="1"
                                   ContentSource="Header"
                                   VerticalAlignment="Center" />
               </Grid>
