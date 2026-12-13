@@ -66,6 +66,7 @@
               <RowDefinition Height="Auto" />
               <RowDefinition Height="Auto" />
               <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="文件名" />
@@ -83,11 +84,32 @@
             <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="格式" />
             <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding ExtensionText}" />
 
-            <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="位置" />
-            <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding LocationText}" />
+            <!-- The way back into the folder tree when "全部媒体" or a search mixes folders: clicking
+                 the folder shows it in the browser and selects it on the left. -->
+            <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="文件夹" />
+            <TextBlock Grid.Row="5"
+                       Grid.Column="1"
+                       Style="{StaticResource DetailValueStyle}"
+                       ToolTip="点击在左侧文件夹树中定位到这个文件所在的文件夹"
+                       Visibility="{Binding CanRevealInFolder, Converter={StaticResource BoolToVisibility}}">
+              <Hyperlink AutomationProperties.AutomationId="RevealFolderLink"
+                         AutomationProperties.Name="在文件夹中定位"
+                         Command="{Binding RevealInFolderCommand}"
+                         Foreground="{StaticResource AccentBrush}">
+                <Run Text="{Binding FolderText}" />
+              </Hyperlink>
+            </TextBlock>
+            <TextBlock Grid.Row="5"
+                       Grid.Column="1"
+                       Style="{StaticResource DetailValueStyle}"
+                       Text="{Binding FolderText}"
+                       Visibility="{Binding CanRevealInFolder, Converter={StaticResource InverseBoolToVisibility}}" />
 
-            <TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="路径" />
-            <TextBlock Grid.Row="6"
+            <TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="位置" />
+            <TextBlock Grid.Row="6" Grid.Column="1" Style="{StaticResource DetailValueStyle}" Text="{Binding LocationText}" />
+
+            <TextBlock Grid.Row="7" Grid.Column="0" Style="{StaticResource CompactLabelStyle}" Text="路径" />
+            <TextBlock Grid.Row="7"
                        Grid.Column="1"
                        Margin="0,0,0,7"
                        FontSize="11"

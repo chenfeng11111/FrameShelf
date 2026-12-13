@@ -68,7 +68,8 @@
                 ToolTip="顶层文件夹可按名称排序，或按「置顶」记录的手动顺序显示；子文件夹始终按名称排序" />
     </Grid>
 
-    <TreeView Grid.Row="2"
+    <TreeView x:Name="FolderTree"
+              Grid.Row="2"
               Margin="6,0,6,8"
               ItemsSource="{Binding Roots}"
               PreviewMouseRightButtonDown="Tree_PreviewMouseRightButtonDown"

@@ -1000,28 +1000,38 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Selects a media item in the browser, switching to its folder when it is not shown.</summary>
-    private async Task RevealInBrowserAsync(MediaRecord record)
+    /// <summary>
+    /// Shows a media item in the browser: switches the browser and the folder tree to the folder that
+    /// holds it and selects the item there. Used by the folder link of the detail panel and by the
+    /// "定位到浏览区" action of the duplicate window.
+    /// </summary>
+    internal async Task RevealInBrowserAsync(MediaRecord record)
     {
-        // The library root has no node of its own: "全部媒体" is the node that shows its media.
-        var kind = record.LocationKind == MediaLocationKind.Library && record.Folder.Length == 0
-            ? (MediaLocationKind?)null
-            : record.LocationKind;
-        var folder = kind is null ? null : record.Folder;
+        ArgumentNullException.ThrowIfNull(record);
+
+        var (kind, folder) = RevealRules.Target(record);
 
         var alreadyShown = FolderTree.SelectedKind == kind
             && string.Equals(FolderTree.SelectedFolder, folder, StringComparison.OrdinalIgnoreCase);
 
         if (!alreadyShown)
         {
-            FolderTree.SelectFolder(kind, folder, notify: false);
+            FolderTree.SelectFolder(kind, folder, notify: false, reveal: true);
             Browse.SetFolderFilter(kind, folder);
+
+            // Switching the folder here bypasses the folder tree callback, so the duration walk has to
+            // be pointed at the new folder explicitly; otherwise a browser sorted by duration keeps
+            // reading the folder the user just left.
+            ApplyMetadataIndexingScope();
+
             await Browse.ReloadAsync(preserveSelection: false);
         }
 
         if (Browse.SelectById(record.Id))
         {
-            SetStatus($"已在浏览区选中“{record.FileName}”。");
+            SetStatus(alreadyShown
+                ? $"已在浏览区选中“{record.FileName}”。"
+                : $"已跳转到“{RevealRules.FolderLabel(record)}”，并选中“{record.FileName}”。");
         }
         else
         {

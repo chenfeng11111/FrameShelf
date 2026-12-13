@@ -73,6 +73,9 @@ public partial class DetailViewModel : ObservableObject
     private string _locationText = UnknownText;
 
     [ObservableProperty]
+    private string _folderText = UnknownText;
+
+    [ObservableProperty]
     private string _resolutionText = UnknownText;
 
     [ObservableProperty]
@@ -95,6 +98,12 @@ public partial class DetailViewModel : ObservableObject
     public bool HasSingleSelection => SelectionCount == 1 && Primary is not null;
 
     public bool HasMultipleSelection => SelectionCount > 1;
+
+    /// <summary>
+    /// True when the folder tree can show the folder of the selection. Files stored directly in the
+    /// library root have no node of their own, so there is nowhere to jump to.
+    /// </summary>
+    public bool CanRevealInFolder => Primary is { } primary && RevealRules.CanReveal(primary.Record);
 
     /// <summary>True when the primary selection is a video; controls the video-only metadata rows.</summary>
     public bool IsVideo => Primary?.Kind == MediaKind.Video;
@@ -189,6 +198,31 @@ public partial class DetailViewModel : ObservableObject
         NotifyComputedProperties();
     }
 
+    /// <summary>
+    /// Switches the browser and the folder tree to the folder of the selected media, so that the
+    /// siblings of a file found in "全部媒体" or in a search result can be browsed. The current
+    /// filters (search, rating, tags) are kept: the item stays visible, and the toolbar's "清除筛选"
+    /// returns to the whole library.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanRevealInFolder))]
+    private async Task RevealInFolderAsync()
+    {
+        if (Primary?.Record is not { } record)
+        {
+            return;
+        }
+
+        // A move or a removal in flight is already rewriting the library; reloading the browser
+        // underneath it would show a half-moved state and fight over the folder the tree selects.
+        if (_owner.IsBusy)
+        {
+            _owner.SetStatus("上一个操作还在进行，请稍后再定位到文件夹。");
+            return;
+        }
+
+        await _owner.RevealInBrowserAsync(record);
+    }
+
     /// <summary>Sets the rating of every selected item; clicking the current value clears it.</summary>
     [RelayCommand]
     private async Task SetRatingAsync(int value)
@@ -235,6 +269,8 @@ public partial class DetailViewModel : ObservableObject
         OnPropertyChanged(nameof(IsVideo));
         OnPropertyChanged(nameof(MetadataTitle));
         OnPropertyChanged(nameof(SelectionSummary));
+        OnPropertyChanged(nameof(CanRevealInFolder));
+        RevealInFolderCommand.NotifyCanExecuteChanged();
     }
 
     private void UpdateFileInfo(MediaItemViewModel item)
@@ -246,6 +282,7 @@ public partial class DetailViewModel : ObservableObject
         ExtensionText = item.Extension;
         FilePathText = item.FilePath;
         LocationText = item.LocationLabel;
+        FolderText = RevealRules.FolderLabel(item.Record);
     }
 
     private void ClearFileInfo()
@@ -257,6 +294,7 @@ public partial class DetailViewModel : ObservableObject
         ExtensionText = UnknownText;
         FilePathText = UnknownText;
         LocationText = UnknownText;
+        FolderText = UnknownText;
     }
 
     private async Task LoadMetadataAsync(MediaItemViewModel item, bool keepCurrentText = false)

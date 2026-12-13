@@ -57,6 +57,13 @@ public partial class FolderTreeViewModel : ObservableObject
 
     public string? SelectedFolder => SelectedNode?.Folder;
 
+    /// <summary>
+    /// Raised when a folder was selected from outside the tree and the view should scroll to it — the
+    /// media of a file that lives in a deep folder, for example. The view cannot simply follow
+    /// <see cref="SelectedNode"/>: choosing a folder with the pointer has to leave the tree where it is.
+    /// </summary>
+    public event Action<FolderNodeViewModel>? RevealRequested;
+
     /// <summary>Connects the tree to the browser.</summary>
     public void Initialize(Action<MediaLocationKind?, string?> onFolderSelected)
     {
@@ -266,12 +273,17 @@ public partial class FolderTreeViewModel : ObservableObject
 
     /// <summary>
     /// Selects the node that shows a folder, where a null <paramref name="locationKind"/> selects
-    /// "全部媒体". Used when a media item has to be shown in the browser.
+    /// "全部媒体". Used when a media item has to be shown in the browser. With
+    /// <paramref name="reveal"/> the view is asked to scroll the node into view as well.
     /// </summary>
-    public void SelectFolder(MediaLocationKind? locationKind, string? folder, bool notify = true) =>
-        SelectNode(FindNode(locationKind, folder) ?? _rootNode!, notify);
+    public void SelectFolder(
+        MediaLocationKind? locationKind,
+        string? folder,
+        bool notify = true,
+        bool reveal = false) =>
+        SelectNode(FindNode(locationKind, folder) ?? _rootNode!, notify, reveal);
 
-    private void SelectNode(FolderNodeViewModel node, bool notify)
+    private void SelectNode(FolderNodeViewModel node, bool notify, bool reveal = false)
     {
         _suppressSelectionCallback = true;
 
@@ -289,6 +301,11 @@ public partial class FolderTreeViewModel : ObservableObject
         finally
         {
             _suppressSelectionCallback = false;
+        }
+
+        if (reveal)
+        {
+            RevealRequested?.Invoke(node);
         }
 
         if (notify)

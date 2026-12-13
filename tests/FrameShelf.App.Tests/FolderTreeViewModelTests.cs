@@ -347,6 +347,53 @@ public sealed class FolderTreeViewModelTests
         Assert.Empty(tree.ManualOrder);
     }
 
+    [Fact]
+    public void RevealingAFolderAsksTheViewToScrollToIt()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("a", "b"), 1)
+        };
+
+        var tree = new FolderTreeViewModel();
+        var folderChanged = false;
+        FolderNodeViewModel? revealed = null;
+
+        tree.Initialize((_, _) => folderChanged = true);
+        tree.RevealRequested += node => revealed = node;
+        tree.Load(folders, 1, ["a", Path.Combine("a", "b")]);
+
+        tree.SelectFolder(MediaLocationKind.Library, Path.Combine("a", "b"), notify: false, reveal: true);
+
+        Assert.Equal(Path.Combine("a", "b"), revealed?.Folder);
+        Assert.Equal(Path.Combine("a", "b"), tree.SelectedFolder);
+        Assert.True(tree.Roots.Single(node => node.Label == "a").IsExpanded);
+
+        // The browser filter is applied by the caller, not by the tree: the media view model already
+        // knows the folder and a second query would fight the reload it started.
+        Assert.False(folderChanged);
+    }
+
+    [Fact]
+    public void SelectingAFolderWithoutARevealLeavesTheTreeWhereItIs()
+    {
+        var folders = new[]
+        {
+            new FolderEntry(MediaLocationKind.Library, Path.Combine("a", "b"), 1)
+        };
+
+        var tree = new FolderTreeViewModel();
+        FolderNodeViewModel? revealed = null;
+
+        tree.RevealRequested += node => revealed = node;
+        tree.Load(folders, 1, ["a", Path.Combine("a", "b")]);
+
+        tree.SelectLibraryFolder(Path.Combine("a", "b"), notify: false);
+
+        Assert.Null(revealed);
+        Assert.Equal(Path.Combine("a", "b"), tree.SelectedFolder);
+    }
+
     private static IEnumerable<FolderNodeViewModel> EnumerateNodes(IEnumerable<FolderNodeViewModel> nodes)
     {
         foreach (var node in nodes)
