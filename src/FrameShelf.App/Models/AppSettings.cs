@@ -72,6 +72,12 @@ public sealed class AppSettings
     public double PlaybackRate { get; set; } = PlaybackRates.Normal;
 
     /// <summary>
+    /// The application's single rating note. It is shared by every media item and every library and
+    /// is shown when hovering the rating note button in the detail panel.
+    /// </summary>
+    public string RatingNote { get; set; } = string.Empty;
+
+    /// <summary>
     /// Maximum disk space used by the thumbnails cached inside one library, in bytes. The least
     /// recently used thumbnails are deleted when the cache grows beyond it.
     /// </summary>

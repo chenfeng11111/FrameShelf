@@ -168,8 +168,8 @@
         <Border Height="1" Margin="0,0,0,12" Background="{StaticResource BorderBrush}" />
 
         <TextBlock Style="{StaticResource SectionLabelStyle}" Text="评分" />
-        <DockPanel>
-          <ItemsControl DockPanel.Dock="Left" ItemsSource="{Binding Stars}">
+        <StackPanel Orientation="Horizontal">
+          <ItemsControl VerticalAlignment="Center" ItemsSource="{Binding Stars}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <StackPanel Orientation="Horizontal" />
@@ -193,7 +193,41 @@
                      FontSize="11"
                      Foreground="{StaticResource TextMutedBrush}"
                      Text="{Binding RatingSummary}" />
-        </DockPanel>
+
+          <!-- One note for the whole application: hover shows it, click edits it. -->
+          <Button Margin="12,0,0,0"
+                  MinHeight="26"
+                  Padding="9,2"
+                  AutomationProperties.AutomationId="RatingNoteButton"
+                  AutomationProperties.Name="评分备注"
+                  Background="{StaticResource AccentSoftBrush}"
+                  BorderBrush="{StaticResource BorderBrush}"
+                  Command="{Binding EditRatingNoteCommand}"
+                  FontSize="11"
+                  ToolTipService.InitialShowDelay="350">
+            <Button.Content>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock VerticalAlignment="Center"
+                           FontSize="11"
+                           Text="评分备注" />
+                <Ellipse Width="5"
+                         Height="5"
+                         Margin="6,0,0,0"
+                         VerticalAlignment="Center"
+                         Fill="{StaticResource StarBrush}"
+                         Visibility="{Binding HasRatingNote, Converter={StaticResource BoolToVisibility}}" />
+              </StackPanel>
+            </Button.Content>
+            <Button.ToolTip>
+              <ToolTip MaxWidth="360"
+                       DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                <TextBlock FontSize="11"
+                           Text="{Binding RatingNoteToolTip}"
+                           TextWrapping="Wrap" />
+              </ToolTip>
+            </Button.ToolTip>
+          </Button>
+        </StackPanel>
         <TextBlock Margin="0,5,0,0"
                    FontSize="10"
                    Foreground="{StaticResource TextMutedBrush}"

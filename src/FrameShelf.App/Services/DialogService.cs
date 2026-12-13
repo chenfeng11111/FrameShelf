@@ -88,6 +88,17 @@ public sealed class DialogService : IDialogService
     }
 
     /// <inheritdoc />
+    public string? PromptRatingNote(string initialValue = "")
+    {
+        var dialog = new RatingNoteDialog(initialValue)
+        {
+            Owner = MainWindow
+        };
+
+        return dialog.ShowDialog() == true ? dialog.Value : null;
+    }
+
+    /// <inheritdoc />
     public NewLibraryRequest? CreateLibrary(string? initialFolder = null)
     {
         var viewModel = new NewLibraryDialogViewModel(this, initialFolder);

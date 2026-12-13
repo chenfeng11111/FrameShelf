@@ -35,6 +35,8 @@ public partial class DetailViewModel : ObservableObject
         {
             Stars.Add(new StarViewModel(value));
         }
+
+        _ratingNote = RatingNoteRules.Normalize(_owner.Settings.RatingNote);
     }
 
     /// <summary>Tags of the current selection, shown as chips that can be removed one by one.</summary>
@@ -121,6 +123,17 @@ public partial class DetailViewModel : ObservableObject
     public string RatingSummary => Primary?.Rating is > 0 and var rating
         ? $"{rating} 星"
         : "未评分";
+
+    /// <summary>The application's single rating note, shown in the note button's tooltip.</summary>
+    [ObservableProperty]
+    private string _ratingNote = string.Empty;
+
+    public bool HasRatingNote => RatingNote.Length > 0;
+
+    /// <summary>What the note button shows on hover: the note, or a hint when there is none.</summary>
+    public string RatingNoteToolTip => HasRatingNote
+        ? RatingNote
+        : "暂无评分备注，点击添加";
 
     public bool HasTags => _libraryTags.Count > 0;
 
@@ -253,6 +266,28 @@ public partial class DetailViewModel : ObservableObject
         {
             _owner.ShowErrorDialog($"设置评分失败：{exception.Message}");
         }
+    }
+
+    /// <summary>
+    /// Opens the note dialog and stores the edited note in the application settings. The note is
+    /// global: it is not attached to the selection or to the open library.
+    /// </summary>
+    [RelayCommand]
+    private void EditRatingNote()
+    {
+        var edited = _owner.Dialogs.PromptRatingNote(RatingNote);
+
+        if (edited is null)
+        {
+            return;
+        }
+
+        var note = RatingNoteRules.Normalize(edited);
+
+        RatingNote = note;
+        _owner.Settings.RatingNote = note;
+        _owner.PersistSettings();
+        _owner.SetStatus(note.Length == 0 ? "已清除评分备注。" : "已保存评分备注。");
     }
 
     private void SelectedCountReset()
@@ -549,4 +584,10 @@ public partial class DetailViewModel : ObservableObject
 
     partial void OnSelectionCountChanged(int value) =>
         NotifyComputedProperties();
+
+    partial void OnRatingNoteChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasRatingNote));
+        OnPropertyChanged(nameof(RatingNoteToolTip));
+    }
 }

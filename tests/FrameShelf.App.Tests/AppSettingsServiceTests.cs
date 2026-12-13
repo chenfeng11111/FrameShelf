@@ -73,6 +73,48 @@ public sealed class AppSettingsServiceTests
     }
 
     [Fact]
+    public void RatingNoteRoundTripsAndIsTrimmed()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+
+        var first = new AppSettingsService(path);
+        first.Load();
+        first.Current.RatingNote = "  用来记录值得收藏的片子  ";
+        first.Save();
+
+        var second = new AppSettingsService(path);
+        second.Load();
+
+        Assert.Equal("用来记录值得收藏的片子", second.Current.RatingNote);
+    }
+
+    [Fact]
+    public void OverlongRatingNoteIsTruncatedWhenLoaded()
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        var note = new string('评', RatingNoteRules.MaxLength + 10);
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { ratingNote = note }));
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        Assert.Equal(RatingNoteRules.MaxLength, service.Current.RatingNote.Length);
+    }
+
+    [Fact]
+    public void MissingRatingNoteLoadsAsEmpty()
+    {
+        using var workspace = new TempDirectory();
+        var service = new AppSettingsService(workspace.Combine("settings.json"));
+
+        service.Load();
+
+        Assert.Equal(string.Empty, service.Current.RatingNote);
+    }
+
+    [Fact]
     public void CorruptFileIsMovedAsideAndDefaultsAreUsed()
     {
         using var workspace = new TempDirectory();

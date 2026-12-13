@@ -430,6 +430,8 @@ public sealed class ImportDialogViewModelTests
 
         public string? PromptText(string title, string label, string initialValue = "") => null;
 
+        public string? PromptRatingNote(string initialValue = "") => null;
+
         public NewLibraryRequest? CreateLibrary(string? initialFolder = null) => null;
 
         public bool ShowImportDialog(ImportDialogViewModel viewModel) =>

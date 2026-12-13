@@ -39,6 +39,9 @@ public interface IDialogService
     /// <summary>Asks for a single line of text; returns null when cancelled.</summary>
     string? PromptText(string title, string label, string initialValue = "");
 
+    /// <summary>Asks for the application's one rating note; returns null when cancelled.</summary>
+    string? PromptRatingNote(string initialValue = "");
+
     /// <summary>Shows the dialog used to create a library; returns null when cancelled.</summary>
     NewLibraryRequest? CreateLibrary(string? initialFolder = null);
 

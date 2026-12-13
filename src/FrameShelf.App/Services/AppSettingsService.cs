@@ -185,6 +185,7 @@ public sealed class AppSettingsService : IAppSettingsService
         }
 
         settings.PlaybackRate = PlaybackRates.Normalize(settings.PlaybackRate);
+        settings.RatingNote = RatingNoteRules.Normalize(settings.RatingNote);
 
         if (settings.ThumbnailCacheLimitBytes < 0)
         {
@@ -304,6 +305,7 @@ public sealed class AppSettingsService : IAppSettingsService
         target.ItemsPerRow = source.ItemsPerRow;
         target.FfmpegPath = source.FfmpegPath;
         target.PlaybackRate = source.PlaybackRate;
+        target.RatingNote = source.RatingNote;
         target.ThumbnailCacheLimitBytes = source.ThumbnailCacheLimitBytes;
         target.RecentLibraries = source.RecentLibraries;
         target.DialogSizes = source.DialogSizes;
