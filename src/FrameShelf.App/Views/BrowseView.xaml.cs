@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using FrameShelf.App.Helpers;
 using FrameShelf.App.ViewModels;
 
 namespace FrameShelf.App.Views;
@@ -267,6 +268,13 @@ public partial class BrowseView : UserControl
 
         // 拖放本身会重新读取一次负载；在 DragEnter 时记住的路径只用于决定是否显示提示。
         var accepted = BrowseDropRules.AcceptedPaths(GetDroppedPaths(e));
+
+        if (accepted.Count > 0 && _browse is { HasLibrary: true })
+        {
+            // 拖放的来源窗口（例如资源管理器）通常仍在前台，先把自己的窗口提到最上层，
+            // 这样随后打开的导入窗口不会被来源窗口压住。
+            WindowActivation.BringToFront(Window.GetWindow(this));
+        }
 
         e.Effects = _browse is not null && _browse.HandleDrop(accepted)
             ? DragDropEffects.Copy

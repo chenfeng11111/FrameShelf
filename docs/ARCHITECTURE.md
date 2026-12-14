@@ -127,7 +127,7 @@ Models
 - 从资源管理器把文件或文件夹拖到浏览区（缩略图网格）会打开导入窗口，拖入的路径已经加进来源列表（`ImportDialogViewModel` 的 `initialSources`），导入方式与目标文件夹仍由用户在窗口里选择和确认——与点「导入…」是同一条流程，只是来源已经填好。
 - 来源列表不区分「选来的」和「拖来的」：拖入的文件与「添加文件…」选中的文件一样是单个文件来源（复制时直接放进目标文件夹），拖入的文件夹与「添加文件夹…」选中的文件夹一样是文件夹来源（递归扫描，复制时在目标文件夹下重建这个文件夹及其子目录），文件夹不会被拆成其中的文件。
 - 目标文件夹默认取文件夹树中当前选中的库内文件夹（`TargetSummary` 会显示）；选中「全部媒体」「外部引用」或引用方式的分组时为资源库根目录。剪切方式照常在开始前二次确认。
-- 浏览区在 `DragEnter` 时用 `BrowseDropRules` 过滤载荷并记住结果，`DragOver` 只更新光标与提示（不重复访问磁盘）；拖动期间显示覆盖层，标注默认目标文件夹与「松开后在导入窗口中选择复制、剪切或仅引用」。`Drop` 时重新读取载荷，经 `BrowseViewModel.HandleDrop` 交给 `MainViewModel.ShowImportDialogAsync` 打开窗口，用户确实导入后刷新文件夹树、标签与浏览区，并重新确定时长索引范围。
+- 浏览区在 `DragEnter` 时用 `BrowseDropRules` 过滤载荷并记住结果，`DragOver` 只更新光标与提示（不重复访问磁盘）；拖动期间显示覆盖层，标注默认目标文件夹与「松开后在导入窗口中选择复制、剪切或仅引用」。`Drop` 时重新读取载荷，若确有可导入的路径且已打开资源库，先经 `WindowActivation.BringToFront` 把主窗口提到最上层（切换一次 `Topmost` 再激活，绕过 Windows 的前台锁定），再经 `BrowseViewModel.HandleDrop` 交给 `MainViewModel.ShowImportDialogAsync` 打开窗口，用户确实导入后刷新文件夹树、标签与浏览区，并重新确定时长索引范围。
 - `BrowseDropRules.AcceptedPaths` 只接受存在的文件夹（其内部的媒体由导入扫描器筛选）与扩展名受支持的文件，并去掉重复路径；不支持的文件在拖动阶段就被拒绝（光标显示为禁止，不显示覆盖层），不会进入来源列表。
 - 拖放区域（`DropArea`）必须显式设置 `Background="Transparent"`：没有背景的面板不参与命中测试，卡片之间的空白处会把拖动事件漏到窗口，无法成为放置目标。`DragLeave` 之后延迟约 150 ms 才收起提示，此后的任何拖动事件都会取消这次收起：指针在列表与卡片之间移动会成对触发 `DragLeave` / `DragEnter`，而按 Esc 取消拖动时只会收到一次 `DragLeave`。
 
