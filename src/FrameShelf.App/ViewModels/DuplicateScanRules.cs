@@ -14,14 +14,13 @@ public sealed record DuplicateToleranceOption(long ToleranceMs, string Label);
 /// </summary>
 public static class DuplicateScanRules
 {
-    /// <summary>弹窗提供的容差选项；第二项为默认值。</summary>
+    /// <summary>弹窗提供的容差选项，按容差升序排列；最大的一项为默认值。</summary>
     public static IReadOnlyList<DuplicateToleranceOption> ToleranceOptions { get; } =
     [
-        new(0, "严格（完全相同）"),
+        new(0, "严格相同"),
+        new(200, "±0.2 秒"),
         new(500, "±0.5 秒"),
-        new(1000, "±1 秒（推荐）"),
-        new(3000, "±3 秒"),
-        new(10000, "±10 秒")
+        new(1000, "±1 秒（推荐）")
     ];
 
     /// <summary>弹窗初始使用的选项。</summary>

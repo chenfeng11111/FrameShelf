@@ -42,7 +42,7 @@ public sealed class AppSettingsServiceTests
         first.Current.LeftColumnRatio = 0.25;
         first.Current.RightColumnRatio = 0.3;
         first.Current.DuplicatePreviewRatio = 0.4;
-        first.Current.DuplicateToleranceMs = 3_000;
+        first.Current.DuplicateToleranceMs = 500;
         first.Current.LeftTopRatio = 0.7;
         first.Current.RightTopRatio = 0.4;
         first.Current.ItemsPerRow = 8;
@@ -62,7 +62,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(0.25, second.Current.LeftColumnRatio);
         Assert.Equal(0.3, second.Current.RightColumnRatio);
         Assert.Equal(0.4, second.Current.DuplicatePreviewRatio);
-        Assert.Equal(3_000, second.Current.DuplicateToleranceMs);
+        Assert.Equal(500, second.Current.DuplicateToleranceMs);
         Assert.Equal(0.7, second.Current.LeftTopRatio);
         Assert.Equal(0.4, second.Current.RightTopRatio);
         Assert.Equal(8, second.Current.ItemsPerRow);
@@ -229,9 +229,11 @@ public sealed class AppSettingsServiceTests
 
     [Theory]
     [InlineData("0", 0)]
+    [InlineData("200", 200)]
+    [InlineData("300", 200)]
     [InlineData("500", 500)]
     [InlineData("2000", 1000)]
-    [InlineData("60000", 10000)]
+    [InlineData("60000", 1000)]
     public void DuplicateToleranceIsSnappedToOfferedOptions(string stored, long expected)
     {
         using var workspace = new TempDirectory();

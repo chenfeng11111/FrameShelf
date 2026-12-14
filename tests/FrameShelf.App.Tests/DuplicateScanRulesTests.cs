@@ -183,7 +183,9 @@ public sealed class DuplicateScanRulesTests
         Assert.Equal(1_000, DuplicateScanRules.ResolveTolerance(1_000).ToleranceMs);
         Assert.Equal(1_000, DuplicateScanRules.ResolveTolerance(2_000).ToleranceMs);
         Assert.Equal(0, DuplicateScanRules.ResolveTolerance(-5).ToleranceMs);
-        Assert.Equal(10_000, DuplicateScanRules.ResolveTolerance(60_000).ToleranceMs);
+        Assert.Equal(200, DuplicateScanRules.ResolveTolerance(200).ToleranceMs);
+        Assert.Equal(200, DuplicateScanRules.ResolveTolerance(300).ToleranceMs);
+        Assert.Equal(1_000, DuplicateScanRules.ResolveTolerance(60_000).ToleranceMs);
     }
 
     [Fact]

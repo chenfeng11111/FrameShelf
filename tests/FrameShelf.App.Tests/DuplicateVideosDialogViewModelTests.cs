@@ -65,15 +65,15 @@ public sealed class DuplicateVideosDialogViewModelTests
     {
         using var fixture = await Fixture.CreateAsync(
             Candidate(1, "a.mp4", 10_000),
-            Candidate(2, "b.mp4", 12_500));
+            Candidate(2, "b.mp4", 10_400));
         var settings = new FakeSettings();
-        settings.Current.DuplicateToleranceMs = 3_000;
+        settings.Current.DuplicateToleranceMs = 500;
 
         using var viewModel = fixture.CreateViewModel(settings);
         await viewModel.WaitForScanAsync();
 
-        Assert.Equal(3_000, viewModel.SelectedTolerance.ToleranceMs);
-        Assert.Equal(3_000, fixture.Scan.LastOptions!.ToleranceMs);
+        Assert.Equal(500, viewModel.SelectedTolerance.ToleranceMs);
+        Assert.Equal(500, fixture.Scan.LastOptions!.ToleranceMs);
         Assert.Single(viewModel.Groups);
         Assert.Equal(0, settings.Saves);
     }
@@ -105,10 +105,10 @@ public sealed class DuplicateVideosDialogViewModelTests
         using var viewModel = fixture.CreateViewModel(settings);
         await viewModel.WaitForScanAsync();
 
-        var tolerance = viewModel.ToleranceOptions.Single(option => option.ToleranceMs == 3_000);
+        var tolerance = viewModel.ToleranceOptions.Single(option => option.ToleranceMs == 500);
         viewModel.SelectedTolerance = tolerance;
 
-        Assert.Equal(3_000, settings.Current.DuplicateToleranceMs);
+        Assert.Equal(500, settings.Current.DuplicateToleranceMs);
         Assert.Equal(1, settings.Saves);
     }
 
