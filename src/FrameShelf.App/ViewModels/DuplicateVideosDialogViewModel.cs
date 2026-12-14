@@ -31,6 +31,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     private readonly ILibraryStore _store;
     private readonly IDuplicateScanService _scan;
     private readonly CancellationToken _libraryToken;
+    private readonly IAppSettingsService? _settings;
     private readonly ThumbnailLoader _thumbnailLoader;
     private readonly List<DuplicateCandidate> _candidates = [];
 
@@ -57,6 +58,7 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
     /// <param name="thumbnailService">供缩略图使用，与浏览区共用缓存。</param>
     /// <param name="preview">右栏的播放器面板；由此视图模型持有。</param>
     /// <param name="libraryToken">资源库关闭时触发取消。</param>
+    /// <param name="settings">应用设置，用于恢复并记住上次选择的容差；为 null 时使用默认容差且不保存。</param>
     public DuplicateVideosDialogViewModel(
         Library library,
         string folder,
@@ -64,19 +66,23 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         IDuplicateScanService scan,
         IThumbnailService thumbnailService,
         PreviewViewModel preview,
-        CancellationToken libraryToken)
+        CancellationToken libraryToken,
+        IAppSettingsService? settings = null)
     {
         _library = library ?? throw new ArgumentNullException(nameof(library));
         _folder = folder ?? throw new ArgumentNullException(nameof(folder));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _scan = scan ?? throw new ArgumentNullException(nameof(scan));
         _libraryToken = libraryToken;
+        _settings = settings;
 
         ArgumentNullException.ThrowIfNull(thumbnailService);
         ArgumentNullException.ThrowIfNull(preview);
 
         _thumbnailLoader = new ThumbnailLoader(thumbnailService);
-        _selectedTolerance = DuplicateScanRules.DefaultTolerance;
+        _selectedTolerance = settings is null
+            ? DuplicateScanRules.DefaultTolerance
+            : DuplicateScanRules.ResolveTolerance(settings.Current.DuplicateToleranceMs);
 
         Preview = preview;
 
@@ -974,6 +980,8 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
 
     partial void OnSelectedToleranceChanged(DuplicateToleranceOption value)
     {
+        PersistTolerance(value.ToleranceMs);
+
         if (!_ready || _result is null)
         {
             return;
@@ -982,6 +990,28 @@ public sealed partial class DuplicateVideosDialogViewModel : ObservableObject, I
         // 时长已经采集过了：只有分组需要改变，因此不访问磁盘。
         RebuildGroups();
         UpdateSummary();
+    }
+
+    /// <summary>记住本次选择的容差供下次查重使用；配置文件不可写时保留在内存中。</summary>
+    private void PersistTolerance(long toleranceMs)
+    {
+        var settings = _settings;
+
+        if (settings is null || settings.Current.DuplicateToleranceMs == toleranceMs)
+        {
+            return;
+        }
+
+        settings.Current.DuplicateToleranceMs = toleranceMs;
+
+        try
+        {
+            settings.Save();
+        }
+        catch (Exception)
+        {
+            // 设置无法写入时，容差在本次会话内依然生效。
+        }
     }
 
     partial void OnIncludeSubfoldersChanged(bool value)

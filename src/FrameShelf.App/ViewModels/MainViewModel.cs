@@ -1042,7 +1042,8 @@ public partial class MainViewModel : ObservableObject
                 _duplicateScanService,
                 _thumbnailService,
                 preview,
-                _libraryToken);
+                _libraryToken,
+                _settings);
         }
         catch (Exception exception)
         {

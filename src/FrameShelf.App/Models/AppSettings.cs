@@ -52,6 +52,12 @@ public sealed class AppSettings
     /// </summary>
     public double DuplicatePreviewRatio { get; set; } = DefaultDuplicatePreviewRatio;
 
+    /// <summary>
+    /// 查重窗口上次选择的时长容差，单位为毫秒。下次打开查重窗口（包括重启应用后）沿用该值；
+    /// 只保存查重选项中的值。
+    /// </summary>
+    public long DuplicateToleranceMs { get; set; } = DuplicateScanOptions.DefaultToleranceMs;
+
     /// <summary>文件夹树占用的左栏高度比例（0-1）。</summary>
     public double LeftTopRatio { get; set; } = 0.6;
 

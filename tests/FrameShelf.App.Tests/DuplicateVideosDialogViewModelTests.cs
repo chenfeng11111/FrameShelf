@@ -61,6 +61,58 @@ public sealed class DuplicateVideosDialogViewModelTests
     }
 
     [Fact]
+    public async Task TheSavedToleranceIsRestored()
+    {
+        using var fixture = await Fixture.CreateAsync(
+            Candidate(1, "a.mp4", 10_000),
+            Candidate(2, "b.mp4", 12_500));
+        var settings = new FakeSettings();
+        settings.Current.DuplicateToleranceMs = 3_000;
+
+        using var viewModel = fixture.CreateViewModel(settings);
+        await viewModel.WaitForScanAsync();
+
+        Assert.Equal(3_000, viewModel.SelectedTolerance.ToleranceMs);
+        Assert.Equal(3_000, fixture.Scan.LastOptions!.ToleranceMs);
+        Assert.Single(viewModel.Groups);
+        Assert.Equal(0, settings.Saves);
+    }
+
+    [Fact]
+    public async Task ASavedToleranceOutsideTheOfferedListIsNormalized()
+    {
+        using var fixture = await Fixture.CreateAsync(
+            Candidate(1, "a.mp4", 10_000),
+            Candidate(2, "b.mp4", 10_100));
+        var settings = new FakeSettings();
+        settings.Current.DuplicateToleranceMs = 2_000;
+
+        using var viewModel = fixture.CreateViewModel(settings);
+        await viewModel.WaitForScanAsync();
+
+        Assert.Equal(1_000, viewModel.SelectedTolerance.ToleranceMs);
+        Assert.Equal(1_000, fixture.Scan.LastOptions!.ToleranceMs);
+    }
+
+    [Fact]
+    public async Task ChoosingAToleranceIsSaved()
+    {
+        using var fixture = await Fixture.CreateAsync(
+            Candidate(1, "a.mp4", 10_000),
+            Candidate(2, "b.mp4", 10_600));
+        var settings = new FakeSettings();
+
+        using var viewModel = fixture.CreateViewModel(settings);
+        await viewModel.WaitForScanAsync();
+
+        var tolerance = viewModel.ToleranceOptions.Single(option => option.ToleranceMs == 3_000);
+        viewModel.SelectedTolerance = tolerance;
+
+        Assert.Equal(3_000, settings.Current.DuplicateToleranceMs);
+        Assert.Equal(1, settings.Saves);
+    }
+
+    [Fact]
     public async Task TogglingSubfoldersRunsANewScanWithTheNewScope()
     {
         using var fixture = await Fixture.CreateAsync(
@@ -610,14 +662,15 @@ public sealed class DuplicateVideosDialogViewModelTests
             };
         }
 
-        public DuplicateVideosDialogViewModel CreateViewModel() => new(
+        public DuplicateVideosDialogViewModel CreateViewModel(IAppSettingsService? settings = null) => new(
             Library,
             Path.Combine("旅行"),
             Store,
             Scan,
             Thumbnails,
             new PreviewViewModel(Thumbnails),
-            CancellationToken.None);
+            CancellationToken.None,
+            settings);
 
         public void Dispose()
         {
@@ -653,6 +706,27 @@ public sealed class DuplicateVideosDialogViewModelTests
             LastOptions = options;
 
             return Pending?.Task ?? Task.FromResult(Handler(scope, options, cancellationToken));
+        }
+    }
+
+    private sealed class FakeSettings : IAppSettingsService
+    {
+        public AppSettings Current { get; } = new();
+
+        public int Saves { get; private set; }
+
+        public void Load()
+        {
+        }
+
+        public void Save() => Saves++;
+
+        public void AddRecentLibrary(Library library)
+        {
+        }
+
+        public void RemoveRecentLibrary(string rootPath)
+        {
         }
     }
 

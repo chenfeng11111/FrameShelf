@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using FrameShelf.App.Models;
+using FrameShelf.App.ViewModels;
 
 [assembly: InternalsVisibleTo("FrameShelf.App.Tests")]
 
@@ -175,6 +176,9 @@ public sealed class AppSettingsService : IAppSettingsService
             AppSettings.MaxDuplicatePreviewRatio,
             AppSettings.DefaultDuplicatePreviewRatio);
 
+        settings.DuplicateToleranceMs =
+            DuplicateScanRules.ResolveTolerance(settings.DuplicateToleranceMs).ToleranceMs;
+
         settings.LeftTopRatio = SanitizeRatio(settings.LeftTopRatio);
         settings.RightTopRatio = SanitizeRatio(settings.RightTopRatio);
         settings.ItemsPerRow = BrowseZoom.Clamp(settings.ItemsPerRow);
@@ -298,6 +302,7 @@ public sealed class AppSettingsService : IAppSettingsService
         target.LeftColumnRatio = source.LeftColumnRatio;
         target.RightColumnRatio = source.RightColumnRatio;
         target.DuplicatePreviewRatio = source.DuplicatePreviewRatio;
+        target.DuplicateToleranceMs = source.DuplicateToleranceMs;
         target.LeftTopRatio = source.LeftTopRatio;
         target.RightTopRatio = source.RightTopRatio;
         target.ItemsPerRow = source.ItemsPerRow;

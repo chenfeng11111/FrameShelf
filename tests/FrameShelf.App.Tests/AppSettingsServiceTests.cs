@@ -21,6 +21,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(ColumnRatios.DefaultLeft, service.Current.LeftColumnRatio);
         Assert.Equal(ColumnRatios.DefaultRight, service.Current.RightColumnRatio);
         Assert.Equal(AppSettings.DefaultDuplicatePreviewRatio, service.Current.DuplicatePreviewRatio);
+        Assert.Equal(DuplicateScanOptions.DefaultToleranceMs, service.Current.DuplicateToleranceMs);
         Assert.Equal(BrowseZoom.DefaultItemsPerRow, service.Current.ItemsPerRow);
         Assert.Equal(PlaybackRates.Normal, service.Current.PlaybackRate);
         Assert.Equal(AppSettings.DefaultThumbnailCacheLimitBytes, service.Current.ThumbnailCacheLimitBytes);
@@ -41,6 +42,7 @@ public sealed class AppSettingsServiceTests
         first.Current.LeftColumnRatio = 0.25;
         first.Current.RightColumnRatio = 0.3;
         first.Current.DuplicatePreviewRatio = 0.4;
+        first.Current.DuplicateToleranceMs = 3_000;
         first.Current.LeftTopRatio = 0.7;
         first.Current.RightTopRatio = 0.4;
         first.Current.ItemsPerRow = 8;
@@ -60,6 +62,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(0.25, second.Current.LeftColumnRatio);
         Assert.Equal(0.3, second.Current.RightColumnRatio);
         Assert.Equal(0.4, second.Current.DuplicatePreviewRatio);
+        Assert.Equal(3_000, second.Current.DuplicateToleranceMs);
         Assert.Equal(0.7, second.Current.LeftTopRatio);
         Assert.Equal(0.4, second.Current.RightTopRatio);
         Assert.Equal(8, second.Current.ItemsPerRow);
@@ -222,6 +225,23 @@ public sealed class AppSettingsServiceTests
         service.Load();
 
         Assert.Equal(expected, service.Current.DuplicatePreviewRatio, 6);
+    }
+
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("500", 500)]
+    [InlineData("2000", 1000)]
+    [InlineData("60000", 10000)]
+    public void DuplicateToleranceIsSnappedToOfferedOptions(string stored, long expected)
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.Combine("settings.json");
+        File.WriteAllText(path, $$"""{ "duplicateToleranceMs": {{stored}} }""");
+
+        var service = new AppSettingsService(path);
+        service.Load();
+
+        Assert.Equal(expected, service.Current.DuplicateToleranceMs);
     }
 
     [Fact]
