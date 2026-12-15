@@ -109,4 +109,13 @@ public partial class MediaItemViewModel : ObservableObject
 
     partial void OnThumbnailChanged(ImageSource? value) =>
         OnPropertyChanged(nameof(HasThumbnail));
+
+    partial void OnIsMissingChanged(bool value)
+    {
+        // 原文件丢失后，即使缩略图在检测到丢失之前已经加载完成，也不再显示它。
+        if (value)
+        {
+            Thumbnail = null;
+        }
+    }
 }

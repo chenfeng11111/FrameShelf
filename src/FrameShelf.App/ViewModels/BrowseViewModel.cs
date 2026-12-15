@@ -805,7 +805,7 @@ public partial class BrowseViewModel : ObservableObject
     /// <summary>卡片被实例化时开始加载缩略图。</summary>
     public void RequestThumbnail(MediaItemViewModel item)
     {
-        if (_store is null || item.Thumbnail is not null || _thumbnailRequests.ContainsKey(item))
+        if (_store is null || item.IsMissing || item.Thumbnail is not null || _thumbnailRequests.ContainsKey(item))
         {
             return;
         }
@@ -1147,7 +1147,7 @@ public partial class BrowseViewModel : ObservableObject
 
             var image = await _thumbnailLoader.LoadAsync(store.Library, item.Record, cancellation.Token);
 
-            if (!cancellation.IsCancellationRequested && Items.Contains(item))
+            if (!cancellation.IsCancellationRequested && !item.IsMissing && Items.Contains(item))
             {
                 item.Thumbnail = image;
             }

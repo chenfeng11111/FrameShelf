@@ -34,9 +34,20 @@
           <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
           <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
         </DataTrigger>
+        <!-- 丢失的卡片用红色底与红色边框突出显示，不再整体降低透明度。 -->
         <DataTrigger Binding="{Binding IsMissing}" Value="True">
-          <Setter Property="Opacity" Value="0.55" />
+          <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}" />
+          <Setter Property="Background" Value="{StaticResource DangerSoftBrush}" />
         </DataTrigger>
+        <!-- 丢失且选中时保留红色底，同时用加粗蓝框表示选中。 -->
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding IsSelected}" Value="True" />
+            <Condition Binding="{Binding IsMissing}" Value="True" />
+          </MultiDataTrigger.Conditions>
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="BorderThickness" Value="2" />
+        </MultiDataTrigger>
       </Style.Triggers>
     </Style>
   </UserControl.Resources>
@@ -274,20 +285,57 @@
                       </Grid.RowDefinitions>
 
                       <Border Grid.Row="0"
-                              Background="{StaticResource TileBrush}"
                               CornerRadius="8,8,0,0"
                               ClipToBounds="True">
+                        <Border.Style>
+                          <Style TargetType="Border">
+                            <Setter Property="Background" Value="{StaticResource TileBrush}" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource DangerTileBrush}" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Border.Style>
                         <Grid>
                           <TextBlock HorizontalAlignment="Center"
                                      VerticalAlignment="Center"
                                      FontSize="18"
                                      FontWeight="SemiBold"
                                      Foreground="{StaticResource TextMutedBrush}"
-                                     Text="{Binding Extension}" />
+                                     Text="{Binding Extension}"
+                                     Visibility="{Binding IsMissing, Converter={StaticResource InverseBoolToVisibility}}" />
+                          <!-- 文件丢失时即使缩略图已经加载过也不显示，统一换成通用丢失占位。 -->
                           <Image Margin="3"
                                  RenderOptions.BitmapScalingMode="HighQuality"
                                  Source="{Binding Thumbnail}"
-                                 Stretch="Uniform" />
+                                 Stretch="Uniform"
+                                 Visibility="{Binding IsMissing, Converter={StaticResource InverseBoolToVisibility}}" />
+                          <Viewbox Margin="6"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Stretch="Uniform"
+                                   StretchDirection="DownOnly"
+                                   Visibility="{Binding IsMissing, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel>
+                              <Path Width="28"
+                                    Height="22"
+                                    HorizontalAlignment="Center"
+                                    Data="M 3 4 H 21 V 18 H 3 Z M 6 15 L 10 10.5 L 13 13.5 L 16.5 9.5 L 21 14.5 M 5 2.5 L 19 19.5"
+                                    Fill="Transparent"
+                                    Stroke="{StaticResource DangerBrush}"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    StrokeStartLineCap="Round"
+                                    StrokeThickness="1.6" />
+                              <TextBlock Margin="0,5,0,0"
+                                         HorizontalAlignment="Center"
+                                         FontSize="10"
+                                         FontWeight="SemiBold"
+                                         Foreground="{StaticResource DangerBrush}"
+                                         Text="原文件丢失" />
+                            </StackPanel>
+                          </Viewbox>
                           <StackPanel Margin="6"
                                       HorizontalAlignment="Left"
                                       VerticalAlignment="Top"
@@ -302,12 +350,12 @@
                                          Text="引用" />
                             </Border>
                             <Border Padding="5,1"
-                                    Background="{StaticResource BadgeBrush}"
+                                    Background="{StaticResource DangerBrush}"
                                     CornerRadius="4"
                                     Visibility="{Binding IsMissing, Converter={StaticResource BoolToVisibility}}">
                               <TextBlock FontSize="9"
                                          FontWeight="SemiBold"
-                                         Foreground="{StaticResource DangerBrush}"
+                                         Foreground="White"
                                          Text="丢失" />
                             </Border>
                           </StackPanel>

@@ -24,6 +24,7 @@
   <SolidColorBrush x:Key="AccentSoftBrush" Color="#24324D" />
   <SolidColorBrush x:Key="DangerBrush" Color="#E46767" />
   <SolidColorBrush x:Key="DangerSoftBrush" Color="#2E2024" />
+  <SolidColorBrush x:Key="DangerTileBrush" Color="#382026" />
   <SolidColorBrush x:Key="StarBrush" Color="#E8B34B" />
   <SolidColorBrush x:Key="BadgeBrush" Color="#B3212731" />
 
