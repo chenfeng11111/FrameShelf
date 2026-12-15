@@ -268,17 +268,26 @@ public partial class BrowseView : UserControl
 
         // 拖放本身会重新读取一次负载；在 DragEnter 时记住的路径只用于决定是否显示提示。
         var accepted = BrowseDropRules.AcceptedPaths(GetDroppedPaths(e));
+        var browse = _browse;
+        var acceptedDrop = browse is { HasLibrary: true } && accepted.Count > 0;
 
-        if (accepted.Count > 0 && _browse is { HasLibrary: true })
+        e.Effects = acceptedDrop ? DragDropEffects.Copy : DragDropEffects.None;
+
+        if (!acceptedDrop)
         {
-            // 拖放的来源窗口（例如资源管理器）通常仍在前台，先把自己的窗口提到最上层，
-            // 这样随后打开的导入窗口不会被来源窗口压住。
-            WindowActivation.BringToFront(Window.GetWindow(this));
+            return;
         }
 
-        e.Effects = _browse is not null && _browse.HandleDrop(accepted)
-            ? DragDropEffects.Copy
-            : DragDropEffects.None;
+        // 此时仍处在来源窗口（例如资源管理器）的 DoDragDrop 调用栈中，来源窗口仍是前台窗口。
+        // 如果同步打开导入弹窗，拖放要等弹窗关闭才会结束，来源窗口会一直压在弹窗上面。
+        // 因此先让 Drop 回调返回、等拖放彻底结束后，再在下一轮消息中把主窗口提到最上层并打开弹窗。
+        Dispatcher.BeginInvoke(
+            new Action(() =>
+            {
+                WindowActivation.BringToFront(Window.GetWindow(this));
+                browse!.HandleDrop(accepted);
+            }),
+            DispatcherPriority.Background);
     }
 
     private void ApplyDropState(DragEventArgs e)
