@@ -122,14 +122,23 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <Button Grid.Column="0"
-                Width="52"
-                Margin="0,0,8,0"
-                Padding="0,5"
-                Command="{Binding TogglePlayCommand}"
-                Content="{Binding PlayButtonText}"
-                Style="{StaticResource ToolbarButtonStyle}"
-                ToolTip="播放 / 暂停" />
+        <StackPanel Grid.Column="0"
+                    Margin="0,0,8,0"
+                    Orientation="Horizontal">
+          <Button Width="52"
+                  Margin="0,0,6,0"
+                  Padding="0,5"
+                  Command="{Binding TogglePlayCommand}"
+                  Content="{Binding PlayButtonText}"
+                  Style="{StaticResource ToolbarButtonStyle}"
+                  ToolTip="播放 / 暂停" />
+          <Button Width="52"
+                  Padding="0,5"
+                  Command="{Binding StopPlaybackCommand}"
+                  Content="停止"
+                  Style="{StaticResource ToolbarButtonStyle}"
+                  ToolTip="停止播放" />
+        </StackPanel>
 
         <!-- 两个滑块都刻意不参与键盘焦点：Slider 会在鼠标按下时获取焦点，而获得焦点的滑块会
              把 ← / → 用于调整自身数值，因此拖动过音量之后，方向键会改变音量而不是拖动视频。 -->

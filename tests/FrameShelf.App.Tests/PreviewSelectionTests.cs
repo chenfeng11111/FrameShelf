@@ -39,6 +39,32 @@ public sealed class PreviewSelectionTests
         Assert.Equal("00:00 / 01:35", preview.TimeText);
     }
 
+    [Fact]
+    public async Task StoppingResetsPositionAndKeepsTheMetadataDuration()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        workspace.CreateFile(Path.Combine("Library", "clip.mp4"), "video");
+        var video = Assert.Single(await store.AddMediaAsync(
+            [TestRecords.Library("clip.mp4", "clip.mp4", kind: MediaKind.Video)]));
+
+        await store.SaveMetadataAsync(video.Id, new MediaMetadata { Duration = TimeSpan.FromSeconds(95) });
+
+        using var preview = new PreviewViewModel(new NullThumbnailService());
+        preview.AttachStore(store);
+        preview.Show(library, video);
+
+        await WaitUntilAsync(() => preview.TimeText == "00:00 / 01:35");
+
+        preview.StopPlaybackCommand.Execute(null);
+
+        Assert.False(preview.IsPlaying);
+        Assert.False(preview.ShowVideo);
+        Assert.Equal("00:00 / 01:35", preview.TimeText);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);

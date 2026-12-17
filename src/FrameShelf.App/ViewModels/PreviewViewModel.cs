@@ -286,7 +286,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowMarkers));
 
         CancelLoad();
-        StopPlayback();
+        ResetPlayback();
         StopAnimation();
         ClearImage();
         ShowVideo = false;
@@ -875,9 +875,10 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         {
             if (player.IsPlaying)
             {
+                // 暂停不释放播放占用：同文件的缩略图生成与元数据读取仍会延后，
+                // 直到用户真正停止播放、播放结束或切换到其他视频。
                 player.Pause();
                 IsPlaying = false;
-                ReleasePlaybackLease();
                 return;
             }
         }
@@ -894,6 +895,79 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
 
         EnsurePlaying();
+    }
+
+    /// <summary>
+    /// 停止当前视频播放并释放播放占用，重置到起点并恢复显示封面；
+    /// 之后再次点击播放会从头开始播放。
+    /// </summary>
+    [RelayCommand]
+    private void StopPlayback()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _playbackTimer.Stop();
+        _pendingSeekMs = -1;
+
+        var player = _player;
+
+        if (player is not null)
+        {
+            try
+            {
+                if (player.IsPlaying
+                    || player.State is VLCState.Opening
+                        or VLCState.Buffering
+                        or VLCState.Paused
+                        or VLCState.Ended)
+                {
+                    player.Stop();
+                }
+            }
+            catch (Exception)
+            {
+                // 播放器已经停止，或正在被释放。
+            }
+        }
+
+        var media = _media;
+        _media = null;
+        _playbackStarted = false;
+
+        if (media is not null)
+        {
+            try
+            {
+                media.Dispose();
+            }
+            catch (Exception)
+            {
+                // 播放器停止使用媒体后再释放它。
+            }
+        }
+
+        ReleasePlaybackLease();
+        IsPlaying = false;
+        SeekValue = 0;
+        _appliedPlaybackRate = double.NaN;
+        TimeText = _markerDurationMs > 0
+            ? $"00:00 / {FormatHelpers.FormatTime(_markerDurationMs)}"
+            : "00:00 / 00:00";
+        OnPropertyChanged(nameof(CanAddMarker));
+
+        if (ShowVideo)
+        {
+            ShowVideo = false;
+            ClearImage();
+
+            if (_library is { } library && _record is { } record)
+            {
+                _ = LoadThumbnailAsync(library, record);
+            }
+        }
     }
 
     /// <summary>
@@ -1217,7 +1291,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         _disposed = true;
 
         CancelLoad();
-        StopPlayback();
+        ResetPlayback();
         StopAnimation();
         _playbackTimer.Tick -= OnPlaybackTick;
         _animationTimer.Tick -= OnAnimationTick;
@@ -1594,11 +1668,10 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         PlayerChanged?.Invoke();
     }
 
-    private void StopPlayback()
+    private void ResetPlayback()
     {
         _playbackTimer.Stop();
         _pendingSeekMs = -1;
-        ReleasePlaybackLease();
 
         var player = _player;
 
@@ -1638,6 +1711,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             }
         }
 
+        ReleasePlaybackLease();
         IsPlaying = false;
         SeekValue = 0;
         TimeText = "00:00 / 00:00";
