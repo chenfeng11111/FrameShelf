@@ -30,6 +30,9 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     /// <summary>动画定时器调度的最长延迟；帧延迟超过该时长时保留最后一帧。</summary>
     private static readonly TimeSpan MaxAnimationDelay = TimeSpan.FromSeconds(1);
 
+    /// <summary>LibVLC 对本地文件的预读缓存（毫秒）；慢速移动硬盘上更大缓存可减少断流与花屏。</summary>
+    internal const int FileCachingMs = 3000;
+
     /// <summary>左右方向键每次移动播放位置的秒数。</summary>
     public const int SeekStepSeconds = 5;
 
@@ -42,6 +45,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private readonly IThumbnailService _thumbnailService;
     private readonly IDialogService? _dialogs;
     private readonly IAppSettingsService? _settings;
+    private readonly MediaPlaybackCoordinator _playbackCoordinator;
 
     private Library? _library;
     private MediaRecord? _record;
@@ -65,11 +69,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private LibVLC? _libVlc;
     private MediaPlayer? _player;
     private Media? _media;
+    private string? _currentVideoPath;
+    private bool _playbackStarted;
+    private IDisposable? _playbackLease;
 
     private double _viewportWidth;
     private double _viewportHeight;
-    private bool _pauseWhenStarted;
-    private bool _startupMuted;
     private bool _disposed;
 
     /// <summary>使用组合根中的服务创建预览面板。</summary>
@@ -77,7 +82,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         : this(
             (services ?? throw new ArgumentNullException(nameof(services))).ThumbnailService,
             services.Dialogs,
-            services.Settings)
+            services.Settings,
+            services.PlaybackCoordinator)
     {
     }
 
@@ -85,13 +91,15 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     internal PreviewViewModel(
         IThumbnailService thumbnailService,
         IDialogService? dialogs = null,
-        IAppSettingsService? settings = null)
+        IAppSettingsService? settings = null,
+        MediaPlaybackCoordinator? playbackCoordinator = null)
     {
         ArgumentNullException.ThrowIfNull(thumbnailService);
 
         _thumbnailService = thumbnailService;
         _dialogs = dialogs;
         _settings = settings;
+        _playbackCoordinator = playbackCoordinator ?? new MediaPlaybackCoordinator();
 
         // 选择框与生效的倍速是同一个选择：保存的倍速未知或缺失时，回退到最接近的
         // 可选倍速，这样播放器永远不会收到它会拒绝的倍速。
@@ -148,8 +156,16 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     public string MarkerHintText =>
         "播放或点击进度条定位到需要的位置，再点「＋ 添加标记」记录当前进度并填写备注；点击标记即可跳转。";
 
-    /// <summary>连接已打开资源库的存储，以便读取和写入标记。</summary>
-    public void AttachStore(ILibraryStore? store) => _store = store;
+    /// <summary>连接已打开资源库的存储，以便读取和写入标记及元数据时长。</summary>
+    public void AttachStore(ILibraryStore? store)
+    {
+        _store = store;
+
+        if (store is not null && _record is { Kind: MediaKind.Video } record)
+        {
+            _ = LoadMetadataDurationAsync(record.Id);
+        }
+    }
 
     /// <summary>当前媒体的文件名；未选择任何内容时显示提示文案。</summary>
     public string Title => _record?.FileName ?? "未选择媒体";
@@ -284,7 +300,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (record.Kind == MediaKind.Video)
+        if (record.Kind == MediaKind.Video && MarkerEditingEnabled)
         {
             // 标记属于资源库数据，因此即使文件本身缺失也会照常列出。
             _markerMediaId = record.Id;
@@ -305,13 +321,76 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         else
         {
-            // 播放器会静默地准备好，以便获知时长；在用户开始播放之前，
-            // 面板显示缩略图。
-            StartPlayback(path);
+            // 选中视频只显示封面并从元数据读取时长；直到用户真正点击播放才创建媒体并播放。
+            _currentVideoPath = path;
+            _ = LoadMetadataDurationAsync(record.Id);
             _ = LoadThumbnailAsync(library, record);
         }
 
         OnPropertyChanged(nameof(CanAddMarker));
+    }
+
+    /// <summary>
+    /// 更新当前视频的时长；供详情面板在从文件提取并保存元数据后通知预览面板。
+    /// </summary>
+    internal void UpdateDurationFromMetadata(long mediaId, MediaMetadata? metadata)
+    {
+        if (_disposed || _record is not { Kind: MediaKind.Video } record || record.Id != mediaId)
+        {
+            return;
+        }
+
+        if (metadata?.Duration is not { } duration || duration <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        ApplyDuration((long)Math.Round(duration.TotalMilliseconds, MidpointRounding.AwayFromZero));
+    }
+
+    /// <summary>从资源库数据库读取当前视频的元数据时长，避免为了获知时长而启动播放器。</summary>
+    private async Task LoadMetadataDurationAsync(long mediaId)
+    {
+        var store = _store;
+
+        if (store is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var metadata = await store.GetMetadataAsync(mediaId);
+
+            if (_disposed || _record is not { Kind: MediaKind.Video } record || record.Id != mediaId)
+            {
+                return;
+            }
+
+            if (metadata?.Duration is { } duration && duration > TimeSpan.Zero)
+            {
+                ApplyDuration((long)Math.Round(duration.TotalMilliseconds, MidpointRounding.AwayFromZero));
+            }
+        }
+        catch (Exception)
+        {
+            // 时长只是显示信息；读取失败时等待播放后由播放器提供。
+        }
+    }
+
+    private void ApplyDuration(long durationMs)
+    {
+        if (durationMs <= 0)
+        {
+            return;
+        }
+
+        UpdateMarkerDuration(durationMs);
+
+        if (_player is null || !_playbackStarted)
+        {
+            TimeText = $"00:00 / {FormatHelpers.FormatTime(durationMs)}";
+        }
     }
 
     /// <summary>资源库关闭时停止播放并清空面板。</summary>
@@ -762,24 +841,33 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void TogglePlay()
     {
-        var player = _player;
-
-        if (player is null || _media is null)
+        if (_disposed)
         {
             return;
         }
 
-        // 播放会用视频视图取代缩略图。
-        if (!ShowVideo)
+        if (_media is null)
         {
-            ShowVideo = true;
-            ClearImage();
+            // 选中的视频尚未开始播放：第一次点击“播放”才创建媒体并真正播放。
+            if (!IsVideo || _currentVideoPath is null)
+            {
+                return;
+            }
+
+            if (!ShowVideo)
+            {
+                ShowVideo = true;
+                ClearImage();
+            }
+
+            EnsurePlaying();
+            return;
         }
 
-        if (_pauseWhenStarted)
+        var player = _player;
+
+        if (player is null)
         {
-            // 用户在首帧暂停之前就开始了播放。
-            EnsurePlaying();
             return;
         }
 
@@ -789,6 +877,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             {
                 player.Pause();
                 IsPlaying = false;
+                ReleasePlaybackLease();
                 return;
             }
         }
@@ -796,6 +885,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         {
             Message = $"无法播放：{exception.Message}";
             return;
+        }
+
+        if (!ShowVideo)
+        {
+            ShowVideo = true;
+            ClearImage();
         }
 
         EnsurePlaying();
@@ -1008,35 +1103,32 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private void RequestStatus(string message) => StatusRequested?.Invoke(message);
 
     /// <summary>
-    /// 直接启动或继续播放当前视频，不在播放与暂停之间切换；启动时的自动暂停会被取消，
-    /// 以保证播放真正开始。播放器拒绝该调用时返回 false。
+    /// 直接启动或继续播放当前视频，不在播放与暂停之间切换。
+    /// 首次调用时按需创建媒体；播放器拒绝该调用时返回 false。
     /// </summary>
     private bool EnsurePlaying()
     {
-        var player = _player;
-        var media = _media;
-
-        if (player is null || media is null)
+        if (!EnsurePlaybackMedia())
         {
             return false;
         }
 
+        var player = _player!;
+        var media = _media!;
+
+        AcquirePlaybackLease();
+
         try
         {
-            if (_pauseWhenStarted)
+            if (!_playbackStarted || player.State is VLCState.Ended or VLCState.Stopped or VLCState.Error)
             {
-                _pauseWhenStarted = false;
-                RestoreMute();
-
-                if (!player.IsPlaying)
+                if (player.State is VLCState.Playing or VLCState.Paused or VLCState.Ended or VLCState.Error)
                 {
-                    player.Play();
+                    player.Stop();
                 }
-            }
-            else if (player.State is VLCState.Ended or VLCState.Stopped)
-            {
-                player.Stop();
+
                 player.Play(media);
+                _playbackStarted = true;
             }
             else if (!player.IsPlaying)
             {
@@ -1044,6 +1136,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
             }
 
             IsPlaying = true;
+            _playbackTimer.Start();
 
             // LibVLC 会拒绝在输入打开之前设置的倍速，因此在这里再次应用。
             ApplyPlaybackRate();
@@ -1051,6 +1144,41 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception)
         {
+            ReleasePlaybackLease();
+            Message = $"无法播放：{exception.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>按需创建播放器与当前视频的媒体对象，但不启动播放。</summary>
+    private bool EnsurePlaybackMedia()
+    {
+        if (_player is not null && _media is not null)
+        {
+            return true;
+        }
+
+        var path = _currentVideoPath;
+
+        if (path is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            EnsurePlayer();
+            _media = new Media(_libVlc!, path, FromType.FromPath);
+            _appliedPlaybackRate = double.NaN;
+            _playbackStarted = false;
+            OnPropertyChanged(nameof(CanAddMarker));
+            return true;
+        }
+        catch (Exception exception)
+        {
+            var media = _media;
+            _media = null;
+            media?.Dispose();
             Message = $"无法播放：{exception.Message}";
             return false;
         }
@@ -1142,7 +1270,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
     partial void OnIsMutedChanged(bool value)
     {
-        if (_player is not null && !_startupMuted)
+        if (_player is not null)
         {
             _player.Mute = value;
         }
@@ -1360,8 +1488,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// 加载视频的缓存缩略图，使面板在开始播放前就有画面。
-    /// 无法生成缩略图时，面板兜底显示暂停的首帧。
+    /// 加载视频的缓存缩略图作为封面；选中视频只显示封面，直到用户真正点击播放。
     /// </summary>
     private async Task LoadThumbnailAsync(Library library, MediaRecord record)
     {
@@ -1380,7 +1507,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
             if (thumbnailPath is null)
             {
-                ShowVideo = true;
+                // 没有封面时保持封面区域，直到用户真正点击播放再显示视频视图。
                 return;
             }
 
@@ -1397,7 +1524,6 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
             if (bitmap is null)
             {
-                ShowVideo = true;
                 return;
             }
 
@@ -1415,10 +1541,7 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            if (CanShowThumbnail(cancellation))
-            {
-                ShowVideo = true;
-            }
+            // 无法生成封面时保持封面区域，直到用户点击播放。
         }
         finally
         {
@@ -1438,32 +1561,6 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         && ReferenceEquals(cancellation, _loadCancellation)
         && !ShowVideo;
 
-    private void StartPlayback(string path)
-    {
-        try
-        {
-            EnsurePlayer();
-
-            _media = new Media(_libVlc!, path, FromType.FromPath);
-
-            // 视频从不自动开始播放：播放会静默启动，仅用于解码首帧，
-            // 并在播放器报告正在播放后立即再次暂停。
-            _pauseWhenStarted = true;
-            _startupMuted = true;
-            _appliedPlaybackRate = double.NaN;  // 新的输入从正常速度开始
-            _player!.Mute = true;
-            _player.Play(_media);
-            _playbackTimer.Start();
-            IsPlaying = false;
-        }
-        catch (Exception exception)
-        {
-            _pauseWhenStarted = false;
-            RestoreMute();
-            Message = $"无法播放：{exception.Message}";
-        }
-    }
-
     private void EnsurePlayer()
     {
         if (_player is not null)
@@ -1475,7 +1572,10 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         try
         {
-            _libVlc = new LibVLC("--no-metadata-network-access", "--no-video-title-show");
+            _libVlc = new LibVLC(
+                "--no-metadata-network-access",
+                "--no-video-title-show",
+                $"--file-caching={FileCachingMs}");
         }
         catch (VLCException)
         {
@@ -1497,9 +1597,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     private void StopPlayback()
     {
         _playbackTimer.Stop();
-        _pauseWhenStarted = false;
         _pendingSeekMs = -1;
-        RestoreMute();
+        ReleasePlaybackLease();
 
         var player = _player;
 
@@ -1507,7 +1606,11 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         {
             try
             {
-                if (player.IsPlaying || player.State is VLCState.Paused or VLCState.Ended)
+                if (player.IsPlaying
+                    || player.State is VLCState.Opening
+                        or VLCState.Buffering
+                        or VLCState.Paused
+                        or VLCState.Ended)
                 {
                     player.Stop();
                 }
@@ -1520,6 +1623,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         var media = _media;
         _media = null;
+        _playbackStarted = false;
+        _currentVideoPath = null;
 
         if (media is not null)
         {
@@ -1537,6 +1642,28 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         SeekValue = 0;
         TimeText = "00:00 / 00:00";
         _appliedPlaybackRate = double.NaN;
+    }
+
+    private void AcquirePlaybackLease()
+    {
+        if (_playbackLease is not null)
+        {
+            return;
+        }
+
+        var path = _currentVideoPath;
+
+        if (path is not null)
+        {
+            _playbackLease = _playbackCoordinator.BeginPlayback(path);
+        }
+    }
+
+    private void ReleasePlaybackLease()
+    {
+        var lease = _playbackLease;
+        _playbackLease = null;
+        lease?.Dispose();
     }
 
     private void ClearImage()
@@ -1585,19 +1712,12 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
 
         try
         {
-            if (_pauseWhenStarted && player.State == VLCState.Playing)
+            if (player.State is VLCState.Ended or VLCState.Error)
             {
-                // 兜底处理：万一 Playing 事件被漏掉。
-                _pauseWhenStarted = false;
-                player.Pause();
+                ReleasePlaybackLease();
             }
 
-            if (_startupMuted && !player.IsPlaying)
-            {
-                RestoreMute();
-            }
-
-            IsPlaying = player.IsPlaying && !_pauseWhenStarted;
+            IsPlaying = player.IsPlaying;
 
             if (IsPlaying && _appliedPlaybackRate != PlaybackRate)
             {
@@ -1610,14 +1730,16 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
                 SeekValue = Math.Clamp(player.Position, 0f, 1f) * 1000;
             }
 
-            UpdateMarkerDuration(player.Length);
+            var length = player.Length;
+            UpdateMarkerDuration(length);
 
             if (_pendingSeekMs >= 0 && SeekToPosition(_pendingSeekMs))
             {
                 _pendingSeekMs = -1;
             }
 
-            TimeText = $"{FormatHelpers.FormatTime(player.Time)} / {FormatHelpers.FormatTime(player.Length)}";
+            var total = length > 0 ? length : _markerDurationMs;
+            TimeText = $"{FormatHelpers.FormatTime(player.Time)} / {FormatHelpers.FormatTime(total)}";
         }
         catch (Exception)
         {
@@ -1649,6 +1771,8 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
         {
             if (!_disposed && IsVideo)
             {
+                ReleasePlaybackLease();
+                IsPlaying = false;
                 Message = "播放出错，无法显示此视频。";
             }
         }));
@@ -1657,38 +1781,6 @@ public sealed partial class PreviewViewModel : ObservableObject, IDisposable
     {
         // 输入此时已打开，因此这是应用倍速的最早时机。
         ApplyPlaybackRate();
-
-        if (!_pauseWhenStarted)
-        {
-            return;
-        }
-
-        _pauseWhenStarted = false;
-
-        try
-        {
-            _player?.Pause();
-        }
-        catch (Exception)
-        {
-            // 播放器正在被释放。
-        }
-    }
-
-    /// <summary>静默的首帧暂停之后，重新应用用户的静音设置。</summary>
-    private void RestoreMute()
-    {
-        if (!_startupMuted)
-        {
-            return;
-        }
-
-        _startupMuted = false;
-
-        if (_player is not null)
-        {
-            _player.Mute = IsMuted;
-        }
     }
 
     private int GetDecodeLimit()

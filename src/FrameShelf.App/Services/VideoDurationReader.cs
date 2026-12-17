@@ -29,7 +29,8 @@ internal static class VideoDurationReader
         Library library,
         ILibraryStore store,
         IMetadataService metadata,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MediaPlaybackCoordinator? playbackCoordinator = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(library);
@@ -37,6 +38,14 @@ internal static class VideoDurationReader
         ArgumentNullException.ThrowIfNull(metadata);
 
         var path = record.ResolvePath(library.RootPath);
+
+        if (playbackCoordinator is not null)
+        {
+            // 该文件正在预览播放时，延后读取元数据，避免与播放争抢磁盘。
+            await playbackCoordinator
+                .WaitWhilePlayingAsync(path, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         if (!File.Exists(path))
         {

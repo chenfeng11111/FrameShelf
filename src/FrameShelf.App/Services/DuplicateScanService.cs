@@ -24,12 +24,17 @@ public sealed class DuplicateScanService : IDuplicateScanService
 
     private readonly IMetadataService _metadata;
     private readonly IThumbnailService _thumbnails;
+    private readonly MediaPlaybackCoordinator? _playbackCoordinator;
 
     /// <summary>使用负责补齐时长和缩略图哈希的读取器创建本次扫描。</summary>
-    public DuplicateScanService(IMetadataService metadata, IThumbnailService thumbnails)
+    public DuplicateScanService(
+        IMetadataService metadata,
+        IThumbnailService thumbnails,
+        MediaPlaybackCoordinator? playbackCoordinator = null)
     {
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
         _thumbnails = thumbnails ?? throw new ArgumentNullException(nameof(thumbnails));
+        _playbackCoordinator = playbackCoordinator;
     }
 
     /// <inheritdoc />
@@ -161,7 +166,13 @@ public sealed class DuplicateScanService : IDuplicateScanService
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (await VideoDurationReader
-                        .EnsureMetadataAsync(record, library, store, _metadata, cancellationToken)
+                        .EnsureMetadataAsync(
+                            record,
+                            library,
+                            store,
+                            _metadata,
+                            cancellationToken,
+                            _playbackCoordinator)
                         .ConfigureAwait(false))
                 {
                     indexed++;

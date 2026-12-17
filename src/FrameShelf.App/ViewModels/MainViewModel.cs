@@ -67,6 +67,8 @@ public partial class MainViewModel : ObservableObject
         Detail = new DetailViewModel(this, services.MetadataService);
         Preview = new PreviewViewModel(services);
         Preview.StatusRequested += message => SetStatus(message);
+        Detail.MetadataResolved += (mediaId, metadata) =>
+            Preview.UpdateDurationFromMetadata(mediaId, metadata);
 
         FolderTree.Initialize(OnFolderSelected);
         FolderTree.PropertyChanged += (_, e) =>
@@ -1031,6 +1033,7 @@ public partial class MainViewModel : ObservableObject
 
         var folder = node.Folder;
         var preview = new PreviewViewModel(_services);
+        preview.AttachStore(store);
         DuplicateVideosDialogViewModel viewModel;
 
         try
@@ -1521,7 +1524,11 @@ public partial class MainViewModel : ObservableObject
     {
         StopMetadataIndexing();
 
-        var indexer = new MetadataIndexer(library, store, _metadataService);
+        var indexer = new MetadataIndexer(
+            library,
+            store,
+            _metadataService,
+            _services.PlaybackCoordinator);
         indexer.Progressed += OnMetadataIndexProgress;
         indexer.Finished += OnMetadataIndexFinished;
         _metadataIndexer = indexer;

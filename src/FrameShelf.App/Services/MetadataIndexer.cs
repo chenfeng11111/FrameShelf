@@ -43,6 +43,7 @@ public sealed class MetadataIndexer : IDisposable
     private readonly Library _library;
     private readonly ILibraryStore _store;
     private readonly IMetadataService _metadata;
+    private readonly MediaPlaybackCoordinator _playbackCoordinator;
     private readonly SynchronizationContext? _context;
     private readonly object _sync = new();
 
@@ -52,11 +53,16 @@ public sealed class MetadataIndexer : IDisposable
     private bool _disposed;
 
     /// <summary>为一个已打开的资源库创建索引器。</summary>
-    public MetadataIndexer(Library library, ILibraryStore store, IMetadataService metadata)
+    public MetadataIndexer(
+        Library library,
+        ILibraryStore store,
+        IMetadataService metadata,
+        MediaPlaybackCoordinator? playbackCoordinator = null)
     {
         _library = library ?? throw new ArgumentNullException(nameof(library));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
+        _playbackCoordinator = playbackCoordinator ?? new MediaPlaybackCoordinator();
 
         // 进度在创建索引器的线程（UI 线程）上报告，这样绑定就不必再做线程封送。
         // 没有同步上下文时（测试中）事件会直接就地触发。
@@ -240,7 +246,13 @@ public sealed class MetadataIndexer : IDisposable
     /// 分析一个视频并保存结果。找到时长时返回 true。
     /// </summary>
     private Task<bool> IndexAsync(MediaRecord record, CancellationToken cancellationToken) =>
-        VideoDurationReader.EnsureMetadataAsync(record, _library, _store, _metadata, cancellationToken);
+        VideoDurationReader.EnsureMetadataAsync(
+            record,
+            _library,
+            _store,
+            _metadata,
+            cancellationToken,
+            _playbackCoordinator);
 
     private MediaQuery? TakeScope()
     {

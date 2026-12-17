@@ -38,6 +38,9 @@ public partial class DetailViewModel : ObservableObject
         _ratingNote = RatingNoteRules.Normalize(_owner.Settings.RatingNote);
     }
 
+    /// <summary>某个媒体项的元数据读取或提取完成后引发，供预览面板刷新时长。</summary>
+    public event Action<long, MediaMetadata?>? MetadataResolved;
+
     /// <summary>当前选中项的标签，以可逐个移除的标签块形式显示。</summary>
     public ObservableCollection<TagAssignmentViewModel> AssignedTags { get; } = [];
 
@@ -374,6 +377,7 @@ public partial class DetailViewModel : ObservableObject
 
             item.Metadata = metadata;
             ApplyMetadata(metadata);
+            MetadataResolved?.Invoke(item.Id, metadata);
         }
         catch (OperationCanceledException)
         {

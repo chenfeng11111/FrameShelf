@@ -10,11 +10,14 @@ public sealed class AppServices : IDisposable
     public AppServices()
     {
         ImportService = new ImportService(FolderScanner);
-        ThumbnailService = new ThumbnailService(Settings);
-        DuplicateScanService = new DuplicateScanService(MetadataService, ThumbnailService);
+        ThumbnailService = new ThumbnailService(Settings, PlaybackCoordinator);
+        DuplicateScanService = new DuplicateScanService(MetadataService, ThumbnailService, PlaybackCoordinator);
         Settings.Load();
         Dialogs = new DialogService(Settings);
     }
+
+    /// <summary>协调预览播放与同文件缩略图生成、元数据读取的协调器。</summary>
+    public MediaPlaybackCoordinator PlaybackCoordinator { get; } = new();
 
     public IFolderScanner FolderScanner { get; } = new FolderScanner();
 

@@ -314,6 +314,38 @@ public sealed class MetadataIndexerTests
     }
 
     [Fact]
+    public async Task IndexingOfThePlayingFileWaitsUntilPlaybackEnds()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        using var store = await TestLibrary.OpenStoreAsync(library);
+
+        var mediaPath = workspace.CreateFile(Path.Combine("Library", "a.mp4"), "video-a");
+        var inserted = await store.AddMediaAsync(
+            [TestRecords.Library("a.mp4", "a.mp4", kind: MediaKind.Video)]);
+
+        var metadata = new FakeMetadataService(_ => new MediaMetadata { Duration = TimeSpan.FromSeconds(7) });
+        var coordinator = new MediaPlaybackCoordinator();
+        using var indexer = new MetadataIndexer(library, store, metadata, coordinator);
+
+        var lease = coordinator.BeginPlayback(mediaPath);
+        indexer.Request(FolderScope(string.Empty));
+
+        await Task.Delay(200);
+
+        Assert.Equal(0, metadata.CallCount);
+
+        lease.Dispose();
+
+        await indexer.WaitForIdleAsync().WaitAsync(Timeout);
+
+        Assert.Equal(1, metadata.CallCount);
+        Assert.Equal(
+            TimeSpan.FromSeconds(7),
+            (await store.GetMetadataAsync(inserted[0].Id))?.Duration);
+    }
+
+    [Fact]
     public async Task DisposingStopsTheRun()
     {
         using var workspace = new TempDirectory();

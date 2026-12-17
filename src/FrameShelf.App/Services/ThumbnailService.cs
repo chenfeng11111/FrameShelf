@@ -30,6 +30,8 @@ public sealed class ThumbnailService : IThumbnailService
     private readonly IThumbnailGenerator _videoGenerator;
     private readonly IThumbnailGenerator _imageGenerator;
     private readonly ThumbnailCache _cache;
+    private readonly MediaPlaybackCoordinator _playbackCoordinator;
+    private readonly SemaphoreSlim _generationGate = new(1, 1);
 
     private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _inFlight =
         new(StringComparer.OrdinalIgnoreCase);
@@ -37,13 +39,14 @@ public sealed class ThumbnailService : IThumbnailService
     /// <summary>
     /// 创建使用 Windows Shell、ffmpeg 和 SkiaSharp 生成缩略图的服务。
     /// </summary>
-    public ThumbnailService(IAppSettingsService settings)
+    public ThumbnailService(IAppSettingsService settings, MediaPlaybackCoordinator? playbackCoordinator = null)
         : this(
             settings,
             new ShellThumbnailGenerator(),
             new FfmpegThumbnailGenerator(),
             new SkiaImageThumbnailGenerator(),
-            new ThumbnailCache())
+            new ThumbnailCache(),
+            playbackCoordinator)
     {
     }
 
@@ -55,7 +58,8 @@ public sealed class ThumbnailService : IThumbnailService
         IThumbnailGenerator shellGenerator,
         IThumbnailGenerator videoGenerator,
         IThumbnailGenerator imageGenerator,
-        ThumbnailCache? cache = null)
+        ThumbnailCache? cache = null,
+        MediaPlaybackCoordinator? playbackCoordinator = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(shellGenerator);
@@ -67,6 +71,7 @@ public sealed class ThumbnailService : IThumbnailService
         _videoGenerator = videoGenerator;
         _imageGenerator = imageGenerator;
         _cache = cache ?? new ThumbnailCache();
+        _playbackCoordinator = playbackCoordinator ?? new MediaPlaybackCoordinator();
     }
 
     /// <inheritdoc />
@@ -144,6 +149,39 @@ public sealed class ThumbnailService : IThumbnailService
     }
 
     private async Task<string?> GenerateCoreAsync(
+        Library library,
+        MediaRecord record,
+        string mediaPath,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            // 正向该文件播放时先等待，播放暂停或结束后再生成；随后取得串行化锁，
+            // 保证整个服务同一时刻只生成一张缩略图（包括 ffmpeg 回退）。
+            await _playbackCoordinator
+                .WaitWhilePlayingAsync(mediaPath, cancellationToken)
+                .ConfigureAwait(false);
+            await _generationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                if (_playbackCoordinator.IsPlaying(mediaPath))
+                {
+                    // 等待锁期间可能又开始了播放；释放锁后重新等待。
+                    continue;
+                }
+
+                return await GenerateCoreSerializedAsync(library, record, mediaPath, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                _generationGate.Release();
+            }
+        }
+    }
+
+    private async Task<string?> GenerateCoreSerializedAsync(
         Library library,
         MediaRecord record,
         string mediaPath,

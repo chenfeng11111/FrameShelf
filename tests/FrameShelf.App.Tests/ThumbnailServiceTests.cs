@@ -264,6 +264,61 @@ public sealed class ThumbnailServiceTests
     }
 
     [Fact]
+    public async Task GenerationIsSerializedAcrossDifferentRecords()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        var first = CreateRecord(21, "a.jpg");
+        var second = CreateRecord(22, "b.jpg");
+        CreateMediaFile(library, first);
+        CreateMediaFile(library, second);
+
+        var generator = new StubGenerator { Delay = TimeSpan.FromMilliseconds(150) };
+        var service = CreateService(generator);
+
+        var results = await Task.WhenAll(
+            service.GetThumbnailAsync(library, first),
+            service.GetThumbnailAsync(library, second));
+
+        Assert.All(results, Assert.NotNull);
+        Assert.Equal(2, generator.CallCount);
+        Assert.Equal(1, generator.MaxConcurrency);
+    }
+
+    [Fact]
+    public async Task GenerationOfThePlayingFileWaitsUntilPlaybackEnds()
+    {
+        using var workspace = new TempDirectory();
+        var library = await TestLibrary.CreateAsync(workspace);
+        var record = CreateRecord(23, "a.jpg");
+        var mediaPath = CreateMediaFile(library, record);
+
+        var coordinator = new MediaPlaybackCoordinator();
+        var generator = new StubGenerator();
+        var service = new ThumbnailService(
+            new FakeSettings(),
+            generator,
+            generator,
+            generator,
+            playbackCoordinator: coordinator);
+
+        var lease = coordinator.BeginPlayback(mediaPath);
+        var pending = service.GetThumbnailAsync(library, record);
+
+        await Task.Delay(150);
+
+        Assert.Equal(0, generator.CallCount);
+        Assert.False(pending.IsCompleted);
+
+        lease.Dispose();
+
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.NotNull(result);
+        Assert.Equal(1, generator.CallCount);
+    }
+
+    [Fact]
     public async Task CancelledRequestPropagatesTheCancellation()
     {
         using var workspace = new TempDirectory();
@@ -341,8 +396,12 @@ public sealed class ThumbnailServiceTests
     private sealed class StubGenerator : IThumbnailGenerator
     {
         private int _calls;
+        private int _active;
+        private int _maxConcurrency;
 
         public int CallCount => Volatile.Read(ref _calls);
+
+        public int MaxConcurrency => Volatile.Read(ref _maxConcurrency);
 
         public bool Succeeds { get; set; } = true;
 
@@ -351,16 +410,36 @@ public sealed class ThumbnailServiceTests
         /// <summary>桩写出的缩略图大小；未设置时会写出一个有效的 JPEG。</summary>
         public int? PayloadSize { get; set; }
 
-        public Task<bool> TryGenerateAsync(ThumbnailRequest request, CancellationToken cancellationToken)
+        public async Task<bool> TryGenerateAsync(ThumbnailRequest request, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _calls);
 
-            if (!Succeeds)
+            var active = Interlocked.Increment(ref _active);
+
+            while (true)
             {
-                return Task.FromResult(false);
+                var current = Volatile.Read(ref _maxConcurrency);
+
+                if (active <= current
+                    || Interlocked.CompareExchange(ref _maxConcurrency, active, current) == current)
+                {
+                    break;
+                }
             }
 
-            return WriteAsync(request, cancellationToken);
+            try
+            {
+                if (!Succeeds)
+                {
+                    return false;
+                }
+
+                return await WriteAsync(request, cancellationToken);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _active);
+            }
         }
 
         private async Task<bool> WriteAsync(ThumbnailRequest request, CancellationToken cancellationToken)

@@ -23,8 +23,8 @@ internal sealed class ShellThumbnailGenerator : IThumbnailGenerator
 
     private const int CoInitApartmentThreaded = 0x2;
 
-    /// <summary>并行处理 Shell 请求的 STA 线程数量。</summary>
-    private const int WorkerCount = 4;
+    /// <summary>处理 Shell 请求的 STA 线程数量；缩略图生成串行执行，只需一个工作线程。</summary>
+    private const int WorkerCount = 1;
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     private static readonly Guid ShellItemImageFactoryIid = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
