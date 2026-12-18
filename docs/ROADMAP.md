@@ -87,5 +87,5 @@
 - [ ] 日志与崩溃报告
 - [ ] 界面自动化测试与关键流程集成测试
 - [ ] 图标、安装包、发布配置（self-contained / framework-dependent）
-- [x] MIT 许可证
+- [x] GPLv2+ 许可证（随 libmpv 播放方案由 MIT 调整，见 LICENSE）
 - [ ] 贡献指南

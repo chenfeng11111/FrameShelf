@@ -166,4 +166,9 @@ FrameShelf/
 
 ## 许可
 
-本项目采用 [MIT 许可证](LICENSE)。
+本项目采用 **GNU General Public License v2.0 或更高版本（GPL-2.0-or-later，GPLv2+）**，见 [LICENSE](LICENSE)。
+
+说明：
+
+- 项目最初以 MIT 许可证发布；因重写方案确定使用 GPLv2+ 的 [libmpv](https://github.com/mpv-player/mpv)（及 FFmpeg）作为播放后端，项目开源协议自本调整起改为 GPLv2+。此前已发布版本仍可按其原先的 MIT 许可证使用。
+- 随安装包分发 libmpv、FFmpeg 等第三方组件时，需同时提供对应许可证文本、版权声明与源码获取方式；第三方组件清单与源码归档流程在 Rust 重写实施阶段补齐（计划见 [`docs/RUST_REWRITE_PLAN.md`](docs/RUST_REWRITE_PLAN.md)）。
