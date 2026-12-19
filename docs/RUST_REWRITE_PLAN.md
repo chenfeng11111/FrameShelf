@@ -322,6 +322,8 @@ FrameShelf/
 
 **退出门禁**：便携构建目录（`dist/FrameShelf/`）在干净环境直接运行；更新路径（拉取源码/标签后重新构建）验证通过；验收清单 100% 勾选或遗留项有明确说明。
 
+> **进度（2026-12-19）**：Phase 5 启动。测试迁移报告落地（`docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个迁移/等价覆盖，`BackgroundWorkTests` 4 项以无头流程与人工清单替代）；新增 `legacy_fixture_thumbnail_cache_is_reused_without_generating` 集成测试，确认两份旧版夹具的 `.frameshelf/thumbnails/<id>.jpg` 被 `ThumbnailService` 直接复用且不调用生成器。其余兼容性（旧版读新版改动、设置/迁移/版本拒绝复核）、性能基准、打包发布与 dogfood 待继续。
+
 ### Phase 6（后续，不阻塞 Windows 交付）— Android 与局域网资源访问
 
 Windows 版本稳定（完成 Phase 0–5 并 dogfood 通过）后单独立项：

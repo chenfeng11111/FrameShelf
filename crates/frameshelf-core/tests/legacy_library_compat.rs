@@ -27,16 +27,23 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error as StdError;
-use std::fs;
+use std::fs::{self, FileTimes, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
+
+use frameshelf_core::CancelToken;
 
 use frameshelf_core::models::{
     FolderEntry, FolderOrderState, FolderSortMode, Library, LibraryManifest, MediaKind,
     MediaLocationKind, MediaMarker, MediaMetadata, MediaQuery, MediaRecord, MediaSortField,
     SortDirection, Tag, TagGroup, TagMatchMode, VideoDurationEntry,
 };
+use frameshelf_core::services::playback::MediaPlaybackCoordinator;
+use frameshelf_core::services::thumbnails::ThumbnailService;
 use frameshelf_core::store::SqliteLibraryStore;
-use frameshelf_core::traits::LibraryBackend;
+use frameshelf_core::traits::{LibraryBackend, ThumbnailGenerator, ThumbnailRequest};
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
@@ -1832,6 +1839,127 @@ fn verify_fixture(fixture_name: &str, expected_sort_mode: &str) -> TestResult {
     Ok(())
 }
 
+/// 只计数、不写文件的生成器：用于确认旧版夹具的缩略图缓存被直接复用。
+struct CountingGenerator {
+    calls: Arc<AtomicUsize>,
+}
+
+impl ThumbnailGenerator for CountingGenerator {
+    fn name(&self) -> &'static str {
+        "legacy-fixture-counting-generator"
+    }
+
+    fn try_generate(
+        &self,
+        _request: &ThumbnailRequest,
+        _cancel: &CancelToken,
+    ) -> frameshelf_core::Result<bool> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(false)
+    }
+}
+
+/// 旧版夹具缩略图缓存复用：命中 `<id>.jpg` 时不调用任何生成器，返回原文件内容，
+/// 且文件名/JPEG 格式满足新实现直接显示的要求（P5-06）。
+fn verify_legacy_thumbnail_cache_reuse(fixture_name: &str) -> TestResult {
+    let fixtures = fixtures_dir();
+    let manifest = load_manifest(&fixtures, fixture_name)?;
+    let temp_dir = tempfile::tempdir()?;
+    let copied_root = temp_dir.path().join(fixture_name);
+    copy_dir_all(&fixtures.join(fixture_name), &copied_root)?;
+
+    let library = Library::new(
+        copied_root.to_string_lossy().into_owned(),
+        manifest.library.name.clone(),
+    );
+    let store = SqliteLibraryStore::open_library(&library)?;
+    let records = store.query_media(&MediaQuery::default())?;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let generator: Arc<dyn ThumbnailGenerator> = Arc::new(CountingGenerator {
+        calls: Arc::clone(&calls),
+    });
+    let service = ThumbnailService::new_with_kind_generators(
+        Arc::clone(&generator),
+        Arc::clone(&generator),
+        generator,
+        Arc::new(MediaPlaybackCoordinator::new()),
+        0,
+    );
+    let token = CancelToken::new();
+
+    let now = SystemTime::now();
+    let past = now - Duration::from_secs(3600);
+    assert!(
+        !manifest.thumbnails.is_empty(),
+        "旧版夹具应至少包含一张缩略图"
+    );
+
+    let mut verified = 0usize;
+    for thumbnail in &manifest.thumbnails {
+        let manifest_media = manifest
+            .media
+            .iter()
+            .find(|media| media.id == thumbnail.media_id)
+            .unwrap_or_else(|| panic!("夹具缩略图引用了不存在的媒体 id {}", thumbnail.media_id));
+        if manifest_media.location_kind != 0 {
+            // 外部引用记录保存的是生成夹具机器上的绝对路径；换机器后源文件不存在，
+            // 旧版行为是不复用缩略图而直接返回 null，因此这里只验证库内媒体。
+            continue;
+        }
+        let record = records
+            .iter()
+            .find(|record| record.id == thumbnail.media_id)
+            .unwrap_or_else(|| panic!("夹具缩略图引用了不存在的媒体 id {}", thumbnail.media_id));
+        verified += 1;
+        let media_path = record.resolve_path(library.root_path());
+        let thumbnail_path = library.thumbnail_directory().join(&thumbnail.file_name);
+        assert!(
+            media_path.is_file(),
+            "缩略图对应的媒体文件应存在: {}",
+            media_path.display()
+        );
+        assert!(
+            thumbnail_path.is_file(),
+            "旧版缩略图文件应存在: {}",
+            thumbnail_path.display()
+        );
+
+        // 把媒体文件时间调到过去、缩略图时间调到当前，避免复制顺序影响新鲜度判定。
+        for (path, modified) in [(&media_path, past), (&thumbnail_path, now)] {
+            let file = OpenOptions::new().write(true).open(path)?;
+            file.set_times(FileTimes::new().set_modified(modified))?;
+        }
+
+        let original_bytes = fs::read(&thumbnail_path)?;
+        let returned = service
+            .get_thumbnail(&library, record, &token)?
+            .unwrap_or_else(|| panic!("旧版缓存应被复用: {}", thumbnail_path.display()));
+        assert_eq!(
+            returned, thumbnail_path,
+            "旧版缩略图路径应为 .frameshelf/thumbnails/{}.jpg",
+            thumbnail.media_id
+        );
+        assert_eq!(
+            fs::read(&returned)?,
+            original_bytes,
+            "复用旧版缩略图不应改写文件内容（media_id={}）",
+            thumbnail.media_id
+        );
+    }
+
+    assert!(
+        verified >= 5,
+        "应验证至少 5 张库内媒体的旧版缩略图缓存，实际 {verified}"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "旧版夹具缩略图全部命中缓存时不应调用生成器"
+    );
+    Ok(())
+}
+
 #[test]
 fn legacy_library_name_fixture_matches_manifest() -> TestResult {
     verify_fixture("legacy-library", "name")
@@ -1840,4 +1968,10 @@ fn legacy_library_name_fixture_matches_manifest() -> TestResult {
 #[test]
 fn legacy_library_manual_fixture_matches_manifest() -> TestResult {
     verify_fixture("legacy-library-manual", "manual")
+}
+
+#[test]
+fn legacy_fixture_thumbnail_cache_is_reused_without_generating() -> TestResult {
+    verify_legacy_thumbnail_cache_reuse("legacy-library")?;
+    verify_legacy_thumbnail_cache_reuse("legacy-library-manual")
 }

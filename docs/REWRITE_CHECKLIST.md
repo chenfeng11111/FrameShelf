@@ -358,7 +358,7 @@
 
 ### 5.1 测试迁移与 CI
 
-- [ ] P5-01 **测试迁移率 ≥ 90%**：迁移原 546 个测试中可迁移部分（目标 ≥ 90%）；无法直接迁移的（如依赖 WPF Dispatcher 的测试）用 Rune headless UI 测试 + 手工清单替代，并逐项记录原因 — 来源：PLAN Phase 5/§6、门禁 3；验证：测试统计报告 + 代码审查；旧实现：`legacy/wpf/tests/FrameShelf.App.Tests/*Tests.cs`（47 个测试文件，另有 `TestSupport.cs`、`TestGif.cs` 辅助）
+- [x] P5-01 **测试迁移率 ≥ 90%**：迁移原 546 个测试中可迁移部分（目标 ≥ 90%）；无法直接迁移的（如依赖 WPF Dispatcher 的测试）用 Rune headless UI 测试 + 手工清单替代，并逐项记录原因 — 来源：PLAN Phase 5/§6、门禁 3；验证：测试统计报告 + 代码审查；旧实现：`legacy/wpf/tests/FrameShelf.App.Tests/*Tests.cs`（47 个测试文件，另有 `TestSupport.cs`、`TestGif.cs` 辅助）。**结果（2026-12-19）**：见 `docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个已迁移/等价覆盖（99.28%），`BackgroundWorkTests` 4 项以 headless/人工回归替代并记录原因
 - [ ] P5-02 **测试分层齐全**：纯规则 1:1 单元测试；`tempfile` 集成测试覆盖 SQLite schema/迁移/导入/整理/查重/缩略图缓存/时长索引；依赖 Windows API 的测试在 Windows 运行；核心模型可序列化测试 — 来源：PLAN §6；验证：Rust 单元测试 + 集成测试；旧实现：`legacy/wpf/tests/FrameShelf.App.Tests/TestSupport.cs` 等
 - [ ] P5-03 **CI 流水线**：`rune check`（pin 对齐）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`、headless UI 测试；Windows runner 覆盖 MSVC 构建与打包；发布检查校验许可证材料/版本/DLL 一致 — 来源：PLAN §6/Phase 0/§2.4；验证：集成测试（CI 配置走查/流水线运行）；旧实现：无（新增基础设施）
 
