@@ -1,8 +1,1094 @@
-//! 全局 AppState（资源库、浏览、预览、标签、对话框与长任务状态）。
+//! Global UI state for FrameShelf (Rune).
+//!
+//! `AppState` owns all interface state: library session, folder tree, tag
+//! dictionary, browse query/selection, preview, detail, dialogs, progress and
+//! the duplicate-videos window. Views only read `&AppState`; handlers call
+//! `&mut AppState` methods. Blocking work runs in background tasks and posts
+//! closures back through the mailbox (see [`UiMessage`]).
 
-/// Phase 0 最小状态：仅用于验证 Rune 窗口、三栏占位视图与 headless 测试。
-#[derive(Debug, Default)]
-pub struct AppState {
-    /// 当前选中的占位面板（0 = 左栏，1 = 中栏，2 = 右栏）。
-    pub active_pane: usize,
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use frameshelf_core::cancel::CancelToken;
+use frameshelf_core::models::{
+    AppSettings, DuplicateGroup, DuplicateScanResult, FolderSortMode, ImportMode, Library,
+    MediaKind, MediaLocationKind, MediaMarker, MediaMetadata, MediaQuery, MediaRecord,
+    MediaSortField, Tag, TagGroup, TagMatchMode,
+};
+use frameshelf_core::rules::folder_tree::FolderNode;
+use rune::{Live, LiveText, TextEdit, Tx};
+
+use crate::layout;
+use crate::services::{AppServices, LibraryServices};
+use crate::thumbs::ThumbStore;
+
+pub mod browse;
+pub mod dialogs;
+pub mod duplicates;
+pub mod folders_tags;
+pub mod library;
+pub mod preview_detail;
+pub mod thumbs;
+
+/// A closure applied on the UI thread after background work completes.
+pub type UiAction = Box<dyn FnOnce(&mut AppState) + Send>;
+
+pub enum UiMessage {
+    Apply(UiAction),
 }
+
+pub const SEARCH_DEBOUNCE: f64 = 0.3;
+pub const DROP_DELAY: f64 = 0.001;
+
+#[derive(Default)]
+pub struct LayoutProbe {
+    pub pane_total: Cell<f32>,
+    pub column_height: Cell<f32>,
+    pub left_avail: Cell<f32>,
+    pub right_avail: Cell<f32>,
+    pub center_width: Cell<f32>,
+    pub grid_viewport_h: Cell<f32>,
+    pub dialog_size: Cell<(f32, f32)>,
+    pub window_size: Cell<(f32, f32)>,
+    pub duplicate_left_width: Cell<f32>,
+}
+
+#[derive(Default)]
+pub struct ScrollProbe {
+    pub y: Cell<f64>,
+    pub max_y: Cell<f64>,
+    pub viewport_h: Cell<f32>,
+}
+
+/// Identifies one node in the folder tree.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FolderKey {
+    pub location_kind: Option<MediaLocationKind>,
+    pub folder: Option<String>,
+}
+
+impl FolderKey {
+    pub fn all_media() -> Self {
+        Self {
+            location_kind: None,
+            folder: None,
+        }
+    }
+
+    pub fn referenced_root() -> Self {
+        Self {
+            location_kind: Some(MediaLocationKind::Referenced),
+            folder: None,
+        }
+    }
+
+    pub fn library(folder: impl Into<String>) -> Self {
+        Self {
+            location_kind: Some(MediaLocationKind::Library),
+            folder: Some(folder.into()),
+        }
+    }
+
+    pub fn referenced(folder: impl Into<String>) -> Self {
+        Self {
+            location_kind: Some(MediaLocationKind::Referenced),
+            folder: Some(folder.into()),
+        }
+    }
+
+    pub fn from_node(node: &FolderNode) -> Self {
+        match (&node.location_kind, &node.folder) {
+            (None, _) => Self::all_media(),
+            (Some(kind), None) => Self {
+                location_kind: Some(*kind),
+                folder: None,
+            },
+            (Some(kind), Some(folder)) if folder.is_empty() => Self::all_media(),
+            (Some(kind), Some(folder)) => Self {
+                location_kind: Some(*kind),
+                folder: Some(folder.clone()),
+            },
+        }
+    }
+
+    pub fn is_all(&self) -> bool {
+        self.location_kind.is_none()
+    }
+
+    pub fn is_referenced_root(&self) -> bool {
+        self.location_kind == Some(MediaLocationKind::Referenced) && self.folder.is_none()
+    }
+
+    pub fn is_library_folder(&self) -> bool {
+        self.location_kind == Some(MediaLocationKind::Library)
+            && self.folder.as_deref().is_some_and(|f| !f.is_empty())
+    }
+
+    pub fn folder_label(&self) -> String {
+        if self.is_all() {
+            "全部媒体".to_string()
+        } else if self.is_referenced_root() {
+            "外部引用".to_string()
+        } else {
+            self.folder.clone().unwrap_or_default()
+        }
+    }
+}
+
+impl Default for FolderKey {
+    fn default() -> Self {
+        Self::all_media()
+    }
+}
+
+pub struct FolderTreeState {
+    pub roots: Vec<FolderNode>,
+    pub selected: FolderKey,
+    pub sort_mode: FolderSortMode,
+    pub manual_order: Vec<String>,
+    pub expanded: HashSet<FolderKey>,
+    pub counts: HashMap<FolderKey, i32>,
+    pub has_folders: bool,
+    pub reveal_request: Option<FolderKey>,
+}
+
+impl Default for FolderTreeState {
+    fn default() -> Self {
+        Self {
+            roots: Vec::new(),
+            selected: FolderKey::all_media(),
+            sort_mode: FolderSortMode::Name,
+            manual_order: Vec::new(),
+            expanded: HashSet::new(),
+            counts: HashMap::new(),
+            has_folders: false,
+            reveal_request: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct CatalogState {
+    pub tags: Vec<Tag>,
+    pub groups: Vec<TagGroup>,
+    pub loaded: bool,
+    pub revision: u64,
+    pub collapsed_sections: HashSet<i64>,
+    pub selected_target_group: Option<i64>,
+    pub new_tag_edit: TextEdit,
+    pub error_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RatingFilter {
+    All,
+    Unrated,
+    AtLeast(i32),
+}
+
+impl RatingFilter {
+    pub const OPTIONS: [RatingFilter; 7] = [
+        RatingFilter::All,
+        RatingFilter::Unrated,
+        RatingFilter::AtLeast(1),
+        RatingFilter::AtLeast(2),
+        RatingFilter::AtLeast(3),
+        RatingFilter::AtLeast(4),
+        RatingFilter::AtLeast(5),
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "不限",
+            Self::Unrated => "仅未评分",
+            Self::AtLeast(1) => "1 星及以上",
+            Self::AtLeast(2) => "2 星及以上",
+            Self::AtLeast(3) => "3 星及以上",
+            Self::AtLeast(4) => "4 星及以上",
+            Self::AtLeast(5) => "5 星及以上",
+            _ => "不限",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::OPTIONS
+            .iter()
+            .position(|option| *option == self)
+            .unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BrowseItem {
+    pub record: MediaRecord,
+    pub tags: Vec<Tag>,
+    pub metadata: Option<MediaMetadata>,
+    pub is_missing: bool,
+}
+
+#[derive(Default)]
+pub struct SelectionState {
+    pub selected: HashSet<i64>,
+    pub primary: Option<i64>,
+    pub anchor: Option<i64>,
+}
+
+impl SelectionState {
+    pub fn clear(&mut self) {
+        self.selected.clear();
+        self.primary = None;
+        self.anchor = None;
+    }
+
+    pub fn selected_count(&self) -> usize {
+        self.selected.len()
+    }
+}
+
+pub struct RenameState {
+    /// Media ids in display order (batch rename uses this exact order).
+    pub target_ids: Vec<i64>,
+    pub edit: TextEdit,
+    pub error_text: Option<String>,
+    pub is_batch: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollTarget {
+    Row(usize),
+    Item(i64),
+}
+
+pub struct BrowseState {
+    pub search_edit: TextEdit,
+    pub search_query: String,
+    pub search_due: Option<f64>,
+    pub sort_field: MediaSortField,
+    pub sort_descending: bool,
+    pub rating_filter: RatingFilter,
+    pub tag_match: TagMatchMode,
+    pub checked_tag_ids: BTreeMap<i64, ()>,
+    pub random_seed: i32,
+    pub items: Vec<BrowseItem>,
+    pub selection: SelectionState,
+    pub items_per_row: usize,
+    pub is_loading: bool,
+    pub generation: u64,
+    pub error_text: Option<String>,
+    pub rename: Option<RenameState>,
+    pub drop_over: bool,
+    pub drop_rejected: bool,
+    pub drop_hide_due: Option<f64>,
+    pub visible_rows: std::ops::Range<usize>,
+    pub pending_scroll: Option<ScrollTarget>,
+    pub pending_select_after_reload: Option<i64>,
+    pub pending_drop_sources: Vec<String>,
+    pub drop_due_at: Option<f64>,
+    pub metadata_due: Option<f64>,
+    pub metadata_generation: u64,
+    pub metadata_loading: Option<i64>,
+}
+
+impl Default for BrowseState {
+    fn default() -> Self {
+        Self {
+            search_edit: TextEdit::default(),
+            search_query: String::new(),
+            search_due: None,
+            sort_field: MediaSortField::FileName,
+            sort_descending: false,
+            rating_filter: RatingFilter::All,
+            tag_match: TagMatchMode::All,
+            checked_tag_ids: BTreeMap::new(),
+            random_seed: 1,
+            items: Vec::new(),
+            selection: SelectionState::default(),
+            items_per_row: layout::DEFAULT_ITEMS_PER_ROW,
+            is_loading: false,
+            generation: 0,
+            error_text: None,
+            rename: None,
+            drop_over: false,
+            drop_rejected: false,
+            drop_hide_due: None,
+            visible_rows: 0..0,
+            pending_scroll: None,
+            pending_select_after_reload: None,
+            pending_drop_sources: Vec::new(),
+            drop_due_at: None,
+            metadata_due: None,
+            metadata_generation: 0,
+            metadata_loading: None,
+        }
+    }
+}
+
+pub struct PreviewState {
+    pub media_id: Option<i64>,
+    pub stored_path: Option<String>,
+    pub is_video: bool,
+    pub is_missing: bool,
+    pub show_video: bool,
+    pub is_playing: bool,
+    pub is_muted: bool,
+    pub volume: i32,
+    pub playback_rate: f64,
+    pub is_seeking: bool,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub pending_seek_ms: Option<i64>,
+    pub applied_playback_rate: Option<f64>,
+    pub image: Option<rune::Pixels>,
+    pub image_size: (u32, u32),
+    pub is_thumbnail: bool,
+    pub is_loading: bool,
+    pub message: Option<String>,
+    pub load_token: u64,
+    pub markers: Vec<MediaMarker>,
+    pub marker_editing_enabled: bool,
+    pub marker_load_token: u64,
+    pub playback_lease: Option<frameshelf_core::services::playback::PlaybackLease>,
+    /// High-frequency values bound with Live/LiveText.
+    pub zoom: Live<f32>,
+    pub offset: Live<[f32; 2]>,
+    pub seek_live: Live<f32>,
+    pub time_live: LiveText,
+}
+
+impl PreviewState {
+    pub fn new(marker_editing_enabled: bool) -> Self {
+        Self {
+            media_id: None,
+            stored_path: None,
+            is_video: false,
+            is_missing: false,
+            show_video: false,
+            is_playing: false,
+            is_muted: false,
+            volume: 80,
+            playback_rate: 1.0,
+            is_seeking: false,
+            position_ms: 0,
+            duration_ms: 0,
+            pending_seek_ms: None,
+            applied_playback_rate: None,
+            image: None,
+            image_size: (0, 0),
+            is_thumbnail: false,
+            is_loading: false,
+            message: None,
+            load_token: 0,
+            markers: Vec::new(),
+            marker_editing_enabled,
+            marker_load_token: 0,
+            playback_lease: None,
+            zoom: Live::new(1.0),
+            offset: Live::new([0.0, 0.0]),
+            seek_live: Live::new(0.0),
+            time_live: LiveText::new("00:00"),
+        }
+    }
+
+    pub fn reset_for_media(&mut self) {
+        self.show_video = false;
+        self.is_playing = false;
+        self.position_ms = 0;
+        self.duration_ms = 0;
+        self.pending_seek_ms = None;
+        self.applied_playback_rate = None;
+        self.image = None;
+        self.image_size = (0, 0);
+        self.is_thumbnail = false;
+        self.is_loading = false;
+        self.message = None;
+        self.markers.clear();
+        self.playback_lease = None;
+        self.zoom.snap(1.0);
+        self.offset.snap([0.0, 0.0]);
+        self.seek_live.snap(0.0);
+        self.time_live.set("00:00");
+    }
+
+    pub fn reset_playback_visuals(&mut self) {
+        self.show_video = false;
+        self.is_playing = false;
+        self.position_ms = 0;
+        self.pending_seek_ms = None;
+        self.applied_playback_rate = None;
+        self.seek_live.snap(0.0);
+        self.time_live.set("00:00");
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusProgress {
+    pub text: String,
+    pub completed: i32,
+    pub total: i32,
+    pub is_indeterminate: bool,
+}
+
+impl StatusProgress {
+    pub fn determined(text: impl Into<String>, completed: i32, total: i32) -> Self {
+        Self {
+            text: text.into(),
+            completed,
+            total,
+            is_indeterminate: false,
+        }
+    }
+
+    pub fn indeterminate(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            completed: 0,
+            total: 0,
+            is_indeterminate: true,
+        }
+    }
+
+    pub fn percent(&self) -> f64 {
+        if self.is_indeterminate || self.total <= 0 {
+            0.0
+        } else {
+            (f64::from(self.completed) * 100.0 / f64::from(self.total)).clamp(0.0, 100.0)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MetadataIndexUi {
+    pub scope: Option<(MediaLocationKind, String)>,
+    pub text: String,
+    pub completed: i32,
+    pub total: i32,
+}
+
+impl MetadataIndexUi {
+    pub fn percent(&self) -> f64 {
+        if self.total <= 0 {
+            0.0
+        } else {
+            (f64::from(self.completed) * 100.0 / f64::from(self.total)).clamp(0.0, 100.0)
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.scope = None;
+        self.text.clear();
+        self.completed = 0;
+        self.total = 0;
+    }
+}
+
+#[derive(Default)]
+pub struct ProgressState {
+    pub operation: Option<StatusProgress>,
+    pub metadata_index: MetadataIndexUi,
+}
+
+impl ProgressState {
+    pub fn active_status(&self) -> Option<StatusProgress> {
+        if let Some(operation) = &self.operation {
+            return Some(operation.clone());
+        }
+        if !self.metadata_index.text.is_empty() {
+            return Some(StatusProgress {
+                text: self.metadata_index.text.clone(),
+                completed: self.metadata_index.completed,
+                total: self.metadata_index.total,
+                is_indeterminate: self.metadata_index.total <= 0,
+            });
+        }
+        None
+    }
+}
+
+pub struct LibraryState {
+    pub services: Option<Arc<LibraryServices>>,
+    pub display_name: String,
+    pub is_busy: bool,
+    pub status_text: String,
+    pub error_text: Option<String>,
+    pub total_media_count: usize,
+    pub generation: u64,
+}
+
+impl Default for LibraryState {
+    fn default() -> Self {
+        Self {
+            services: None,
+            display_name: String::new(),
+            is_busy: false,
+            status_text: "就绪".to_string(),
+            error_text: None,
+            total_media_count: 0,
+            generation: 0,
+        }
+    }
+}
+
+impl LibraryState {
+    pub fn has_library(&self) -> bool {
+        self.services.is_some()
+    }
+
+    pub fn library(&self) -> Option<&Library> {
+        self.services.as_ref().map(|services| &services.library)
+    }
+
+    pub fn window_title(&self) -> String {
+        if self.has_library() {
+            format!("FrameShelf — {}", self.display_name)
+        } else {
+            "FrameShelf".to_string()
+        }
+    }
+}
+
+// ── Dialog state ────────────────────────────────────────────────────────────
+
+pub struct NewLibraryDialogState {
+    pub folder_path: String,
+    pub folder_edit: TextEdit,
+    pub name_edit: TextEdit,
+    pub error_text: Option<String>,
+    pub last_suggested_name: String,
+}
+
+pub struct ImportDialogState {
+    pub sources: Vec<String>,
+    pub selected_source: Option<usize>,
+    pub target_folder: Option<String>,
+    pub candidate_count: usize,
+    pub candidate_size: i64,
+    pub candidate_text: String,
+    pub is_enumerating: bool,
+    pub mode: ImportMode,
+    pub ran_mode: Option<ImportMode>,
+    pub is_running: bool,
+    pub summary_text: String,
+    pub progress_text: String,
+    pub progress_value: f64,
+    pub current_file_text: String,
+    pub has_errors: bool,
+    pub errors: Vec<String>,
+    pub was_started: bool,
+    pub candidate_token: u64,
+    pub cancel: Option<CancelToken>,
+}
+
+impl ImportDialogState {
+    pub fn new(sources: Vec<String>, target_folder: Option<String>) -> Self {
+        Self {
+            sources,
+            selected_source: None,
+            target_folder,
+            candidate_count: 0,
+            candidate_size: 0,
+            candidate_text: "正在统计…".to_string(),
+            is_enumerating: false,
+            mode: ImportMode::Copy,
+            ran_mode: None,
+            is_running: false,
+            summary_text: String::new(),
+            progress_text: String::new(),
+            progress_value: 0.0,
+            current_file_text: String::new(),
+            has_errors: false,
+            errors: Vec::new(),
+            was_started: false,
+            candidate_token: 0,
+            cancel: None,
+        }
+    }
+
+    pub fn display_mode(&self) -> ImportMode {
+        self.ran_mode.unwrap_or(self.mode)
+    }
+
+    pub fn mode_verb(mode: ImportMode) -> &'static str {
+        match mode {
+            ImportMode::Copy => "复制",
+            ImportMode::Move => "剪切",
+            ImportMode::Reference => "登记引用",
+        }
+    }
+}
+
+pub struct MoveToDialogState {
+    pub roots: Vec<FolderNode>,
+    pub expanded: HashSet<FolderKey>,
+    pub selected: Option<FolderKey>,
+    pub media_ids: Vec<i64>,
+    pub error_text: Option<String>,
+}
+
+pub struct TagPickerDialogState {
+    pub media_ids: Vec<i64>,
+    pub search_edit: TextEdit,
+    pub show_assigned: bool,
+    pub collapsed_sections: HashSet<i64>,
+    pub checked_new: HashSet<i64>,
+    pub error_text: Option<String>,
+}
+
+pub enum TextPromptPurpose {
+    NewFolder { parent: Option<String> },
+    RenameFolder { folder: String },
+    RenameMedia { media_ids: Vec<i64> },
+    RenameTag { tag_id: i64 },
+    NewTagGroup,
+    RenameTagGroup { group_id: i64 },
+    AddMarker { media_id: i64, position_ms: i64 },
+    EditMarker { marker_id: i64, media_id: i64 },
+}
+
+pub struct TextPromptDialogState {
+    pub title: String,
+    pub label: String,
+    pub edit: TextEdit,
+    pub error_text: Option<String>,
+    pub purpose: TextPromptPurpose,
+}
+
+pub struct RatingNoteDialogState {
+    pub edit: TextEdit,
+}
+
+pub enum MessageAction {
+    None,
+    DeleteFolder {
+        folder: String,
+        count: usize,
+    },
+    RemoveMedia {
+        ids: Vec<i64>,
+    },
+    ConfirmCutImport,
+    DeleteTag {
+        tag_id: i64,
+        name: String,
+        count: i32,
+    },
+    DeleteTagGroup {
+        group_id: i64,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageKind {
+    Confirm,
+    Error,
+}
+
+pub struct MessageState {
+    pub kind: MessageKind,
+    pub title: String,
+    pub message: String,
+    pub confirm_label: String,
+    pub action: MessageAction,
+}
+
+#[allow(clippy::large_enum_variant)]
+pub enum DialogState {
+    NewLibrary(NewLibraryDialogState),
+    Import(ImportDialogState),
+    MoveTo(MoveToDialogState),
+    TagPicker(TagPickerDialogState),
+    TextPrompt(TextPromptDialogState),
+    RatingNote(RatingNoteDialogState),
+}
+
+impl DialogState {
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::NewLibrary(_) => "dialog-new-library",
+            Self::Import(_) => "dialog-import",
+            Self::MoveTo(_) => "dialog-move-to",
+            Self::TagPicker(_) => "dialog-tag-picker",
+            Self::TextPrompt(_) => "dialog-text-prompt",
+            Self::RatingNote(_) => "dialog-rating-note",
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        match self {
+            Self::NewLibrary(_) => "新建资源库",
+            Self::Import(_) => "导入媒体",
+            Self::MoveTo(_) => "移动到",
+            Self::TagPicker(_) => "添加标签",
+            Self::TextPrompt(state) => &state.title,
+            Self::RatingNote(_) => "评分备注",
+        }
+    }
+
+    pub fn allows_close(&self) -> bool {
+        match self {
+            Self::Import(state) => !state.is_running,
+            _ => true,
+        }
+    }
+}
+
+pub struct DuplicateGroupState {
+    pub group: DuplicateGroup,
+    pub is_expanded: bool,
+}
+
+pub struct DuplicateWindowState {
+    pub is_open: bool,
+    pub scope_folder: String,
+    pub include_subfolders: bool,
+    pub compare_thumbnails: bool,
+    pub tolerance_ms: i64,
+    pub is_scanning: bool,
+    pub scan_text: String,
+    pub scan_percent: f64,
+    pub scan_generation: u64,
+    pub cancel: Option<CancelToken>,
+    pub result: Option<DuplicateScanResult>,
+    pub groups: Vec<DuplicateGroupState>,
+    pub manual: frameshelf_core::services::duplicate_scan::ManualGroups,
+    pub checked: HashMap<i64, bool>,
+    pub selected_ids: HashSet<i64>,
+    pub selection_anchor: Option<i64>,
+    pub current_item: Option<i64>,
+    pub preview: PreviewState,
+    pub preview_ratio: f64,
+    pub scan_error: Option<String>,
+    pub scan_cancelled: bool,
+    pub pending_remove_ids: Vec<i64>,
+    pub pending_reveal_id: Option<i64>,
+}
+
+#[derive(Clone)]
+pub struct LayoutState {
+    pub left_ratio: f64,
+    pub right_ratio: f64,
+    pub left_top_ratio: f64,
+    pub right_top_ratio: f64,
+    pub work_area: (f32, f32),
+}
+
+pub struct DuplicateWindowHandleSlot {
+    pub handle: Option<rune::WindowHandle>,
+}
+
+pub struct AppState {
+    pub settings: AppSettings,
+    pub app_services: AppServices,
+    pub layout: LayoutState,
+    pub layout_probe: Rc<LayoutProbe>,
+    pub scroll_probe: Rc<ScrollProbe>,
+    pub library: LibraryState,
+    pub folder_tree: FolderTreeState,
+    pub catalog: CatalogState,
+    pub browse: BrowseState,
+    pub preview: PreviewState,
+    pub progress: ProgressState,
+    pub dialog: Option<DialogState>,
+    pub message: Option<MessageState>,
+    pub duplicate: Option<DuplicateWindowState>,
+    pub duplicate_handle: DuplicateWindowHandleSlot,
+    pub thumbs: ThumbStore,
+    pub mailbox_tx: Sender<UiMessage>,
+    pub mailbox_rx: Receiver<UiMessage>,
+    pub pending_actions: Vec<UiAction>,
+    pub last_action: String,
+    pub work_area: (f32, f32),
+    pub duplicate_counters: DuplicateCounters,
+    pub last_window_title: String,
+}
+
+#[derive(Default)]
+pub struct DuplicateCounters {
+    pub scans_started: u64,
+}
+
+impl AppState {
+    pub fn new(settings: AppSettings, app_services: AppServices) -> Self {
+        let (mailbox_tx, mailbox_rx) = channel();
+        let left =
+            layout::normalize_columns(settings.left_column_ratio, settings.right_column_ratio);
+        let items_per_row = layout::clamp_items_per_row(settings.items_per_row as usize);
+        Self {
+            layout: LayoutState {
+                left_ratio: left.0,
+                right_ratio: left.1,
+                left_top_ratio: layout::normalize_top(settings.left_top_ratio),
+                right_top_ratio: layout::normalize_top(settings.right_top_ratio),
+                work_area: (1280.0, 800.0),
+            },
+            layout_probe: Rc::new(LayoutProbe::default()),
+            scroll_probe: Rc::new(ScrollProbe::default()),
+            settings,
+            app_services,
+            library: LibraryState::default(),
+            folder_tree: FolderTreeState::default(),
+            catalog: CatalogState::default(),
+            browse: BrowseState {
+                items_per_row,
+                ..BrowseState::default()
+            },
+            preview: PreviewState::new(true),
+            progress: ProgressState::default(),
+            dialog: None,
+            message: None,
+            duplicate: None,
+            duplicate_handle: DuplicateWindowHandleSlot { handle: None },
+            thumbs: ThumbStore::default(),
+            mailbox_tx,
+            mailbox_rx,
+            pending_actions: Vec::new(),
+            last_action: "就绪".to_string(),
+            work_area: (1280.0, 800.0),
+            duplicate_counters: DuplicateCounters::default(),
+            last_window_title: "FrameShelf".to_string(),
+        }
+    }
+
+    pub fn has_library(&self) -> bool {
+        self.library.has_library()
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.library.is_busy
+    }
+
+    pub fn services(&self) -> Option<Arc<LibraryServices>> {
+        self.library.services.clone()
+    }
+
+    pub fn status_text(&self) -> String {
+        if !self.library.status_text.is_empty() {
+            self.library.status_text.clone()
+        } else {
+            self.last_action.clone()
+        }
+    }
+
+    pub fn set_status(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        self.library.status_text = text.clone();
+        self.last_action = text;
+    }
+
+    pub fn show_error(&mut self, title: impl Into<String>, message: impl Into<String>) {
+        self.message = Some(MessageState {
+            kind: MessageKind::Error,
+            title: title.into(),
+            message: message.into(),
+            confirm_label: "确定".to_string(),
+            action: MessageAction::None,
+        });
+    }
+
+    pub fn confirm(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        confirm_label: impl Into<String>,
+        action: MessageAction,
+    ) {
+        self.message = Some(MessageState {
+            kind: MessageKind::Confirm,
+            title: title.into(),
+            message: message.into(),
+            confirm_label: confirm_label.into(),
+            action,
+        });
+    }
+
+    /// Run a closure on the shared Rune task pool.
+    pub fn spawn_task(&self, name: impl Into<String>, work: impl FnOnce() + Send + 'static) {
+        let name = name.into();
+        let _ = rune::task::spawn(name, work);
+    }
+
+    /// Queue a UI-thread state update. Safe to call from background threads.
+    pub fn make_poster(&self) -> Sender<UiMessage> {
+        self.mailbox_tx.clone()
+    }
+
+    pub fn post_action(&self, action: impl FnOnce(&mut AppState) + Send + 'static) {
+        let _ = self.mailbox_tx.send(UiMessage::Apply(Box::new(action)));
+    }
+
+    /// Spawn background work that posts a UI update when done.
+    pub fn spawn_post(
+        &self,
+        name: impl Into<String>,
+        work: impl FnOnce(Sender<UiMessage>) + Send + 'static,
+    ) {
+        let tx = self.mailbox_tx.clone();
+        self.spawn_task(name, move || work(tx));
+    }
+
+    /// Drain queued background updates. Returns true when state changed.
+    pub fn poll_messages(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(message) = self.mailbox_rx.try_recv() {
+            match message {
+                UiMessage::Apply(action) => {
+                    action(self);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Persist settings asynchronously (best-effort, like the legacy app).
+    pub fn persist_settings(&self) {
+        let Some(store) = self.app_services.settings_store.clone() else {
+            return;
+        };
+        let settings = self.settings.clone();
+        self.spawn_task("frameshelf-save-settings", move || {
+            let _ = store.save(&settings);
+        });
+    }
+
+    /// Persist layout ratios into `settings` and save.
+    pub fn persist_layout(&mut self) {
+        let (left, right) =
+            layout::normalize_columns(self.layout.left_ratio, self.layout.right_ratio);
+        self.layout.left_ratio = left;
+        self.layout.right_ratio = right;
+        self.settings.left_column_ratio = left;
+        self.settings.right_column_ratio = right;
+        self.settings.left_top_ratio = layout::normalize_top(self.layout.left_top_ratio);
+        self.settings.right_top_ratio = layout::normalize_top(self.layout.right_top_ratio);
+        self.persist_settings();
+    }
+
+    pub fn save_layout_snapshot(&mut self) {
+        self.persist_layout();
+    }
+
+    pub fn visible_items(&self) -> &[BrowseItem] {
+        &self.browse.items
+    }
+
+    pub fn primary_item(&self) -> Option<&BrowseItem> {
+        let id = self.browse.selection.primary?;
+        self.browse.items.iter().find(|item| item.record.id == id)
+    }
+
+    pub fn item_by_id(&self, id: i64) -> Option<&BrowseItem> {
+        self.browse.items.iter().find(|item| item.record.id == id)
+    }
+
+    pub fn selected_items_in_display_order(&self) -> Vec<&BrowseItem> {
+        self.browse
+            .items
+            .iter()
+            .filter(|item| self.browse.selection.selected.contains(&item.record.id))
+            .collect()
+    }
+
+    pub fn selected_ids_in_display_order(&self) -> Vec<i64> {
+        self.browse
+            .items
+            .iter()
+            .filter(|item| self.browse.selection.selected.contains(&item.record.id))
+            .map(|item| item.record.id)
+            .collect()
+    }
+
+    /// Poll hook driven by `AppSpec::poll`.
+    pub fn poll_ui(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = self.poll_messages();
+        let title = self.library.window_title();
+        if title != self.last_window_title {
+            self.last_window_title = title.clone();
+            tx.set_title(title);
+        }
+        let mut next_wake: Option<f64> = None;
+
+        let consider = |due: f64, next_wake: &mut Option<f64>| match next_wake {
+            Some(current) if *current <= due => {}
+            _ => *next_wake = Some(due),
+        };
+
+        // Search debounce.
+        if let Some(due) = self.browse.search_due {
+            consider(due, &mut next_wake);
+            if now >= due {
+                self.browse.search_due = None;
+                self.submit_search_now();
+                changed = true;
+            }
+        }
+
+        // Deferred drag/drop window opening.
+        if let Some(due) = self.browse.drop_due_at {
+            consider(due, &mut next_wake);
+            if now >= due {
+                self.browse.drop_due_at = None;
+                let sources = std::mem::take(&mut self.browse.pending_drop_sources);
+                if !sources.is_empty() && self.has_library() {
+                    self.open_import_dialog(sources);
+                    changed = true;
+                }
+            }
+        }
+
+        // Delayed drop overlay hide.
+        if let Some(due) = self.browse.drop_hide_due {
+            consider(due, &mut next_wake);
+            if now >= due {
+                self.browse.drop_hide_due = None;
+                self.browse.drop_over = false;
+                self.browse.drop_rejected = false;
+                changed = true;
+            }
+        }
+
+        if let Some(due) = next_wake {
+            let remaining = (due - now).max(0.001);
+            tx.wake_after(Duration::from_secs_f64(remaining));
+        }
+        changed
+    }
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new(AppSettings::default(), AppServices::default())
+    }
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.duplicate.as_mut().and_then(|dup| dup.cancel.take()) {
+            cancel.cancel();
+        }
+        let (left, right) =
+            layout::normalize_columns(self.layout.left_ratio, self.layout.right_ratio);
+        self.settings.left_column_ratio = left;
+        self.settings.right_column_ratio = right;
+        self.settings.left_top_ratio = layout::normalize_top(self.layout.left_top_ratio);
+        self.settings.right_top_ratio = layout::normalize_top(self.layout.right_top_ratio);
+        self.settings.items_per_row = self.browse.items_per_row as i32;
+        if let Some(store) = &self.app_services.settings_store {
+            let _ = store.save(&self.settings);
+        }
+    }
+}
+
+/// Keep `PathBuf` import used by helper modules under `cfg(test)` etc.
+#[allow(dead_code)]
+pub(crate) fn _path_buf_marker() -> PathBuf {
+    PathBuf::new()
+}
+
+#[allow(dead_code)]
+pub(crate) fn _keep_types(_: MediaKind, _: MediaQuery, _: TagGroup, _: Tag) {}

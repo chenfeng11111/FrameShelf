@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 /// 名称比较器。文件夹树等规则只依赖此 trait，不写死具体比较实现。
-pub trait NameComparer {
+pub trait NameComparer: Send + Sync {
     /// 比较两个名称，返回它们的相对顺序。
     fn compare(&self, a: &str, b: &str) -> Ordering;
 }

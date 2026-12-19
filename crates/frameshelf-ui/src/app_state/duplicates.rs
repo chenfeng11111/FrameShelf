@@ -1,0 +1,838 @@
+//! Duplicate-videos second window state, scanning, grouping and manual merge.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use frameshelf_core::cancel::CancelToken;
+use frameshelf_core::models::{
+    DuplicateCandidate, DuplicateGroup, DuplicateGroupVisualKind, DuplicateScanOptions,
+    DuplicateScanProgress, DuplicateScanResult, DuplicateScanStage, MediaKind, MediaLocationKind,
+    MediaQuery, VideoDurationEntry,
+};
+use frameshelf_core::rules::duplicate_scan as duplicate_rules;
+use frameshelf_core::services::duplicate_scan::{self, ManualGroups};
+use rune::{Key, KeyEvent, SharedWindowSpec, Tx};
+
+use super::{
+    AppState, DuplicateGroupState, DuplicateWindowState, FolderKey, MessageAction, PreviewState,
+    UiMessage,
+};
+
+pub const DUPLICATE_WINDOW_KEY: &str = "duplicates";
+
+pub fn matching_group_for(state: &DuplicateWindowState, media_id: i64) -> Option<&DuplicateGroup> {
+    state
+        .groups
+        .iter()
+        .map(|group| &group.group)
+        .find(|group| group.items.iter().any(|item| item.record.id == media_id))
+}
+
+impl DuplicateWindowState {
+    pub fn new(scope_folder: String, tolerance_ms: i64, preview_ratio: f64) -> Self {
+        Self {
+            is_open: true,
+            scope_folder,
+            include_subfolders: false,
+            compare_thumbnails: true,
+            tolerance_ms,
+            is_scanning: false,
+            scan_text: String::new(),
+            scan_percent: 0.0,
+            scan_generation: 0,
+            cancel: None,
+            result: None,
+            groups: Vec::new(),
+            manual: ManualGroups::new(),
+            checked: HashMap::new(),
+            selected_ids: HashSet::new(),
+            selection_anchor: None,
+            current_item: None,
+            preview: PreviewState::new(false),
+            preview_ratio: preview_ratio.clamp(0.15, 0.75),
+            scan_error: None,
+            scan_cancelled: false,
+            pending_remove_ids: Vec::new(),
+            pending_reveal_id: None,
+        }
+    }
+
+    pub fn checked_for(&self, group: &DuplicateGroup, candidate: &DuplicateCandidate) -> bool {
+        let id = candidate.record.id;
+        if let Some(checked) = self.checked.get(&id) {
+            return *checked;
+        }
+        self.default_checked(group, candidate)
+    }
+
+    fn default_checked(&self, group: &DuplicateGroup, candidate: &DuplicateCandidate) -> bool {
+        let alone = group.visual_kind == DuplicateGroupVisualKind::SinglePicture;
+        if alone || candidate.is_suggested_keep {
+            return false;
+        }
+        if group.visual_kind == DuplicateGroupVisualKind::Manual {
+            return true;
+        }
+        !duplicate_scan::is_visually_different(group, candidate)
+    }
+
+    pub fn rebuild_groups(&mut self, tolerance_ms: i64, compare_thumbnails: bool) {
+        self.tolerance_ms = tolerance_ms;
+        let Some(result) = &self.result else {
+            self.groups.clear();
+            return;
+        };
+        let entries: Vec<VideoDurationEntry> = result
+            .candidates
+            .iter()
+            .map(|candidate| VideoDurationEntry {
+                record: candidate.record.clone(),
+                duration_ms: candidate.duration_ms,
+                width: candidate.width,
+                height: candidate.height,
+                visual_hash: if compare_thumbnails {
+                    candidate.visual_hash
+                } else {
+                    None
+                },
+            })
+            .collect();
+        let (automatic, candidates) =
+            duplicate_rules::regroup(&entries, tolerance_ms, compare_thumbnails);
+        let merged = self.manual.apply_to(&automatic, &candidates);
+        let old_expanded: HashMap<(i64, Vec<i64>), bool> = self
+            .groups
+            .iter()
+            .map(|group| {
+                (
+                    (
+                        group.group.anchor_ms(),
+                        group
+                            .group
+                            .items
+                            .iter()
+                            .map(|item| item.record.id)
+                            .collect::<Vec<_>>(),
+                    ),
+                    group.is_expanded,
+                )
+            })
+            .collect();
+        self.groups = merged
+            .into_iter()
+            .map(|group| {
+                let key = (
+                    group.anchor_ms(),
+                    group
+                        .items
+                        .iter()
+                        .map(|item| item.record.id)
+                        .collect::<Vec<_>>(),
+                );
+                let is_expanded = old_expanded.get(&key).copied().unwrap_or(true);
+                DuplicateGroupState { group, is_expanded }
+            })
+            .collect();
+        let valid_ids: HashSet<i64> = self
+            .groups
+            .iter()
+            .flat_map(|group| group.group.items.iter().map(|item| item.record.id))
+            .collect();
+        self.checked.retain(|id, _| valid_ids.contains(id));
+        self.selected_ids.retain(|id| valid_ids.contains(id));
+        if let Some(current) = self.current_item
+            && !valid_ids.contains(&current)
+        {
+            self.current_item = None;
+        }
+        if let Some(result) = self.result.as_mut() {
+            result.candidates = candidates;
+            result.tolerance_ms = tolerance_ms;
+            result.compared_thumbnails = compare_thumbnails;
+        }
+        self.sync_preview();
+    }
+
+    pub fn flattened_ids(&self) -> Vec<i64> {
+        let mut ids = Vec::new();
+        for group in &self.groups {
+            if !group.is_expanded {
+                continue;
+            }
+            for item in &group.group.items {
+                ids.push(item.record.id);
+            }
+        }
+        ids
+    }
+
+    pub fn candidate(&self, media_id: i64) -> Option<&DuplicateCandidate> {
+        self.groups
+            .iter()
+            .flat_map(|group| group.group.items.iter())
+            .find(|item| item.record.id == media_id)
+    }
+
+    pub fn current_candidate(&self) -> Option<&DuplicateCandidate> {
+        self.current_item.and_then(|id| self.candidate(id))
+    }
+
+    pub fn checked_ids(&self) -> Vec<i64> {
+        let mut ids = Vec::new();
+        for group in &self.groups {
+            for item in &group.group.items {
+                if self.checked_for(&group.group, item) {
+                    ids.push(item.record.id);
+                }
+            }
+        }
+        ids
+    }
+
+    pub fn checked_size(&self) -> i64 {
+        self.checked_ids()
+            .into_iter()
+            .filter_map(|id| self.candidate(id))
+            .map(|candidate| candidate.record.size_bytes)
+            .sum()
+    }
+
+    pub fn selection_text(&self) -> String {
+        let ids = self.checked_ids();
+        format!(
+            "已选 {} 项（{}）",
+            ids.len(),
+            frameshelf_core::rules::format::format_size(self.checked_size())
+        )
+    }
+
+    pub fn summary_text(&self) -> String {
+        let total_groups = self.groups.len();
+        let total_items: usize = self.groups.iter().map(|g| g.group.items.len()).sum();
+        let visually_different = self
+            .groups
+            .iter()
+            .filter(|group| group.group.visual_kind == DuplicateGroupVisualKind::SinglePicture)
+            .count();
+        format!(
+            "疑似重复 {total_groups} 组（{total_items} 个视频）· 画面不同 {visually_different} 个"
+        )
+    }
+
+    pub fn sync_preview(&mut self) {
+        let Some(id) = self.current_item else {
+            self.preview.media_id = None;
+            self.preview.reset_for_media();
+            return;
+        };
+        let Some(candidate) = self.candidate(id).cloned() else {
+            self.current_item = None;
+            self.preview.media_id = None;
+            self.preview.reset_for_media();
+            return;
+        };
+        let path = candidate
+            .record
+            .resolve_path("")
+            .to_string_lossy()
+            .into_owned();
+        let _ = path;
+        self.preview.media_id = Some(id);
+        self.preview.stored_path = Some(candidate.record.stored_path.clone());
+        self.preview.is_video = candidate.record.kind == MediaKind::Video;
+        self.preview.show_video = false;
+        self.preview.is_playing = false;
+        self.preview.duration_ms = candidate.duration_ms;
+        self.preview.position_ms = 0;
+        self.preview.is_seeking = false;
+        self.preview.markers.clear();
+        self.preview.marker_editing_enabled = false;
+        self.preview.message = None;
+    }
+}
+
+impl AppState {
+    pub fn can_find_duplicates(&self) -> bool {
+        let selected = &self.folder_tree.selected;
+        self.has_library()
+            && !self.library.is_busy
+            && selected.location_kind == Some(MediaLocationKind::Library)
+            && selected
+                .folder
+                .as_deref()
+                .is_some_and(|folder| !folder.is_empty())
+    }
+
+    pub fn open_duplicates_window(&mut self, tx: &mut Tx) {
+        if !self.can_find_duplicates() {
+            self.set_status("查重只对左侧选中的库内文件夹生效。");
+            return;
+        }
+        if self.duplicate.is_some() {
+            return;
+        }
+        let folder = self.folder_tree.selected.folder.clone().unwrap_or_default();
+        let tolerance =
+            duplicate_rules::resolve_tolerance(self.settings.duplicate_tolerance_ms).tolerance_ms;
+        let ratio = self.settings.duplicate_preview_ratio.clamp(0.15, 0.75);
+        let mut state = DuplicateWindowState::new(folder, tolerance, ratio);
+        let (w, h) = crate::layout::clamp_dialog_size(
+            self.settings
+                .dialog_size(frameshelf_core::models::AppSettings::DIALOG_SIZE_DUPLICATE_VIDEOS)
+                .map(|size| (size.width as f32, size.height as f32)),
+            (1000.0, 640.0),
+            self.work_area,
+            (1360.0, 900.0),
+        );
+        state.is_scanning = true;
+        state.scan_text = "正在准备扫描…".to_string();
+        self.duplicate = Some(state);
+        let handle = tx.open_shared_window(
+            SharedWindowSpec::new(
+                DUPLICATE_WINDOW_KEY,
+                "FrameShelf · 查重",
+                (w, h),
+                crate::views::duplicates_window,
+            )
+            .min_size((1000.0, 640.0))
+            .on_close(|s: &mut AppState, _| {
+                s.on_duplicate_window_closed();
+            }),
+        );
+        self.duplicate_handle.handle = Some(handle);
+        self.start_duplicate_scan();
+    }
+
+    pub fn on_duplicate_window_closed(&mut self) {
+        let Some(mut duplicate) = self.duplicate.take() else {
+            return;
+        };
+        if let Some(cancel) = duplicate.cancel.take() {
+            cancel.cancel();
+        }
+        duplicate.preview.playback_lease = None;
+        self.settings.duplicate_preview_ratio = duplicate.preview_ratio.clamp(0.15, 0.75);
+        self.persist_settings();
+        self.duplicate_handle.handle = None;
+        if !duplicate.pending_remove_ids.is_empty() {
+            let ids = duplicate.pending_remove_ids.clone();
+            self.confirm(
+                "移出资源库",
+                format!(
+                    "要将勾选的 {} 个副本移出资源库吗？库内文件会送入回收站，外部引用只移除记录。",
+                    ids.len()
+                ),
+                "移出",
+                MessageAction::RemoveMedia { ids },
+            );
+        } else if let Some(id) = duplicate.pending_reveal_id {
+            self.reveal_in_browser(id);
+        }
+    }
+
+    pub fn start_duplicate_scan(&mut self) {
+        let Some(services) = self.services() else {
+            return;
+        };
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        if let Some(cancel) = duplicate.cancel.take() {
+            cancel.cancel();
+        }
+        duplicate.scan_generation = duplicate.scan_generation.wrapping_add(1);
+        let generation = duplicate.scan_generation;
+        let scope_folder = duplicate.scope_folder.clone();
+        let include_subfolders = duplicate.include_subfolders;
+        let compare_thumbnails = duplicate.compare_thumbnails;
+        let tolerance_ms = duplicate.tolerance_ms;
+        duplicate.is_scanning = true;
+        duplicate.scan_error = None;
+        duplicate.scan_cancelled = false;
+        duplicate.scan_text = "正在采集视频时长…".to_string();
+        duplicate.scan_percent = 0.0;
+        duplicate.result = None;
+        duplicate.groups.clear();
+        duplicate.checked.clear();
+        duplicate.selected_ids.clear();
+        duplicate.current_item = None;
+        duplicate.preview.reset_for_media();
+        let cancel = CancelToken::new();
+        duplicate.cancel = Some(cancel.clone());
+
+        let library = services.library.clone();
+        let backend = services.backend.clone();
+        let thumbnails = services.thumbnails.clone();
+        let fingerprinter = services.fingerprinter.clone();
+        let reader = services.metadata_reader.clone();
+        let playback = services.playback.clone();
+        self.duplicate_counters.scans_started += 1;
+        if thumbnails.is_none() || fingerprinter.is_none() || reader.is_none() {
+            // Headless/minimal services: produce an empty result immediately.
+            if let Some(duplicate) = self.duplicate.as_mut() {
+                duplicate.is_scanning = false;
+                duplicate.cancel = None;
+                duplicate.result = Some(DuplicateScanResult {
+                    tolerance_ms,
+                    include_subfolders,
+                    compared_thumbnails: compare_thumbnails,
+                    ..Default::default()
+                });
+                duplicate.scan_text = "扫描完成".to_string();
+                duplicate.scan_percent = 100.0;
+            }
+            return;
+        }
+        let tx = self.make_poster();
+        let tx_progress = Arc::new(Mutex::new(tx.clone()));
+        self.spawn_task("frameshelf-duplicate-scan", move || {
+            let scope = MediaQuery {
+                location_kind: Some(MediaLocationKind::Library),
+                folder: Some(scope_folder),
+                include_subfolders,
+                ..MediaQuery::default()
+            };
+            let options = DuplicateScanOptions {
+                tolerance_ms,
+                include_subfolders,
+                compare_thumbnails,
+            };
+            let progress = {
+                let tx_progress = tx_progress.clone();
+                move |progress: DuplicateScanProgress| {
+                    let tx = tx_progress.lock().unwrap().clone();
+                    let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                        let Some(duplicate) = s.duplicate.as_mut() else {
+                            return;
+                        };
+                        if duplicate.scan_generation != generation || !duplicate.is_scanning {
+                            return;
+                        }
+                        duplicate.scan_percent = if progress.total > 0 {
+                            f64::from(progress.completed) * 100.0 / f64::from(progress.total)
+                        } else {
+                            0.0
+                        };
+                        duplicate.scan_text = match progress.stage {
+                            DuplicateScanStage::MeasuringDurations => format!(
+                                "正在采集视频时长 {}/{}",
+                                progress.completed, progress.total
+                            ),
+                            DuplicateScanStage::ComparingThumbnails => {
+                                format!("正在比对画面 {}/{}", progress.completed, progress.total)
+                            }
+                            DuplicateScanStage::Grouping => "正在比对时长…".to_string(),
+                        };
+                    })));
+                }
+            };
+            let options_clone = options.clone();
+            let result = {
+                let backend = backend.clone();
+                let thumbnails = thumbnails.clone().unwrap();
+                let fingerprinter = fingerprinter.clone().unwrap();
+                let reader = reader.clone().unwrap();
+                let cancel = cancel.clone();
+                let library = library.clone();
+                let progress = Arc::new(progress);
+                let progress_ref = progress.clone();
+                let handle = std::thread::Builder::new()
+                    .name("frameshelf-duplicate-scan-inner".to_string())
+                    .spawn(move || {
+                        let callback = move |p: DuplicateScanProgress| progress_ref(p);
+                        duplicate_scan::scan(
+                            &library,
+                            backend.as_ref(),
+                            &scope,
+                            &options_clone,
+                            thumbnails.as_ref(),
+                            fingerprinter.as_ref(),
+                            reader.as_ref(),
+                            Some(playback.as_ref()),
+                            Some(&callback),
+                            &cancel,
+                        )
+                    });
+                match handle {
+                    Ok(join) => match join.join() {
+                        Ok(result) => result,
+                        Err(_) => Err(frameshelf_core::Error::Other(
+                            "查重扫描线程异常".to_string(),
+                        )),
+                    },
+                    Err(error) => Err(frameshelf_core::Error::Other(error.to_string())),
+                }
+            };
+            let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                let Some(duplicate) = s.duplicate.as_mut() else {
+                    return;
+                };
+                if duplicate.scan_generation != generation {
+                    return;
+                }
+                duplicate.is_scanning = false;
+                duplicate.cancel = None;
+                match result {
+                    Ok(result) => {
+                        duplicate.scan_percent = 100.0;
+                        duplicate.scan_text = "扫描完成".to_string();
+                        duplicate.apply_result(result, tolerance_ms, compare_thumbnails);
+                        let summary = duplicate.summary_text();
+                        s.request_duplicate_thumbnails();
+                        s.set_status(format!("查重完成：{summary}"));
+                    }
+                    Err(frameshelf_core::Error::Cancelled) => {
+                        duplicate.scan_cancelled = true;
+                        duplicate.scan_text = "已取消扫描".to_string();
+                        duplicate.scan_percent = 0.0;
+                        s.set_status("已取消查重扫描");
+                    }
+                    Err(error) => {
+                        duplicate.scan_error = Some(error.to_string());
+                        duplicate.scan_text = format!("扫描失败：{error}");
+                        s.set_status(format!("查重失败：{error}"));
+                    }
+                }
+            })));
+        });
+    }
+
+    fn apply_duplicate_result_for_test(&mut self, result: DuplicateScanResult) {
+        if let Some(duplicate) = self.duplicate.as_mut() {
+            let tolerance = result.tolerance_ms;
+            let compare = result.compared_thumbnails;
+            duplicate.is_scanning = false;
+            duplicate.scan_percent = 100.0;
+            duplicate.scan_text = "扫描完成".to_string();
+            duplicate.apply_result(result, tolerance, compare);
+        }
+        self.request_duplicate_thumbnails();
+    }
+
+    pub fn request_duplicate_thumbnails(&mut self) {
+        let records: Vec<frameshelf_core::models::MediaRecord> = self
+            .duplicate
+            .as_ref()
+            .and_then(|duplicate| duplicate.result.as_ref())
+            .map(|result| {
+                result
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.record.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !records.is_empty() {
+            self.request_thumbs_for_records(records);
+        }
+    }
+
+    pub fn apply_duplicate_result(&mut self, result: DuplicateScanResult) {
+        self.apply_duplicate_result_for_test(result);
+    }
+
+    pub fn duplicate_change_tolerance(&mut self, tolerance_ms: i64) {
+        let option = duplicate_rules::resolve_tolerance(tolerance_ms);
+        self.settings.duplicate_tolerance_ms = option.tolerance_ms;
+        self.persist_settings();
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        duplicate.tolerance_ms = option.tolerance_ms;
+        if duplicate.result.is_some() {
+            let compare = duplicate.compare_thumbnails;
+            let tolerance = duplicate.tolerance_ms;
+            duplicate.rebuild_groups(tolerance, compare);
+        }
+        self.set_status(format!("时长容差：{}", option.label));
+    }
+
+    pub fn duplicate_toggle_include_subfolders(&mut self) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        duplicate.include_subfolders = !duplicate.include_subfolders;
+        self.start_duplicate_scan();
+    }
+
+    pub fn duplicate_set_include_subfolders(&mut self, value: bool) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        if duplicate.include_subfolders != value {
+            duplicate.include_subfolders = value;
+            self.start_duplicate_scan();
+        }
+    }
+
+    pub fn duplicate_toggle_compare_thumbnails(&mut self) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        duplicate.compare_thumbnails = !duplicate.compare_thumbnails;
+        if duplicate.is_scanning {
+            return;
+        }
+        self.start_duplicate_scan();
+    }
+
+    pub fn duplicate_set_compare_thumbnails(&mut self, value: bool) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        if duplicate.compare_thumbnails != value {
+            duplicate.compare_thumbnails = value;
+            self.start_duplicate_scan();
+        }
+    }
+
+    pub fn duplicate_cancel_scan(&mut self) {
+        if let Some(duplicate) = self.duplicate.as_mut()
+            && let Some(cancel) = duplicate.cancel.take()
+        {
+            cancel.cancel();
+            duplicate.scan_text = "正在取消…".to_string();
+        }
+    }
+
+    pub fn duplicate_toggle_group(&mut self, index: usize) {
+        if let Some(duplicate) = self.duplicate.as_mut()
+            && let Some(group) = duplicate.groups.get_mut(index)
+        {
+            group.is_expanded = !group.is_expanded;
+        }
+    }
+
+    pub fn duplicate_row_click(&mut self, id: i64, ctrl: bool, shift: bool) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let order = duplicate.flattened_ids();
+        if shift
+            && let Some(anchor) = duplicate.selection_anchor
+            && let (Some(a), Some(b)) = (
+                order.iter().position(|x| *x == anchor),
+                order.iter().position(|x| *x == id),
+            )
+        {
+            let start = a.min(b);
+            let end = a.max(b);
+            if !ctrl {
+                duplicate.selected_ids.clear();
+            }
+            for value in &order[start..=end] {
+                duplicate.selected_ids.insert(*value);
+            }
+        } else if ctrl {
+            if !duplicate.selected_ids.remove(&id) {
+                duplicate.selected_ids.insert(id);
+            }
+        } else {
+            duplicate.selected_ids.clear();
+            duplicate.selected_ids.insert(id);
+        }
+        duplicate.selection_anchor = Some(id);
+        duplicate.current_item = Some(id);
+        duplicate.sync_preview();
+    }
+
+    pub fn duplicate_toggle_checked(&mut self, id: i64) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let Some(group) = matching_group_for(duplicate, id).cloned() else {
+            return;
+        };
+        let Some(candidate) = group.items.iter().find(|item| item.record.id == id) else {
+            return;
+        };
+        let current = duplicate.checked_for(&group, candidate);
+        duplicate.checked.insert(id, !current);
+    }
+
+    pub fn duplicate_merge_selected(&mut self) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let order = duplicate.flattened_ids();
+        let ids: Vec<i64> = order
+            .into_iter()
+            .filter(|id| duplicate.selected_ids.contains(id))
+            .collect();
+        if duplicate.manual.merge_selected(&ids) {
+            let compare = duplicate.compare_thumbnails;
+            let tolerance = duplicate.tolerance_ms;
+            duplicate.rebuild_groups(tolerance, compare);
+            self.set_status("已合并为手动分组");
+        } else {
+            self.set_status("请至少选择两个视频再合并。");
+        }
+    }
+
+    pub fn duplicate_unmerge_selected(&mut self) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let order = duplicate.flattened_ids();
+        let ids: Vec<i64> = order
+            .into_iter()
+            .filter(|id| duplicate.selected_ids.contains(id))
+            .collect();
+        if duplicate.manual.unmerge(&ids) {
+            let compare = duplicate.compare_thumbnails;
+            let tolerance = duplicate.tolerance_ms;
+            duplicate.rebuild_groups(tolerance, compare);
+            self.set_status("已取消合并");
+        }
+    }
+
+    pub fn duplicate_set_keep(&mut self, id: i64) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        if !duplicate.manual.set_keep(id) {
+            return;
+        }
+        if let Some(group) = duplicate.manual.group_for(id).cloned() {
+            for member in group.media_ids {
+                duplicate.checked.remove(&member);
+            }
+        }
+        let compare = duplicate.compare_thumbnails;
+        let tolerance = duplicate.tolerance_ms;
+        duplicate.rebuild_groups(tolerance, compare);
+        self.set_status("已设为保留项");
+    }
+
+    pub fn duplicate_remove_checked(&mut self, tx: &mut Tx) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let ids = duplicate.checked_ids();
+        if ids.is_empty() {
+            self.set_status("请先勾选要移出的副本。");
+            return;
+        }
+        duplicate.pending_remove_ids = ids;
+        tx.close_window();
+    }
+
+    pub fn duplicate_reveal_current(&mut self, tx: &mut Tx) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let Some(id) = duplicate.current_item else {
+            self.set_status("请先选择一个视频。");
+            return;
+        };
+        duplicate.pending_reveal_id = Some(id);
+        tx.close_window();
+    }
+
+    pub fn duplicate_open_external(&mut self, id: i64, tx: &mut Tx) {
+        let Some(services) = self.services() else {
+            return;
+        };
+        let Some(record) = self
+            .duplicate
+            .as_ref()
+            .and_then(|duplicate| duplicate.candidate(id))
+            .map(|candidate| candidate.record.clone())
+        else {
+            return;
+        };
+        let path = record.resolve_path(services.library.root_path());
+        if path.is_file() {
+            let _ = tx.open_path(&path);
+        }
+    }
+
+    pub fn handle_duplicate_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if tx.text_focused() {
+            return false;
+        }
+        match &ev.key {
+            Key::Escape => {
+                tx.close_window();
+                true
+            }
+            Key::Up | Key::Down | Key::Left | Key::Right => {
+                let Some(duplicate) = self.duplicate.as_mut() else {
+                    return false;
+                };
+                if duplicate.current_item.is_none() && !matches!(ev.key, Key::Left | Key::Right) {
+                    let first = duplicate.flattened_ids().first().copied();
+                    if let Some(id) = first {
+                        duplicate.selected_ids.clear();
+                        duplicate.selected_ids.insert(id);
+                        duplicate.selection_anchor = Some(id);
+                        duplicate.current_item = Some(id);
+                        duplicate.sync_preview();
+                    }
+                    return true;
+                }
+                match ev.key {
+                    Key::Up | Key::Down => {
+                        let order = duplicate.flattened_ids();
+                        let Some(current) = duplicate.current_item else {
+                            return true;
+                        };
+                        let Some(index) = order.iter().position(|id| *id == current) else {
+                            return true;
+                        };
+                        let target = if matches!(ev.key, Key::Up) {
+                            index.saturating_sub(1)
+                        } else {
+                            (index + 1).min(order.len().saturating_sub(1))
+                        };
+                        if let Some(id) = order.get(target).copied() {
+                            duplicate.selected_ids.clear();
+                            duplicate.selected_ids.insert(id);
+                            duplicate.selection_anchor = Some(id);
+                            duplicate.current_item = Some(id);
+                            duplicate.sync_preview();
+                        }
+                    }
+                    Key::Left => {
+                        if duplicate.preview.show_video {
+                            let position = (duplicate.preview.position_ms - 5000).max(0);
+                            duplicate.preview.position_ms = position;
+                        }
+                    }
+                    Key::Right if duplicate.preview.show_video => {
+                        let duration = duplicate.preview.duration_ms.max(0);
+                        let position = (duplicate.preview.position_ms + 5000).min(duration);
+                        duplicate.preview.position_ms = position;
+                    }
+                    _ => {}
+                }
+                true
+            }
+            Key::Text(t) if t == " " => {
+                if let Some(duplicate) = self.duplicate.as_mut()
+                    && duplicate.current_item.is_some()
+                {
+                    duplicate.preview.is_playing = !duplicate.preview.is_playing;
+                    duplicate.preview.show_video = true;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl DuplicateWindowState {
+    pub fn apply_result(
+        &mut self,
+        result: DuplicateScanResult,
+        tolerance_ms: i64,
+        compare_thumbnails: bool,
+    ) {
+        self.result = Some(result);
+        self.rebuild_groups(tolerance_ms, compare_thumbnails);
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn _keep_duplicate_types(_: PreviewState, _: FolderKey) {}

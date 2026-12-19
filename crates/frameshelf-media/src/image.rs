@@ -86,6 +86,102 @@ pub(crate) fn read_image_dimensions(path: &Path) -> Option<(i32, i32)> {
 ///
 /// 解码与绘制是同步阻塞的 CPU 操作，应由调用方放在后台线程执行。实例无内部可变状态，
 /// 可跨线程共享；取消通过 [`CancelToken`] 在关键步骤之间协作检查。
+/// Decoded RGBA bitmap delivered to the UI layer.
+#[derive(Debug, Clone)]
+pub struct DecodedRgba {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Decode an image file (or cached JPEG thumbnail) into straight-alpha RGBA,
+/// scaled down to fit `max_long_side` without upscaling.
+pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() || max_long_side == 0 {
+        return None;
+    }
+    let data = Data::new_with_owner(bytes);
+    let decoders = image_decoders();
+    let mut codec = Codec::from_data_with_decoders(data, &decoders)?;
+    let info = codec.info();
+    let source_width = info.width();
+    let source_height = info.height();
+    if source_width <= 0 || source_height <= 0 {
+        return None;
+    }
+    let max_side = max_long_side as f32;
+    let scale = (max_side / source_width as f32)
+        .min(max_side / source_height as f32)
+        .min(1.0);
+    let target_width = ((source_width as f32 * scale).round() as i32).max(1);
+    let target_height = ((source_height as f32 * scale).round() as i32).max(1);
+
+    // Decode the source at a sample factor when supported.
+    let mut sample = 1u32;
+    while sample < 4 {
+        let next = sample * 2;
+        let scaled = codec.get_scaled_dimensions(1.0 / next as f32);
+        if (scaled.width < source_width || scaled.height < source_height)
+            && scaled.width >= target_width
+            && scaled.height >= target_height
+        {
+            sample = next;
+        } else {
+            break;
+        }
+    }
+    let scaled = codec.get_scaled_dimensions(1.0 / sample as f32);
+    let decode_width = scaled.width.max(1);
+    let decode_height = scaled.height.max(1);
+    let decode_info = ImageInfo::new(
+        (decode_width, decode_height),
+        ColorType::RGBA8888,
+        AlphaType::Unpremul,
+        None,
+    );
+    let row_bytes = decode_info.min_row_bytes();
+    let mut pixels = vec![0u8; decode_info.compute_byte_size(row_bytes)];
+    let decoded = codec.get_pixels_with_options(&decode_info, &mut pixels, row_bytes, None);
+    if !matches!(decoded, CodecResult::Success | CodecResult::IncompleteInput) {
+        return None;
+    }
+    let source_image =
+        images::raster_from_data(&decode_info, Data::new_with_owner(pixels), row_bytes)?;
+
+    let target_info = ImageInfo::new(
+        (target_width, target_height),
+        ColorType::RGBA8888,
+        AlphaType::Premul,
+        None,
+    );
+    let mut surface = surfaces::raster(&target_info, None, None)?;
+    {
+        let canvas = surface.canvas();
+        canvas.clear(Color::WHITE);
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+        let sampling = SamplingOptions::from(FilterMode::Linear);
+        canvas.draw_image_rect_with_sampling_options(
+            &source_image,
+            None,
+            Rect::from_wh(target_width as f32, target_height as f32),
+            sampling,
+            &paint,
+        );
+    }
+    let row_bytes = target_width as usize * 4;
+    let mut rgba = vec![0u8; row_bytes * target_height as usize];
+    if !surface.read_pixels(&target_info, &mut rgba, row_bytes, (0, 0)) {
+        return None;
+    }
+    Some(DecodedRgba {
+        width: target_width as u32,
+        height: target_height as u32,
+        rgba,
+    })
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SkiaImageThumbnailGenerator;
 

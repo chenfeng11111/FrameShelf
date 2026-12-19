@@ -1,0 +1,1208 @@
+//! Phase 3 Rune UI headless tests: main window, browsing, tags/ratings,
+//! dialogs, import/organize flows, drag/drop and the duplicate window.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use frameshelf_core::cancel::CancelToken;
+use frameshelf_core::models::{
+    AppSettings, DuplicateCandidate, DuplicateGroupVisualKind, DuplicateScanResult, MediaKind,
+    MediaLocationKind, MediaMarker, MediaMetadata, MediaQuery, MediaRecord, Tag, TagGroup,
+};
+use frameshelf_core::rules::natural_sort::PortableNaturalComparer;
+use frameshelf_core::services::playback::MediaPlaybackCoordinator;
+use frameshelf_core::services::settings::AppSettingsService;
+use frameshelf_core::store::SqliteLibraryStore;
+use frameshelf_core::traits::{
+    LibraryBackend, MetadataReader, RecycleBin, ThumbnailFingerprinter, ThumbnailProvider,
+};
+use frameshelf_ui::app_state::{AppState, FolderKey};
+use frameshelf_ui::services::{
+    AppServices, ImageBitmapLoader, LibraryServices, ThumbnailBitmapLoader,
+};
+use frameshelf_ui::thumbs::RgbaBitmap;
+use frameshelf_ui::views::left::folder_node_key;
+use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit};
+use tempfile::TempDir;
+
+const TS: &str = "2024-01-01T00:00:00.0000000+00:00";
+const DT: f64 = 1.0 / 60.0;
+
+// ── Fakes ──────────────────────────────────────────────────────────────────
+
+struct FakeThumbProvider;
+impl ThumbnailProvider for FakeThumbProvider {
+    fn thumbnail_path(
+        &self,
+        _library: &frameshelf_core::models::Library,
+        record: &MediaRecord,
+        _cancel: &CancelToken,
+    ) -> Option<PathBuf> {
+        Some(PathBuf::from(format!("thumb-{}.jpg", record.id)))
+    }
+}
+
+struct FakeThumbLoader;
+impl ThumbnailBitmapLoader for FakeThumbLoader {
+    fn load_thumbnail(&self, _path: &Path) -> Option<RgbaBitmap> {
+        Some(RgbaBitmap {
+            width: 8,
+            height: 8,
+            rgba: vec![200; 8 * 8 * 4],
+        })
+    }
+}
+
+struct FakeImageLoader;
+impl ImageBitmapLoader for FakeImageLoader {
+    fn load_image(&self, _path: &Path, _max: u32) -> Option<RgbaBitmap> {
+        Some(RgbaBitmap {
+            width: 16,
+            height: 16,
+            rgba: vec![120; 16 * 16 * 4],
+        })
+    }
+}
+
+struct FakeMetadataReader;
+impl MetadataReader for FakeMetadataReader {
+    fn extract(
+        &self,
+        file_path: &Path,
+        _kind: MediaKind,
+        _cancel: &CancelToken,
+    ) -> frameshelf_core::Result<Option<MediaMetadata>> {
+        let name = file_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let duration_ms = if name.starts_with("dupa") {
+            5000
+        } else if name.starts_with("dupb") {
+            5200
+        } else if name.starts_with("other") {
+            8000
+        } else if name.contains("clip") {
+            5000
+        } else {
+            1200
+        };
+        Ok(Some(MediaMetadata {
+            width: Some(1280),
+            height: Some(720),
+            duration_ms: Some(duration_ms),
+            video_codec: Some("AVC".to_string()),
+            audio_codec: Some("AAC".to_string()),
+            bitrate: Some(1_500_000),
+            frame_rate: Some(30.0),
+            extracted_at: TS.to_string(),
+        }))
+    }
+}
+
+struct FakeFingerprinter;
+impl ThumbnailFingerprinter for FakeFingerprinter {
+    fn fingerprint(&self, thumbnail_path: &Path) -> Option<u64> {
+        let text = thumbnail_path.to_string_lossy();
+        let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+        Some(digits.parse::<u64>().unwrap_or(1))
+    }
+}
+
+struct FakeRecycleBin;
+impl RecycleBin for FakeRecycleBin {
+    fn send_to_recycle_bin(
+        &self,
+        path: &Path,
+        cancel: &CancelToken,
+    ) -> frameshelf_core::Result<()> {
+        cancel.check()?;
+        if path.is_dir() {
+            fs::remove_dir_all(path)?;
+        } else if path.is_file() {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+}
+
+fn fake_services(
+    library: frameshelf_core::models::Library,
+    store: Arc<SqliteLibraryStore>,
+) -> Arc<LibraryServices> {
+    let backend: Arc<dyn LibraryBackend> = store;
+    Arc::new(LibraryServices {
+        library,
+        backend,
+        thumbnails: Some(Arc::new(FakeThumbProvider)),
+        metadata_reader: Some(Arc::new(FakeMetadataReader)),
+        fingerprinter: Some(Arc::new(FakeFingerprinter)),
+        recycle_bin: Some(Arc::new(FakeRecycleBin)),
+        thumbnail_loader: Some(Arc::new(FakeThumbLoader)),
+        image_loader: Some(Arc::new(FakeImageLoader)),
+        playback: Arc::new(MediaPlaybackCoordinator::new()),
+        name_comparer: Arc::new(PortableNaturalComparer),
+    })
+}
+
+// ── Fixtures & helpers ─────────────────────────────────────────────────────
+
+struct Fixture {
+    _temp: TempDir,
+    root: PathBuf,
+    library: frameshelf_core::models::Library,
+    store: Arc<SqliteLibraryStore>,
+    ids: HashMap<String, i64>,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("MediaLibrary");
+        let library =
+            frameshelf_core::services::library::create(root.to_str().unwrap(), name).unwrap();
+        let store = frameshelf_core::services::library::open_store(&library).unwrap();
+        Self {
+            _temp: temp,
+            root,
+            library,
+            store,
+            ids: HashMap::new(),
+        }
+    }
+
+    fn add_file(&mut self, relative: &str, kind: MediaKind, content: &[u8]) -> i64 {
+        let full = self.root.join(relative);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&full, content).unwrap();
+        let file_name = full.file_name().unwrap().to_string_lossy().into_owned();
+        let folder = relative
+            .rsplit_once(['\\', '/'])
+            .map(|(folder, _)| folder.replace('/', "\\"))
+            .unwrap_or_default();
+        let record = MediaRecord {
+            id: 0,
+            location_kind: MediaLocationKind::Library,
+            stored_path: relative.replace('/', "\\"),
+            folder,
+            file_name: file_name.clone(),
+            kind,
+            size_bytes: content.len() as i64,
+            last_write_time: TS.to_string(),
+            imported_at: TS.to_string(),
+            rating: 0,
+        };
+        let inserted = self.store.add_media(&[record]).unwrap();
+        let id = inserted[0].id;
+        self.ids.insert(file_name, id);
+        id
+    }
+
+    fn services(&self) -> Arc<LibraryServices> {
+        fake_services(self.library.clone(), self.store.clone())
+    }
+
+    fn state(&self) -> AppState {
+        let mut state = AppState::default();
+        state
+            .install_library_services_sync(self.services())
+            .unwrap();
+        state
+    }
+}
+
+fn runtime_with(state: AppState) -> Runtime<AppState> {
+    let spec = frameshelf_ui::app_spec(
+        "FrameShelf",
+        (1280.0, 800.0),
+        AppState::default,
+        Some((900.0, 480.0)),
+    );
+    let mut rt = spec
+        .with_state(state)
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn wait_until(
+    rt: &mut Runtime<AppState>,
+    label: &str,
+    mut condition: impl FnMut(&AppState) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        rt.frame(DT);
+        if condition(&rt.state) {
+            return;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "timeout waiting for {label}; status={:?}",
+                rt.state.status_text()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn frame(rt: &mut Runtime<AppState>) {
+    rt.frame(DT);
+}
+
+fn elem_text(rt: &Runtime<AppState>, key: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .and_then(|e| e.text.or(e.label).or(e.accessible_name))
+}
+
+fn text_exists(rt: &Runtime<AppState>, needle: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .filter_map(|e| e.text)
+        .any(|text| text.contains(needle))
+}
+
+fn key(rt: &mut Runtime<AppState>, key: Key) {
+    rt.key(KeyEvent::from(key));
+    rt.frame(DT);
+}
+
+fn key_mods(rt: &mut Runtime<AppState>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(DT);
+}
+
+// ── Tests ──────────────────────────────────────────────────────────────────
+
+#[test]
+fn empty_state_renders_columns_and_new_library_dialog_validates() {
+    let mut rt = runtime_with(AppState::default());
+    let left = rt.presented("pane-left").expect("left").0;
+    let center = rt.presented("pane-center").expect("center").0;
+    let right = rt.presented("pane-right").expect("right").0;
+    assert!(left[0] < center[0] && center[0] < right[0]);
+    assert!(text_exists(&rt, "FrameShelf"));
+    assert!(text_exists(&rt, "尚未打开资源库"));
+    assert!(rt.find("empty-new-library").is_some());
+    assert!(rt.find("empty-open-library").is_some());
+    assert_eq!(rt.window_title(), Some("FrameShelf"));
+
+    rt.click("toolbar-new-library");
+    frame(&mut rt);
+    assert!(rt.find("dialog-new-library").is_some());
+    rt.click("dialog-ok");
+    frame(&mut rt);
+    assert!(
+        elem_text(&rt, "new-library-error")
+            .unwrap_or_default()
+            .contains("请选择资源库文件夹")
+    );
+    rt.click("dialog-cancel");
+    frame(&mut rt);
+    assert!(rt.find("dialog-new-library").is_none());
+}
+
+#[test]
+fn open_library_browse_folder_filter_search_sort_zoom_selection_and_thumbs() {
+    let mut fx = Fixture::new("测试资源库");
+    let a_id = fx.add_file("旅行/a.jpg", MediaKind::Image, b"aaa");
+    let b_id = fx.add_file("旅行/b.jpg", MediaKind::Image, b"bbbb");
+    let clip_id = fx.add_file("视频/clip.mp4", MediaKind::Video, b"clip-data");
+    let group = fx.store.create_tag_group("地点").unwrap();
+    let tag = fx.store.create_tag("旅行", Some(group.id)).unwrap();
+    fx.store.add_tag_to_media(&[b_id], tag.id).unwrap();
+    fx.store.add_tag_to_media(&[clip_id], tag.id).unwrap();
+
+    let mut rt = runtime_with(fx.state());
+    let title = rt.state.library.window_title();
+    assert!(title.contains("FrameShelf — 测试资源库"));
+    rt.frame(0.0);
+    assert_eq!(rt.state.browse.items.len(), 3);
+    assert_eq!(rt.state.folder_tree.roots.len(), 2);
+    assert!(
+        elem_text(&rt, "app-title")
+            .unwrap_or_default()
+            .contains("测试资源库")
+    );
+    assert!(
+        elem_text(&rt, "browse-result-count")
+            .unwrap_or_default()
+            .contains("3 项媒体")
+    );
+
+    // Thumbnails load asynchronously for visible cards; all three cards mount.
+    wait_until(&mut rt, "thumbnails", |s| !s.thumbs.is_empty());
+    assert!(rt.find(&format!("card-{a_id}")).is_some());
+    assert!(rt.find(&format!("card-{clip_id}")).is_some());
+    assert!(rt.find(&format!("thumb-{a_id}")).is_some());
+
+    // Folder tree click filters to that folder (direct children only).
+    let travel_key = folder_node_key(&FolderKey::library("旅行"));
+    assert!(
+        rt.find(&travel_key).is_some(),
+        "travel node key {travel_key}"
+    );
+    rt.click(&travel_key);
+    wait_until(&mut rt, "folder filter", |s| {
+        s.browse.items.len() == 2 && s.folder_tree.selected == FolderKey::library("旅行")
+    });
+    assert!(rt.find(&format!("card-{a_id}")).is_some());
+    assert!(rt.find(&format!("card-{b_id}")).is_some());
+    assert!(rt.find(&format!("card-{clip_id}")).is_none());
+    assert!(
+        elem_text(&rt, "browse-result-count")
+            .unwrap_or_default()
+            .contains("2 项媒体")
+    );
+
+    // Back to all media.
+    rt.click("folder-node-root");
+    wait_until(&mut rt, "all media", |s| s.browse.items.len() == 3);
+
+    // Search through the real TextInput (ASCII, Enter submits).
+    rt.click("search-input");
+    frame(&mut rt);
+    rt.key(KeyEvent::from(Key::Text("clip".to_string())));
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Enter));
+    wait_until(&mut rt, "search result", |s| {
+        s.browse.items.len() == 1 && s.browse.items[0].record.id == clip_id
+    });
+    rt.click("browse-clear-filters");
+    wait_until(&mut rt, "clear filters", |s| s.browse.items.len() == 3);
+
+    // Sort combo picker.
+    rt.click("browse-sort");
+    frame(&mut rt);
+    rt.resolve_popup(Some("size")).unwrap();
+    wait_until(&mut rt, "sort size", |s| {
+        s.browse.sort_field == frameshelf_core::models::MediaSortField::Size
+    });
+    rt.click("browse-sort-dir");
+    wait_until(&mut rt, "descending", |s| s.browse.sort_descending);
+
+    // Zoom updates items per row and persists into settings.
+    rt.update(|s, tx| s.set_items_per_row_anchored(3, tx));
+    rt.frame(0.0);
+    assert_eq!(rt.state.browse.items_per_row, 3);
+    assert_eq!(rt.state.settings.items_per_row, 3);
+
+    // Click card selects, keyboard arrow moves selection, Ctrl+A selects all.
+    rt.click(&format!("card-{a_id}"));
+    frame(&mut rt);
+    assert_eq!(rt.state.browse.selection.primary, Some(a_id));
+    rt.update(|_, tx| tx.focus("pane-center", true));
+    rt.frame(0.0);
+    key_mods(&mut rt, Key::Command('a'), Mods::CTRL);
+    assert_eq!(rt.state.browse.selection.selected_count(), 3);
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.browse.selection.selected_count(), 0);
+
+    // Select the video: metadata extraction fills detail fields.
+    rt.update(|s, _| s.select_single(clip_id));
+    frame(&mut rt);
+    wait_until(&mut rt, "video metadata", |s| {
+        s.item_by_id(clip_id)
+            .and_then(|item| item.metadata.clone())
+            .is_some()
+    });
+    rt.frame(0.0);
+    let resolution = elem_text(&rt, "detail-field-宽 / 高").unwrap_or_default();
+    assert!(resolution.contains("1280"), "resolution={resolution:?}");
+    let duration = elem_text(&rt, "detail-field-时长").unwrap_or_default();
+    assert!(duration.contains("00:05"), "duration={duration:?}");
+    assert!(rt.find("detail-media-info").is_some());
+    assert!(rt.find("play-toggle").is_some());
+    assert!(rt.find("rating-note-button").is_some());
+}
+
+#[test]
+fn rating_tag_picker_and_rating_note_flow() {
+    let mut fx = Fixture::new("标签评分库");
+    let a_id = fx.add_file("a.jpg", MediaKind::Image, b"a");
+    let group = fx.store.create_tag_group("场景").unwrap();
+    let tag = fx.store.create_tag("海边", Some(group.id)).unwrap();
+    fx.store.add_tag_to_media(&[a_id], tag.id).unwrap();
+
+    let settings_path = fx._temp.path().join("settings.json");
+    let settings_service = Arc::new(AppSettingsService::new(&settings_path).unwrap());
+    let mut state = fx.state();
+    state.app_services = AppServices {
+        settings_store: Some(settings_service.clone()),
+        name_comparer: Arc::new(PortableNaturalComparer),
+        factory: state.app_services.factory.clone(),
+    };
+    let mut rt = runtime_with(state);
+    rt.click(&format!("card-{a_id}"));
+    frame(&mut rt);
+    wait_until(&mut rt, "tag chip", |s| {
+        s.assigned_tags().iter().any(|(tag, _)| tag.name == "海边")
+    });
+    rt.frame(0.0);
+    assert!(rt.find(&format!("tag-chip-{}", tag.id)).is_some());
+    assert!(rt.find(&format!("tag-row-{}", tag.id)).is_some());
+    assert!(rt.find(&format!("tag-section-{}", group.id)).is_some());
+
+    // Scroll detail to the rating row (long details live in a scroll viewport).
+    rt.update(|_, tx| tx.scroll_into_view("detail-rating"));
+    frame(&mut rt);
+    frame(&mut rt);
+    // Rating star click persists and updates summary.
+    rt.click("rating-star-3");
+    frame(&mut rt);
+    assert_eq!(rt.state.primary_rating(), 3);
+    assert!(
+        elem_text(&rt, "rating-summary")
+            .unwrap_or_default()
+            .contains("3 星")
+    );
+    wait_until(&mut rt, "rating persisted", |s| {
+        s.services()
+            .and_then(|svc| svc.backend.query_media(&MediaQuery::default()).ok())
+            .and_then(|records| records.into_iter().find(|r| r.id == a_id))
+            .is_some_and(|r| r.rating == 3)
+    });
+    // Clicking the same star clears rating.
+    rt.click("rating-star-3");
+    frame(&mut rt);
+    assert_eq!(rt.state.primary_rating(), 0);
+
+    // Rating note dialog saves normalized text into settings.json.
+    rt.click("rating-note-button");
+    frame(&mut rt);
+    assert!(rt.find("dialog-rating-note").is_some());
+    rt.key(KeyEvent::from(Key::Text("  很棒的素材  ".to_string())));
+    rt.frame(DT);
+    rt.click("dialog-ok");
+    frame(&mut rt);
+    assert_eq!(rt.state.settings.rating_note, "很棒的素材");
+    assert!(rt.find("dialog-rating-note").is_none());
+    wait_until(&mut rt, "settings saved", |_| {
+        settings_path.is_file()
+            && fs::read_to_string(&settings_path)
+                .unwrap_or_default()
+                .contains("很棒的素材")
+    });
+
+    // Remove tag from detail chip; add it back via the tag picker dialog.
+    rt.click(&format!("tag-chip-remove-{}", tag.id));
+    wait_until(&mut rt, "tag removed", |s| {
+        s.item_by_id(a_id).is_some_and(|item| item.tags.is_empty())
+    });
+    rt.frame(0.0);
+    rt.click("add-tags-button");
+    frame(&mut rt);
+    assert!(rt.find("dialog-tag-picker").is_some());
+    rt.click(&format!("tag-picker-item-{}", tag.id));
+    frame(&mut rt);
+    assert!(rt.state
+        .dialog
+        .as_ref()
+        .is_some_and(|d| matches!(d, frameshelf_ui::app_state::DialogState::TagPicker(p) if p.checked_new.contains(&tag.id))));
+    rt.click("dialog-ok");
+    wait_until(&mut rt, "tag added", |s| {
+        s.item_by_id(a_id)
+            .is_some_and(|item| item.tags.iter().any(|t| t.id == tag.id))
+    });
+    assert!(rt.find("dialog-tag-picker").is_none());
+
+    // Tag manager inline filter chip toggles and filters browse.
+    rt.click(&format!("filter-tag-{}", tag.id));
+    wait_until(&mut rt, "tag filter", |s| {
+        s.browse.checked_tag_ids.contains_key(&tag.id) && s.browse.items.len() == 1
+    });
+}
+
+#[test]
+fn import_new_folder_move_rename_and_remove_flow() {
+    let fx = Fixture::new("整理库");
+    let source_dir = fx._temp.path().join("sources");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::write(source_dir.join("x.jpg"), b"xx").unwrap();
+    fs::write(source_dir.join("y.png"), b"yyy").unwrap();
+
+    let mut rt = runtime_with(fx.state());
+    rt.update(|s, _| {
+        s.open_import_dialog(vec![source_dir.to_string_lossy().into_owned()]);
+    });
+    wait_until(&mut rt, "import candidates", |s| {
+        s.dialog.as_ref().is_some_and(|d| {
+            matches!(d, frameshelf_ui::app_state::DialogState::Import(i) if i.candidate_count == 2 && !i.is_enumerating)
+        })
+    });
+    rt.frame(0.0);
+    assert!(rt.find("dialog-import").is_some());
+    assert!(
+        elem_text(&rt, "import-candidate-text")
+            .unwrap_or_default()
+            .contains("2")
+    );
+    rt.click("import-mode-copy");
+    frame(&mut rt);
+    assert!(rt.state
+        .dialog
+        .as_ref()
+        .is_some_and(|d| matches!(d, frameshelf_ui::app_state::DialogState::Import(i) if i.mode == frameshelf_core::models::ImportMode::Copy)));
+    rt.click("import-start");
+    wait_until(&mut rt, "import finished", |s| {
+        s.dialog.as_ref().is_some_and(|d| {
+            matches!(d, frameshelf_ui::app_state::DialogState::Import(i) if !i.is_running && i.summary_text.contains("已复制 2 项"))
+        }) && s.browse.items.len() == 2
+    });
+    rt.frame(0.0);
+    assert!(rt.find("import-summary").is_some());
+    rt.click("import-close");
+    frame(&mut rt);
+    assert!(rt.find("dialog-import").is_none());
+    assert!(fx.root.join("sources").join("x.jpg").is_file());
+    assert!(fx.root.join("sources").join("y.png").is_file());
+
+    // New folder via text prompt dialog.
+    rt.click("folder-new");
+    frame(&mut rt);
+    assert!(rt.find("dialog-text-prompt").is_some());
+    rt.key(KeyEvent::from(Key::Text("新文件夹".to_string())));
+    rt.frame(DT);
+    rt.click("dialog-ok");
+    wait_until(&mut rt, "folder created", |s| {
+        s.folder_tree
+            .roots
+            .first()
+            .is_some_and(|root| root.children.iter().any(|n| n.label == "新文件夹"))
+    });
+    assert!(fx.root.join("新文件夹").is_dir());
+
+    // Move first item into the new folder.
+    let x_id = *fx.ids.get("x.jpg").unwrap_or(&0);
+    let x_id = if x_id != 0 {
+        x_id
+    } else {
+        rt.state
+            .browse
+            .items
+            .iter()
+            .find(|i| i.record.file_name == "x.jpg")
+            .unwrap()
+            .record
+            .id
+    };
+    rt.update(|s, _| {
+        s.clear_selection();
+        s.select_single(x_id);
+        s.open_move_to_dialog();
+    });
+    frame(&mut rt);
+    assert!(rt.find("dialog-move-to").is_some());
+    rt.update(|s, _| s.move_to_select(FolderKey::library("新文件夹")));
+    rt.frame(0.0);
+    rt.click("dialog-ok");
+    wait_until(&mut rt, "moved", |s| {
+        s.progress.operation.is_none()
+            && s.item_by_id(x_id)
+                .is_some_and(|i| i.record.folder == "新文件夹")
+    });
+    assert!(fx.root.join("新文件夹").join("x.jpg").is_file());
+
+    // Cross-check library contents on disk after import/move.
+    assert!(fx.root.join("sources").join("y.png").is_file());
+    assert!(fx.root.join("新文件夹").join("x.jpg").is_file());
+}
+
+#[test]
+fn rename_bar_and_remove_confirmation_work() {
+    let mut fx = Fixture::new("重命名库");
+    let a_id = fx.add_file("a.jpg", MediaKind::Image, b"a");
+    let mut rt = runtime_with(fx.state());
+    rt.click(&format!("card-{a_id}"));
+    frame(&mut rt);
+    rt.click("toolbar-rename");
+    frame(&mut rt);
+    assert!(rt.find("browse-rename-input").is_some());
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("browse-rename-input").is_none());
+
+    // Open again and commit through the synchronous helper after editing model.
+    rt.click("toolbar-rename");
+    frame(&mut rt);
+    rt.update(|s, _| {
+        s.browse.rename.as_mut().unwrap().edit = TextEdit::new("renamed");
+    });
+    rt.update(|s, _| {
+        s.commit_rename_sync().unwrap();
+    });
+    wait_until(&mut rt, "renamed", |s| {
+        s.browse
+            .items
+            .iter()
+            .any(|i| i.record.file_name == "renamed.jpg")
+    });
+    assert!(fx.root.join("renamed.jpg").is_file());
+
+    // Delete triggers confirmation and goes through the recycle bin.
+    rt.click(&format!("card-{a_id}"));
+    frame(&mut rt);
+    rt.click("toolbar-remove");
+    frame(&mut rt);
+    assert!(rt.find("dialog-message").is_some());
+    rt.click("dialog-message-ok");
+    wait_until(&mut rt, "removed", |s| {
+        s.progress.operation.is_none() && s.browse.items.is_empty()
+    });
+    assert!(!fx.root.join("renamed.jpg").exists());
+}
+
+#[test]
+fn drag_drop_opens_import_dialog_on_next_turn_and_filters_paths() {
+    let fx = Fixture::new("拖放库");
+    let drop_dir = fx._temp.path().join("drop");
+    fs::create_dir_all(&drop_dir).unwrap();
+    let png = drop_dir.join("ok.png");
+    let txt = drop_dir.join("notes.txt");
+    fs::write(&png, b"png").unwrap();
+    fs::write(&txt, b"txt").unwrap();
+
+    let mut rt = runtime_with(fx.state());
+    let (x, y) = rt.find("drop-zone").expect("drop zone");
+    rt.drag_files(vec![png.clone(), txt.clone()], Some((x, y)));
+    rt.frame(DT);
+    assert!(rt.state.browse.drop_over);
+    assert!(rt.find("drop-overlay").is_some());
+    rt.drop_files(vec![png.clone(), txt.clone()], Some((x, y)));
+    rt.frame(DT);
+    // Deferred: import dialog opens on a later tick.
+    wait_until(&mut rt, "deferred import dialog", |s| {
+        matches!(
+            s.dialog,
+            Some(frameshelf_ui::app_state::DialogState::Import(_))
+        )
+    });
+    let source_ok = rt.state.dialog.as_ref().is_some_and(|d| {
+        matches!(d, frameshelf_ui::app_state::DialogState::Import(i) if i.sources.len() == 1 && i.sources[0].ends_with("ok.png"))
+    });
+    assert!(source_ok);
+    assert!(rt.find("dialog-import").is_some());
+
+    // Rejected hover overlay for unsupported content.
+    rt.update(|s, _| s.close_import_dialog());
+    frame(&mut rt);
+    rt.drag_files(vec![txt.clone()], Some((x, y)));
+    rt.frame(DT);
+    assert!(rt.state.browse.drop_rejected || !rt.state.accepts_drop(std::slice::from_ref(&txt)));
+}
+
+#[test]
+fn duplicate_window_grouping_manual_merge_keep_and_close() {
+    let mut fx = Fixture::new("查重库");
+    let a_id = fx.add_file("视频/dupA.mp4", MediaKind::Video, b"a");
+    let b_id = fx.add_file("视频/dupB.mp4", MediaKind::Video, b"b");
+    let other_id = fx.add_file("视频/other.mp4", MediaKind::Video, b"c");
+    let mut state = fx.state();
+    state.settings.duplicate_tolerance_ms = 1000;
+    let mut rt = runtime_with(state);
+
+    rt.update(|s, _| s.select_folder(FolderKey::library("视频")));
+    wait_until(&mut rt, "video folder items", |s| s.browse.items.len() == 3);
+    rt.click("toolbar-duplicates");
+    frame(&mut rt);
+    assert_eq!(rt.shared_window_keys(), vec!["duplicates"]);
+    wait_until(&mut rt, "duplicate scan", |s| {
+        s.duplicate
+            .as_ref()
+            .is_some_and(|d| !d.is_scanning && d.result.is_some())
+    });
+    let group_info = {
+        let dup = rt.state.duplicate.as_ref().unwrap();
+        (
+            dup.groups.len(),
+            dup.groups[0].group.items.len(),
+            dup.groups[0]
+                .group
+                .items
+                .iter()
+                .map(|i| i.record.id)
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(group_info.0, 1, "one duration group");
+    assert_eq!(group_info.1, 2, "two grouped videos");
+    assert!(group_info.2.contains(&a_id) && group_info.2.contains(&b_id));
+    assert!(!group_info.2.contains(&other_id));
+
+    // Shared window renders rows and toggles row selection/preview.
+    let (has_row, title) = rt
+        .with_window("duplicates", |w| {
+            w.frame(0.0);
+            (
+                w.find(&format!("dup-row-{a_id}")).is_some(),
+                w.elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("dup-title"))
+                    .and_then(|e| e.text)
+                    .unwrap_or_default(),
+            )
+        })
+        .unwrap();
+    assert!(has_row);
+    assert!(title.contains("视频"));
+
+    rt.with_window("duplicates", |w| {
+        w.click(&format!("dup-row-{a_id}"));
+        w.frame(DT);
+    })
+    .unwrap();
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.duplicate.as_ref().and_then(|d| d.current_item),
+        Some(a_id)
+    );
+
+    // Check/uncheck defaults: suggested keep not checked, other duplicate checked.
+    let dup = rt.state.duplicate.as_ref().unwrap();
+    let group = &dup.groups[0].group;
+    let keep_id = group
+        .items
+        .iter()
+        .find(|i| i.is_suggested_keep)
+        .unwrap()
+        .record
+        .id;
+    let other_dup_id = if keep_id == a_id { b_id } else { a_id };
+    assert!(!dup.checked_for(
+        group,
+        group.items.iter().find(|i| i.record.id == keep_id).unwrap()
+    ));
+    assert!(
+        dup.checked_for(
+            group,
+            group
+                .items
+                .iter()
+                .find(|i| i.record.id == other_dup_id)
+                .unwrap()
+        )
+    );
+
+    // Flip checkbox through the UI.
+    rt.with_window("duplicates", |w| {
+        w.click(&format!("dup-check-{other_dup_id}"));
+        w.frame(DT);
+    })
+    .unwrap();
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.duplicate.as_ref().unwrap().checked_ids(),
+        Vec::<i64>::new()
+    );
+
+    // Manual group: select both rows (Ctrl-like state call) and click merge.
+    rt.update(|s, _| {
+        let dup = s.duplicate.as_mut().unwrap();
+        dup.selected_ids.clear();
+        dup.selected_ids.insert(a_id);
+        dup.selected_ids.insert(b_id);
+    });
+    rt.with_window("duplicates", |w| {
+        w.frame(0.0);
+        w.click("dup-merge");
+        w.frame(DT);
+    })
+    .unwrap();
+    rt.frame(DT);
+    let dup = rt.state.duplicate.as_ref().unwrap();
+    assert_eq!(dup.groups.len(), 1);
+    assert_eq!(
+        dup.groups[0].group.visual_kind,
+        DuplicateGroupVisualKind::Manual
+    );
+    assert!(dup.manual.group_for(a_id).is_some());
+
+    // Set current b as keep and verify keep switches.
+    rt.update(|s, _| {
+        if let Some(dup) = s.duplicate.as_mut() {
+            dup.current_item = Some(b_id);
+            dup.selected_ids.clear();
+            dup.selected_ids.insert(b_id);
+        }
+    });
+    rt.with_window("duplicates", |w| {
+        w.frame(0.0);
+        w.click("dup-set-keep");
+        w.frame(DT);
+    })
+    .unwrap();
+    rt.frame(DT);
+    let dup = rt.state.duplicate.as_ref().unwrap();
+    let keep = dup.groups[0]
+        .group
+        .items
+        .iter()
+        .find(|i| i.is_suggested_keep)
+        .unwrap()
+        .record
+        .id;
+    assert_eq!(keep, b_id);
+    assert!(
+        dup.checked_for(
+            &dup.groups[0].group,
+            dup.groups[0]
+                .group
+                .items
+                .iter()
+                .find(|i| i.record.id == a_id)
+                .unwrap()
+        )
+    );
+    assert!(
+        !dup.checked_for(
+            &dup.groups[0].group,
+            dup.groups[0]
+                .group
+                .items
+                .iter()
+                .find(|i| i.record.id == b_id)
+                .unwrap()
+        )
+    );
+
+    // Changing tolerance regroups from cached candidates without rescanning.
+    let scans_before = rt.state.duplicate_counters.scans_started;
+    rt.update(|s, _| s.duplicate_change_tolerance(0));
+    rt.frame(DT);
+    assert_eq!(rt.state.duplicate_counters.scans_started, scans_before);
+    assert_eq!(rt.state.settings.duplicate_tolerance_ms, 0);
+    assert_eq!(rt.state.duplicate.as_ref().unwrap().manual.len(), 1);
+
+    // Close window: state and shared window both cleared.
+    assert!(rt.request_close_window("duplicates"));
+    frame(&mut rt);
+    assert!(rt.shared_window_keys().is_empty());
+    assert!(rt.state.duplicate.is_none());
+}
+
+#[test]
+fn apply_duplicate_result_builds_visual_groups_and_unmerge() {
+    let mut fx = Fixture::new("画面查重");
+    let a_id = fx.add_file("视频/one.mp4", MediaKind::Video, b"1");
+    let b_id = fx.add_file("视频/two.mp4", MediaKind::Video, b"2");
+    let c_id = fx.add_file("视频/three.mp4", MediaKind::Video, b"3");
+    let mut state = fx.state();
+    let result = DuplicateScanResult {
+        groups: vec![],
+        candidates: vec![
+            DuplicateCandidate {
+                record: MediaRecord {
+                    id: a_id,
+                    location_kind: MediaLocationKind::Library,
+                    stored_path: "视频\\one.mp4".to_string(),
+                    folder: "视频".to_string(),
+                    file_name: "one.mp4".to_string(),
+                    kind: MediaKind::Video,
+                    size_bytes: 300,
+                    last_write_time: TS.to_string(),
+                    imported_at: TS.to_string(),
+                    rating: 0,
+                },
+                duration_ms: 5000,
+                width: Some(1920),
+                height: Some(1080),
+                visual_hash: Some(0xFFFF_FFFF_FFFF_FFFF),
+                is_suggested_keep: false,
+            },
+            DuplicateCandidate {
+                record: MediaRecord {
+                    id: b_id,
+                    location_kind: MediaLocationKind::Library,
+                    stored_path: "视频\\two.mp4".to_string(),
+                    folder: "视频".to_string(),
+                    file_name: "two.mp4".to_string(),
+                    kind: MediaKind::Video,
+                    size_bytes: 200,
+                    last_write_time: TS.to_string(),
+                    imported_at: TS.to_string(),
+                    rating: 0,
+                },
+                duration_ms: 5100,
+                width: Some(1920),
+                height: Some(1080),
+                visual_hash: Some(0xFFFF_FFFF_FFFF_FFFF),
+                is_suggested_keep: false,
+            },
+            DuplicateCandidate {
+                record: MediaRecord {
+                    id: c_id,
+                    location_kind: MediaLocationKind::Library,
+                    stored_path: "视频\\three.mp4".to_string(),
+                    folder: "视频".to_string(),
+                    file_name: "three.mp4".to_string(),
+                    kind: MediaKind::Video,
+                    size_bytes: 100,
+                    last_write_time: TS.to_string(),
+                    imported_at: TS.to_string(),
+                    rating: 0,
+                },
+                duration_ms: 5200,
+                width: Some(1920),
+                height: Some(1080),
+                visual_hash: Some(0),
+                is_suggested_keep: false,
+            },
+        ],
+        video_count: 3,
+        compared_count: 3,
+        unreadable_count: 0,
+        missing_count: 0,
+        fingerprinted_count: 3,
+        fingerprint_missing_count: 0,
+        compared_thumbnails: true,
+        tolerance_ms: 1000,
+        include_subfolders: false,
+    };
+    state.select_folder(FolderKey::library("视频"));
+    // Install duplicate state without opening the shared window.
+    let mut dup =
+        frameshelf_ui::app_state::DuplicateWindowState::new("视频".to_string(), 1000, 0.3134);
+    dup.is_scanning = false;
+    dup.apply_result(result, 1000, true);
+    state.duplicate = Some(dup);
+    // Same-picture cluster: one keep + one removable; different picture is alone.
+    let dup = state.duplicate.as_ref().unwrap();
+    assert_eq!(dup.groups.len(), 2);
+    let same = dup
+        .groups
+        .iter()
+        .find(|g| g.group.visual_kind == DuplicateGroupVisualKind::SamePicture)
+        .expect("same picture group");
+    assert_eq!(same.group.items.len(), 2);
+    let keep = same
+        .group
+        .items
+        .iter()
+        .find(|i| i.is_suggested_keep)
+        .unwrap();
+    assert_eq!(keep.record.id, a_id);
+    let alone = dup
+        .groups
+        .iter()
+        .find(|g| g.group.visual_kind == DuplicateGroupVisualKind::SinglePicture)
+        .expect("single picture group");
+    assert_eq!(alone.group.items[0].record.id, c_id);
+    assert!(!dup.checked_for(&alone.group, &alone.group.items[0]));
+    assert_eq!(dup.checked_ids(), vec![b_id]);
+}
+
+#[test]
+fn settings_and_folders_order_persist_and_recent_libraries_update() {
+    let mut fx = Fixture::new("设置库");
+    fx.add_file("B/x.jpg", MediaKind::Image, b"b");
+    fx.add_file("A/y.jpg", MediaKind::Image, b"a");
+    let settings_path = fx._temp.path().join("settings.json");
+    let settings_service = Arc::new(AppSettingsService::new(&settings_path).unwrap());
+    let mut state = fx.state();
+    state.app_services = AppServices {
+        settings_store: Some(settings_service.clone()),
+        name_comparer: Arc::new(PortableNaturalComparer),
+        factory: state.app_services.factory.clone(),
+    };
+    // Sort top-level folders manually and pin B to top.
+    state.pin_folder_to_top(&FolderKey::library("B"));
+    state.persist_settings();
+    assert_eq!(
+        state.folder_tree.sort_mode,
+        frameshelf_core::models::FolderSortMode::Manual
+    );
+    assert_eq!(
+        state.folder_tree.manual_order.first().map(String::as_str),
+        Some("B")
+    );
+    let mut rt = runtime_with(state);
+    // Wait for recent library and folder order writes.
+    wait_until(&mut rt, "settings saved", |_| {
+        !settings_service.load().recent_libraries.is_empty()
+    });
+    let saved = settings_service.load();
+    assert_eq!(saved.recent_libraries[0].name, "设置库");
+    // Folder order saved in the library database.
+    wait_until(&mut rt, "folder order saved", |_| {
+        fx.store.get_folder_order().unwrap().mode == frameshelf_core::models::FolderSortMode::Manual
+    });
+    let order = fx.store.get_folder_order().unwrap();
+    assert_eq!(order.mode, frameshelf_core::models::FolderSortMode::Manual);
+    assert_eq!(order.folders.first().map(String::as_str), Some("B"));
+}
+
+#[test]
+fn new_library_dialog_creates_and_opens_library_and_reports_open_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("NewLibrary");
+    fs::create_dir_all(&folder).unwrap();
+    let mut rt = runtime_with(AppState::default());
+    rt.click("toolbar-new-library");
+    frame(&mut rt);
+    rt.update(|s, _| s.set_new_library_folder(folder.to_string_lossy().into_owned()));
+    rt.frame(0.0);
+    assert!(rt.find("dialog-new-library").is_some());
+    rt.click("dialog-ok");
+    wait_until(&mut rt, "new library opened", |s| s.has_library());
+    assert!(folder.join(".frameshelf").join("library.json").is_file());
+    assert_eq!(rt.state.library.display_name, "NewLibrary");
+    assert!(rt.state.dialog.is_none());
+    assert!(
+        elem_text(&rt, "app-title")
+            .unwrap_or_default()
+            .contains("FrameShelf — NewLibrary")
+    );
+
+    // Opening a plain folder (not a library) fails gracefully with an error.
+    let plain = temp.path().join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    let baseline_generation = rt.state.library.generation;
+    rt.update(|s, _| s.open_library_async(plain.to_string_lossy().into_owned(), None));
+    wait_until(&mut rt, "open failure message", |s| {
+        s.library.generation > baseline_generation && !s.is_busy() && s.message.is_some()
+    });
+    assert!(
+        rt.state
+            .message
+            .as_ref()
+            .is_some_and(|m| { m.kind == frameshelf_ui::app_state::MessageKind::Error })
+    );
+    // Error message closes on confirm; library stays open.
+    rt.click("dialog-message-ok");
+    frame(&mut rt);
+    assert!(rt.state.message.is_none());
+    assert!(rt.state.has_library());
+}
+
+#[test]
+fn video_preview_state_machine_speed_volume_and_markers() {
+    let mut fx = Fixture::new("预览库");
+    let clip_id = fx.add_file("clip.mp4", MediaKind::Video, b"video");
+    let mut rt = runtime_with(fx.state());
+    rt.click(&format!("card-{clip_id}"));
+    wait_until(&mut rt, "video metadata", |s| {
+        s.item_by_id(clip_id)
+            .and_then(|item| item.metadata.clone())
+            .is_some()
+    });
+    rt.frame(0.0);
+    assert_eq!(rt.state.preview.media_id, Some(clip_id));
+    assert!(!rt.state.preview.show_video, "cover only before play");
+    assert!(rt.find("preview-cover").is_some());
+    assert!(rt.find("preview-native-view").is_none());
+
+    // Play -> paused -> stop transitions and playback lease ownership.
+    rt.click("play-toggle");
+    frame(&mut rt);
+    assert!(rt.state.preview.show_video);
+    assert!(rt.state.preview.is_playing);
+    assert!(rt.state.preview.playback_lease.is_some());
+    assert!(rt.find("preview-native-view").is_some());
+    rt.click("play-toggle");
+    frame(&mut rt);
+    assert!(!rt.state.preview.is_playing);
+    assert!(rt.state.preview.show_video);
+    assert!(
+        rt.state.preview.playback_lease.is_some(),
+        "pause keeps the playback lease"
+    );
+    rt.click("stop-button");
+    frame(&mut rt);
+    assert!(!rt.state.preview.show_video);
+    assert!(rt.state.preview.playback_lease.is_none());
+    assert!(rt.find("preview-cover").is_some());
+
+    // Start again and test keyboard shortcuts on the focused preview pane.
+    rt.click("play-toggle");
+    frame(&mut rt);
+    rt.update(|_, tx| tx.focus("pane-preview", true));
+    rt.frame(0.0);
+    rt.state.seek_preview_to(3_000);
+    rt.frame(0.0);
+    key(&mut rt, Key::Left);
+    assert_eq!(rt.state.preview.position_ms, 0);
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.preview.position_ms, 5_000);
+    let volume = rt.state.preview.volume;
+    key(&mut rt, Key::Up);
+    assert_eq!(rt.state.preview.volume, volume + 5);
+    key(&mut rt, Key::Down);
+    assert_eq!(rt.state.preview.volume, volume);
+    rt.state.seek_preview_to(2_000);
+    rt.frame(0.0);
+
+    // Speed combo popup changes rate, persists in settings, and [ / ] steps.
+    rt.click("speed-combo");
+    frame(&mut rt);
+    rt.resolve_popup(Some("1.5")).unwrap();
+    frame(&mut rt);
+    assert!((rt.state.preview.playback_rate - 1.5).abs() < 1e-9);
+    assert!((rt.state.settings.playback_rate - 1.5).abs() < 1e-9);
+    rt.update(|_, tx| tx.focus("pane-preview", true));
+    rt.frame(0.0);
+    key(&mut rt, Key::Text("[".to_string()));
+    assert!((rt.state.preview.playback_rate - 1.25).abs() < 1e-9);
+    key(&mut rt, Key::Text("]".to_string()));
+    assert!((rt.state.preview.playback_rate - 1.5).abs() < 1e-9);
+
+    // Marker add/edit/jump/delete flow.
+    rt.click("add-marker");
+    frame(&mut rt);
+    assert!(rt.find("dialog-text-prompt").is_some());
+    rt.key(KeyEvent::from(Key::Text("开场".to_string())));
+    rt.frame(DT);
+    rt.click("dialog-ok");
+    wait_until(&mut rt, "marker added", |s| s.preview.markers.len() == 1);
+    rt.frame(0.0);
+    let marker_id = rt.state.preview.markers[0].id;
+    assert_eq!(rt.state.preview.markers[0].position_ms, 2_000);
+    assert_eq!(rt.state.preview.markers[0].note, "开场");
+    assert!(rt.find(&format!("marker-{marker_id}")).is_some());
+    assert!(rt.find(&format!("marker-dot-{marker_id}")).is_some());
+
+    // Jump to marker clamps/positions playback.
+    rt.state.seek_preview_to(0);
+    rt.frame(0.0);
+    rt.click(&format!("marker-{marker_id}"));
+    frame(&mut rt);
+    assert_eq!(rt.state.preview.position_ms, 2_000);
+
+    // Edit marker note through the dialog.
+    rt.click(&format!("edit-marker-{marker_id}"));
+    frame(&mut rt);
+    rt.update(|s, _| {
+        if let Some(frameshelf_ui::app_state::DialogState::TextPrompt(prompt)) = s.dialog.as_mut() {
+            prompt.edit = TextEdit::new("片头");
+        }
+    });
+    rt.frame(0.0);
+    rt.click("dialog-ok");
+    wait_until(&mut rt, "marker edited", |s| {
+        s.preview
+            .markers
+            .iter()
+            .any(|m| m.id == marker_id && m.note == "片头")
+    });
+
+    // Delete marker.
+    rt.click(&format!("delete-marker-{marker_id}"));
+    wait_until(&mut rt, "marker deleted", |s| s.preview.markers.is_empty());
+    assert!(
+        rt.state
+            .services()
+            .unwrap()
+            .backend
+            .get_markers(clip_id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[allow(dead_code)]
+fn _unused_marker(_: &Tag, _: &TagGroup, _: MediaMarker, _: &AppSettings) {}

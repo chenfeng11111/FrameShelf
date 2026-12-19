@@ -1,127 +1,227 @@
-//! 主窗口视图：工具栏、文件夹树/标签管理、浏览网格、预览/详情与状态栏。
+//! Main window composition: toolbar, three columns, splitters, status bar, modals.
 
-use rune::tok::{self, radius, type_};
-use rune::{Cx, El, col, row, text};
+pub mod browse;
+pub mod duplicates;
+pub mod left;
+pub mod right;
+pub mod status_bar;
+pub mod toolbar;
 
-use crate::app_state::AppState;
+use std::rc::Rc;
 
-/// 主窗口视图：工具栏 + 三栏占位布局 + 状态栏。
-///
-/// Phase 0 仅验证 Rune 窗口与基础布局；三栏内容在后续阶段替换为真实组件。
+use rune::tok::{self, radius};
+use rune::{Color, Cursor, Cx, Drag, El, Phase, Tx, col, el, row};
+
+use crate::app_state::{AppState, LayoutProbe};
+use crate::dialogs;
+use crate::layout;
+
+pub use duplicates::duplicates_window;
+
 pub fn main_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
+    let accent = crate::theme::accent(dark);
+    let (win_w, win_h) = cx.window_size();
 
-    let header = row()
-        .w_full()
-        .h(48.0)
-        .px(16.0)
-        .gap(12.0)
-        .items_center()
-        .fill(t.card)
-        .border(1.0, t.control_off)
-        .child(
-            text("FrameShelf · Rune 界面原型")
-                .font(type_::TITLE)
-                .color(t.text),
-        );
+    let columns = layout::column_layout(win_w, s.layout.left_ratio, s.layout.right_ratio);
+    let column_height = (win_h - layout::HEADER_H - layout::STATUS_H).max(0.0);
+    let left_split = layout::vertical_layout(column_height, s.layout.left_top_ratio, true);
+    let right_split = layout::vertical_layout(column_height, s.layout.right_top_ratio, false);
 
-    let left = pane(
-        "pane-left",
-        0,
-        "文件夹与标签",
-        "文件夹树、标签分组与筛选将在这里显示（占位）。",
-        s.active_pane == 0,
+    s.layout_probe.pane_total.set(columns.pane_total);
+    s.layout_probe.column_height.set(column_height);
+    s.layout_probe.left_avail.set(left_split.avail);
+    s.layout_probe.right_avail.set(right_split.avail);
+    s.layout_probe
+        .center_width
+        .set((columns.center - 16.0).max(0.0));
+    s.layout_probe
+        .grid_viewport_h
+        .set((column_height - 90.0).max(0.0));
+    s.layout_probe.window_size.set((win_w, win_h));
+
+    let header = toolbar::build(s, t, accent, dark);
+
+    let left_column = left::build_left_column(
+        s,
+        columns.left,
+        column_height,
+        left_split.top,
+        left_split.bottom,
         t,
+        accent,
         dark,
-    )
-    .w(240.0);
+        horizontal_splitter("split-left-h", true, t, Rc::clone(&s.layout_probe)),
+    );
 
-    let center = pane(
-        "pane-center",
-        1,
-        "浏览区",
-        "缩略图虚拟化网格将在这里显示（占位）。",
-        s.active_pane == 1,
+    let center = browse::build_center(s, columns.center, t, accent, dark);
+
+    let right_column = right::build_right_column(
+        s,
+        columns.right,
+        right_split.top,
+        right_split.bottom,
         t,
+        accent,
         dark,
-    )
-    .grow(1.0)
-    .min_w(0.0);
+        horizontal_splitter("split-right-h", false, t, Rc::clone(&s.layout_probe)),
+    );
 
-    let right = pane(
-        "pane-right",
-        2,
-        "预览与详情",
-        "预览画面、元数据、评分与标签将在这里显示（占位）。",
-        s.active_pane == 2,
-        t,
-        dark,
-    )
-    .w(280.0);
-
-    let columns = row()
+    let middle = row()
+        .key("main-columns")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(8.0)
-        .padding(8.0)
-        .child(left)
-        .child(center)
-        .child(right);
+        .padding(layout::WINDOW_PAD)
+        .children(vec![
+            left_column,
+            vertical_splitter(
+                "split-left",
+                layout::SplitterKind::Left,
+                t,
+                Rc::clone(&s.layout_probe),
+            ),
+            center,
+            vertical_splitter(
+                "split-right",
+                layout::SplitterKind::Right,
+                t,
+                Rc::clone(&s.layout_probe),
+            ),
+            right_column,
+        ]);
 
-    let status = row()
-        .w_full()
-        .h(28.0)
-        .px(16.0)
-        .items_center()
-        .fill(t.card)
-        .border(1.0, t.control_off)
-        .child(
-            text("Phase 0 · Rune 窗口冒烟：三栏占位布局")
-                .font(type_::LABEL)
-                .color(t.text_secondary),
-        );
+    let status = status_bar::build(s, t, accent, dark);
 
-    col()
+    let mut root = col()
         .key("main-window")
         .w_full()
         .h_full()
         .fill(t.bg)
         .child(header)
-        .child(columns)
-        .child(status)
+        .child(middle)
+        .child(status);
+
+    if let Some(overlay) = dialogs::build_overlay(s, t, accent, dark, win_w, win_h) {
+        root = root.child(overlay);
+    }
+    root
 }
 
-fn pane(
+fn vertical_splitter(
     key: &'static str,
-    index: usize,
-    heading: &'static str,
-    body: &'static str,
-    active: bool,
+    kind: layout::SplitterKind,
     t: tok::Theme,
-    dark: bool,
+    probe: Rc<LayoutProbe>,
 ) -> El {
-    let accent = tok::accent(0, dark);
-    col()
-        .key(key)
-        .role("region")
-        .label(heading)
+    let label = match kind {
+        layout::SplitterKind::Left => "调整左栏宽度",
+        layout::SplitterKind::Right => "调整右栏宽度",
+    };
+    el().key(key)
+        .role("separator")
+        .label(label)
+        .w(layout::SPLITTER)
         .h_full()
-        .min_h(0.0)
-        .padding(16.0)
-        .gap(8.0)
-        .fill(if active { t.card } else { t.bg })
-        .border(
-            if active { 2.0 } else { 1.0 },
-            if active { accent } else { t.control_off },
+        .fill(t.bg)
+        .hover_fill(t.hover)
+        .cursor(Cursor::ResizeEw)
+        .on_drag(
+            move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| match d.phase {
+                Phase::Down => {
+                    d.set_data_rect([
+                        s.layout.left_ratio as f32,
+                        s.layout.right_ratio as f32,
+                        0.0,
+                        0.0,
+                    ]);
+                }
+                Phase::Move => {
+                    let start = d.data_rect();
+                    let total = probe.pane_total.get();
+                    let (left, right) = layout::drag_columns(
+                        f64::from(start[0]),
+                        f64::from(start[1]),
+                        kind,
+                        d.dx,
+                        total,
+                    );
+                    s.layout.left_ratio = left;
+                    s.layout.right_ratio = right;
+                    s.persist_layout();
+                }
+                Phase::Up => {
+                    if d.cancelled() {
+                        let start = d.data_rect();
+                        s.layout.left_ratio = f64::from(start[0]);
+                        s.layout.right_ratio = f64::from(start[1]);
+                    }
+                    s.persist_layout();
+                }
+            },
         )
-        .radius(radius::SM)
-        .on_press(move |s: &mut AppState| s.active_pane = index)
-        .child(
-            text(heading)
-                .font(type_::LABEL)
-                .color(if active { accent } else { t.text }),
+}
+
+fn horizontal_splitter(
+    key: &'static str,
+    is_left: bool,
+    t: tok::Theme,
+    probe: Rc<LayoutProbe>,
+) -> El {
+    el().key(key)
+        .role("separator")
+        .label(if is_left {
+            "调整左栏上下比例"
+        } else {
+            "调整右栏上下比例"
+        })
+        .w_full()
+        .h(layout::SPLITTER)
+        .fill(t.bg)
+        .hover_fill(t.hover)
+        .cursor(Cursor::ResizeNs)
+        .on_drag(
+            move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| match d.phase {
+                Phase::Down => {
+                    let start = if is_left {
+                        s.layout.left_top_ratio
+                    } else {
+                        s.layout.right_top_ratio
+                    };
+                    d.set_data_rect([start as f32, 0.0, 0.0, 0.0]);
+                }
+                Phase::Move => {
+                    let start = f64::from(d.data_rect()[0]);
+                    let avail = if is_left {
+                        probe.left_avail.get()
+                    } else {
+                        probe.right_avail.get()
+                    };
+                    let ratio = layout::drag_vertical(start, d.dy, avail);
+                    if is_left {
+                        s.layout.left_top_ratio = ratio;
+                    } else {
+                        s.layout.right_top_ratio = ratio;
+                    }
+                    s.persist_layout();
+                }
+                Phase::Up => {
+                    if d.cancelled() {
+                        let start = f64::from(d.data_rect()[0]);
+                        if is_left {
+                            s.layout.left_top_ratio = start;
+                        } else {
+                            s.layout.right_top_ratio = start;
+                        }
+                    }
+                    s.persist_layout();
+                }
+            },
         )
-        .child(text(body).font(type_::BODY).color(t.text_secondary).wrap())
+}
+
+#[allow(dead_code)]
+fn _keep_radius(_: f32, _: Color) -> f32 {
+    radius::SM
 }

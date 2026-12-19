@@ -249,7 +249,7 @@ fn find_child_ignore_case(parent: &Path, name: &str) -> Option<PathBuf> {
 
 /// 生成当前 UTC 时间文本，格式与旧版 `DateTimeOffset.UtcNow.ToString("O")` 一致：
 /// `yyyy-MM-ddTHH:mm:ss.fffffff+00:00`。
-pub(crate) fn format_utc_now() -> String {
+pub fn format_utc_now() -> String {
     format_utc_time(SystemTime::now())
 }
 

@@ -1,1 +1,1461 @@
-//! 弹窗：新建资源库、导入、移动到、添加标签、查重结果、文本输入与评分备注。
+//! Modal dialogs: shell, routing and individual dialog views.
+
+use frameshelf_core::models::{AppSettings, ImportMode};
+use frameshelf_core::rules::folder_tree::{self, FolderNode};
+use frameshelf_core::rules::tag_group::{self, TagGroupSection};
+use rune::tok::{Theme, radius, type_};
+use rune::{
+    Color, Cursor, Drag, El, FileDialogOptions, KeyEvent, Phase, PopupMenu, TextEdit, Tx, col, el,
+    row, text, text_input,
+};
+
+use crate::app_state::{
+    AppState, DialogState, FolderKey, ImportDialogState, MessageKind, TextPromptPurpose,
+};
+use crate::components;
+use crate::layout;
+use crate::theme;
+use crate::views::left::{encode_key_part, folder_node_key};
+
+fn modal_backdrop(dialog: El) -> El {
+    el().key("modal-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(theme::backdrop())
+        .child(dialog)
+}
+
+/// Build the modal layer for the main window, if any dialog/message is open.
+pub fn build_overlay(
+    s: &AppState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+    win_w: f32,
+    win_h: f32,
+) -> Option<El> {
+    let mut layer: Option<El> = None;
+    if let Some(dialog) = &s.dialog {
+        let dialog_el = build_dialog(s, dialog, t, accent, dark, win_w, win_h);
+        layer = Some(modal_backdrop(dialog_el));
+    }
+    if let Some(message) = &s.message {
+        let focus_return = if s.dialog.is_some() {
+            s.dialog.as_ref().map(|d| d.key()).unwrap_or("pane-center")
+        } else {
+            "pane-center"
+        };
+        let ok_caption = match message.kind {
+            MessageKind::Confirm => message.confirm_label.clone(),
+            MessageKind::Error => "确定".to_string(),
+        };
+        let mut buttons = row().gap(8.0).items_center();
+        if message.kind == MessageKind::Confirm {
+            buttons = buttons.child(
+                components::button(
+                    "dialog-message-cancel",
+                    "取消",
+                    "取消",
+                    false,
+                    true,
+                    t,
+                    accent,
+                )
+                .on_press(|s: &mut AppState, _tx: &mut Tx| s.cancel_message()),
+            );
+        }
+        buttons = buttons.child(
+            components::button(
+                "dialog-message-ok",
+                "确定",
+                ok_caption,
+                true,
+                true,
+                t,
+                accent,
+            )
+            .default_button()
+            .autofocus()
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_message()),
+        );
+        let dialog = col()
+            .key("dialog-message")
+            .role("dialog")
+            .label(message.title.clone())
+            .w(440.0)
+            .padding(16.0)
+            .gap(10.0)
+            .radius(12.0)
+            .fill(t.card)
+            .border(1.0, t.card_border)
+            .shadow(12.0, 28.0, t.shadow)
+            .modal_tx(true, |s: &mut AppState, _tx: &mut Tx| s.cancel_message())
+            .on_escape(|s: &mut AppState, _tx: &mut Tx| s.cancel_message())
+            .focus_return(focus_return)
+            .child(
+                text(message.title.clone())
+                    .key("dialog-message-title")
+                    .role("heading")
+                    .level(2)
+                    .font(type_::TITLE)
+                    .color(if message.kind == MessageKind::Error {
+                        theme::danger(dark)
+                    } else {
+                        t.text
+                    }),
+            )
+            .child(
+                text(message.message.clone())
+                    .key("dialog-message-body")
+                    .font(type_::BODY)
+                    .color(t.text)
+                    .wrap(),
+            )
+            .child(row().w_full().justify_end().child(buttons));
+        let message_layer = modal_backdrop(dialog);
+        // Render message above any existing dialog.
+        layer = Some(match layer {
+            Some(existing) => col()
+                .key("modal-stack")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .child(existing)
+                .child(
+                    el().key("modal-message-layer")
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .center()
+                        .fill(theme::backdrop())
+                        .child(message_layer_child(s, t, accent, dark, win_w, win_h)),
+                ),
+            None => message_layer,
+        });
+    }
+    layer
+}
+
+fn message_layer_child(
+    s: &AppState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+    _win_w: f32,
+    _win_h: f32,
+) -> El {
+    // Rebuild the message dialog without an extra backdrop for stacking.
+    let message = s.message.as_ref().expect("message present");
+    let focus_return = if s.dialog.is_some() {
+        s.dialog.as_ref().map(|d| d.key()).unwrap_or("pane-center")
+    } else {
+        "pane-center"
+    };
+    let ok_caption = match message.kind {
+        MessageKind::Confirm => message.confirm_label.clone(),
+        MessageKind::Error => "确定".to_string(),
+    };
+    let mut buttons = row().gap(8.0).items_center();
+    if message.kind == MessageKind::Confirm {
+        buttons = buttons.child(
+            components::button(
+                "dialog-message-cancel",
+                "取消",
+                "取消",
+                false,
+                true,
+                t,
+                accent,
+            )
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.cancel_message()),
+        );
+    }
+    buttons = buttons.child(
+        components::button(
+            "dialog-message-ok",
+            "确定",
+            ok_caption,
+            true,
+            true,
+            t,
+            accent,
+        )
+        .default_button()
+        .autofocus()
+        .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_message()),
+    );
+    col()
+        .key("dialog-message")
+        .role("dialog")
+        .label(message.title.clone())
+        .w(440.0)
+        .padding(16.0)
+        .gap(10.0)
+        .radius(12.0)
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .shadow(12.0, 28.0, t.shadow)
+        .modal_tx(true, |s: &mut AppState, _tx: &mut Tx| s.cancel_message())
+        .on_escape(|s: &mut AppState, _tx: &mut Tx| s.cancel_message())
+        .focus_return(focus_return)
+        .child(
+            text(message.title.clone())
+                .key("dialog-message-title")
+                .role("heading")
+                .level(2)
+                .font(type_::TITLE)
+                .color(if message.kind == MessageKind::Error {
+                    theme::danger(dark)
+                } else {
+                    t.text
+                }),
+        )
+        .child(
+            text(message.message.clone())
+                .key("dialog-message-body")
+                .font(type_::BODY)
+                .color(t.text)
+                .wrap(),
+        )
+        .child(row().w_full().justify_end().child(buttons))
+}
+
+fn dialog_size_for(
+    s: &AppState,
+    key: &str,
+    min: (f32, f32),
+    default: (f32, f32),
+    win_w: f32,
+    win_h: f32,
+) -> (f32, f32) {
+    let max = (win_w.min(s.work_area.0), win_h.min(s.work_area.1));
+    layout::clamp_dialog_size(
+        s.settings
+            .dialog_size(key)
+            .map(|size| (size.width as f32, size.height as f32)),
+        min,
+        max,
+        default,
+    )
+}
+
+fn build_dialog(
+    s: &AppState,
+    dialog: &DialogState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+    win_w: f32,
+    win_h: f32,
+) -> El {
+    match dialog {
+        DialogState::NewLibrary(state) => build_new_library(s, state, t, accent, dark),
+        DialogState::Import(state) => build_import(s, state, t, accent, dark, win_w, win_h),
+        DialogState::MoveTo(state) => build_move_to(s, state, t, accent, dark, win_w, win_h),
+        DialogState::TagPicker(state) => build_tag_picker(s, state, t, accent, dark, win_w, win_h),
+        DialogState::TextPrompt(state) => build_text_prompt(state, t, accent, dark),
+        DialogState::RatingNote(state) => build_rating_note(state, t, accent),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shell(
+    key: &'static str,
+    title: &str,
+    width: f32,
+    height: Option<f32>,
+    focus_return: &'static str,
+    t: Theme,
+    body: El,
+    footer: El,
+) -> El {
+    let mut dialog = col()
+        .key(key)
+        .role("dialog")
+        .label(title.to_string())
+        .w(width)
+        .padding(16.0)
+        .gap(10.0)
+        .radius(12.0)
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .shadow(12.0, 28.0, t.shadow)
+        .modal_tx(true, AppState::close_dialog);
+    if let Some(height) = height {
+        dialog = dialog.h(height);
+    }
+    dialog
+        .on_escape(AppState::close_dialog)
+        .focus_return(focus_return)
+        .child(
+            row().w_full().items_center().gap(8.0).child(
+                text(title.to_string())
+                    .key(format!("{key}-title"))
+                    .role("heading")
+                    .level(2)
+                    .font(type_::TITLE)
+                    .color(t.text)
+                    .grow(1.0),
+            ),
+        )
+        .child(body)
+        .child(footer)
+}
+
+fn footer(row_buttons: El, t: Theme) -> El {
+    let _ = t;
+    row()
+        .w_full()
+        .justify_end()
+        .items_center()
+        .gap(8.0)
+        .child(row_buttons)
+}
+
+fn dialog_grip(key: &'static str, t: Theme, accent: Color) -> El {
+    el().key("dialog-grip")
+        .label("拖动调整弹窗尺寸")
+        .cursor(Cursor::ResizeNwse)
+        .pin(None, None, Some(0.0), Some(0.0))
+        .size(18.0, 18.0)
+        .fill(accent.alpha(0.3))
+        .radius(4.0)
+        .on_drag(
+            move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| match d.phase {
+                Phase::Down => {
+                    let current = s
+                        .settings
+                        .dialog_size(key)
+                        .map(|size| (size.width as f32, size.height as f32))
+                        .unwrap_or((key_default_width(key), key_default_height(key)));
+                    d.set_data_rect([current.0, current.1, 0.0, 0.0]);
+                }
+                Phase::Move => {
+                    let start = d.data_rect();
+                    let min = key_min(key);
+                    let max = (s.work_area.0, s.work_area.1);
+                    let fallback = (start[0], start[1]);
+                    let (w, h) = layout::clamp_resized_size(
+                        start[0] + d.dx,
+                        start[1] + d.dy,
+                        min,
+                        max,
+                        fallback,
+                    );
+                    s.settings.set_dialog_size(
+                        key,
+                        frameshelf_core::models::WindowSize {
+                            width: f64::from(w),
+                            height: f64::from(h),
+                        },
+                    );
+                    s.persist_settings();
+                }
+                Phase::Up => {
+                    let _ = t;
+                }
+            },
+        )
+}
+
+fn key_min(key: &str) -> (f32, f32) {
+    match key {
+        AppSettings::DIALOG_SIZE_IMPORT_MEDIA => (620.0, 540.0),
+        AppSettings::DIALOG_SIZE_MOVE_TO => (380.0, 360.0),
+        AppSettings::DIALOG_SIZE_TAG_PICKER => (380.0, 400.0),
+        AppSettings::DIALOG_SIZE_DUPLICATE_VIDEOS => (1000.0, 640.0),
+        _ => (layout::MIN_DIALOG_W, layout::MIN_DIALOG_H),
+    }
+}
+
+fn key_default_width(key: &str) -> f32 {
+    match key {
+        AppSettings::DIALOG_SIZE_IMPORT_MEDIA => 720.0,
+        AppSettings::DIALOG_SIZE_MOVE_TO => 460.0,
+        AppSettings::DIALOG_SIZE_TAG_PICKER => 460.0,
+        AppSettings::DIALOG_SIZE_DUPLICATE_VIDEOS => 1360.0,
+        _ => layout::DEFAULT_DIALOG_W,
+    }
+}
+
+fn key_default_height(key: &str) -> f32 {
+    match key {
+        AppSettings::DIALOG_SIZE_IMPORT_MEDIA => 620.0,
+        AppSettings::DIALOG_SIZE_MOVE_TO => 480.0,
+        AppSettings::DIALOG_SIZE_TAG_PICKER => 520.0,
+        AppSettings::DIALOG_SIZE_DUPLICATE_VIDEOS => 900.0,
+        _ => layout::DEFAULT_DIALOG_H,
+    }
+}
+
+fn build_new_library(
+    s: &AppState,
+    state: &crate::app_state::NewLibraryDialogState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+) -> El {
+    let _ = (s, dark);
+    let body = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    text_input(&state.folder_edit, type_::BODY)
+                        .key("new-library-folder")
+                        .role("textbox")
+                        .label("资源库文件夹")
+                        .placeholder("选择或输入资源库文件夹", t.text_secondary)
+                        .single_line()
+                        .h(28.0)
+                        .px(8.0)
+                        .grow(1.0)
+                        .radius(radius::SM)
+                        .fill(t.bg)
+                        .border(1.0, t.card_border)
+                        .color(t.text)
+                        .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
+                            Some(DialogState::NewLibrary(state)) => &mut state.folder_edit,
+                            _ => unreachable!(),
+                        })
+                        .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
+                )
+                .child(
+                    components::button(
+                        "new-library-browse",
+                        "选择资源库文件夹",
+                        "选择文件夹…",
+                        false,
+                        true,
+                        t,
+                        accent,
+                    )
+                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                        tx.open_folder(
+                            FileDialogOptions {
+                                title: "选择资源库文件夹".to_string(),
+                                ..Default::default()
+                            },
+                            |s: &mut AppState, result, _tx| {
+                                if let Ok(Some(path)) = result {
+                                    s.set_new_library_folder(path.to_string_lossy().into_owned());
+                                }
+                            },
+                        );
+                    }),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(components::field_label("资源库名称", t))
+                .child(
+                    text_input(&state.name_edit, type_::BODY)
+                        .key("new-library-name")
+                        .label("资源库名称")
+                        .placeholder("留空则使用文件夹名", t.text_secondary)
+                        .single_line()
+                        .h(28.0)
+                        .px(8.0)
+                        .grow(1.0)
+                        .radius(radius::SM)
+                        .fill(t.bg)
+                        .border(1.0, t.card_border)
+                        .focus_border(accent)
+                        .color(t.text)
+                        .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
+                            Some(DialogState::NewLibrary(state)) => &mut state.name_edit,
+                            _ => unreachable!(),
+                        })
+                        .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
+                ),
+        );
+    let body = if let Some(error) = &state.error_text {
+        body.child(
+            text(error.clone())
+                .key("new-library-error")
+                .font(type_::LABEL)
+                .color(theme::danger(dark))
+                .wrap(),
+        )
+    } else {
+        body
+    };
+    let buttons = row()
+        .gap(8.0)
+        .items_center()
+        .child(
+            components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
+        )
+        .child(
+            components::button(
+                "dialog-ok",
+                "创建资源库",
+                "创建资源库",
+                true,
+                true,
+                t,
+                accent,
+            )
+            .default_button()
+            .autofocus()
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
+        );
+    shell(
+        "dialog-new-library",
+        "新建资源库",
+        460.0,
+        None,
+        "toolbar-new-library",
+        t,
+        body,
+        footer(buttons, t),
+    )
+}
+
+fn media_extensions() -> Vec<&'static str> {
+    frameshelf_core::rules::media_formats::IMAGE_EXTENSIONS
+        .iter()
+        .chain(frameshelf_core::rules::media_formats::VIDEO_EXTENSIONS.iter())
+        .map(|ext| ext.trim_start_matches('.'))
+        .collect()
+}
+
+fn build_import(
+    s: &AppState,
+    state: &ImportDialogState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+    win_w: f32,
+    win_h: f32,
+) -> El {
+    let _ = s;
+    let key = AppSettings::DIALOG_SIZE_IMPORT_MEDIA;
+    let (dw, dh) = dialog_size_for(s, key, (620.0, 540.0), (720.0, 620.0), win_w, win_h);
+
+    let mut sources = col().key("import-sources").w_full().gap(2.0);
+    if state.sources.is_empty() {
+        sources = sources.child(
+            text("尚未添加来源，可使用下方按钮添加文件或文件夹。")
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        );
+    }
+    for (index, source) in state.sources.iter().enumerate() {
+        let name = std::path::Path::new(source)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| source.clone());
+        sources = sources.child(
+            row()
+                .key(format!("import-source-{index}"))
+                .w_full()
+                .h(24.0)
+                .gap(6.0)
+                .items_center()
+                .child(
+                    text(format!("{name}  ·  {source}"))
+                        .font(type_::LABEL)
+                        .color(t.text)
+                        .truncate()
+                        .grow(1.0)
+                        .help(source.clone()),
+                )
+                .child(
+                    components::button(
+                        "import-source-remove",
+                        "移除来源",
+                        "×",
+                        false,
+                        !state.is_running,
+                        t,
+                        accent,
+                    )
+                    .key(format!("import-source-remove-{index}"))
+                    .h(20.0)
+                    .px(5.0)
+                    .on_press(move |s: &mut AppState, _tx: &mut Tx| s.remove_import_source(index)),
+                ),
+        );
+    }
+
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    components::button(
+                        "import-add-files",
+                        "添加文件",
+                        "添加文件…",
+                        false,
+                        !state.is_running,
+                        t,
+                        accent,
+                    )
+                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                        let exts = media_extensions();
+                        tx.open_files(
+                            FileDialogOptions {
+                                title: "选择媒体文件".to_string(),
+                                ..Default::default()
+                            }
+                            .filter("媒体文件", &exts),
+                            |s: &mut AppState, result, _tx| {
+                                if let Ok(Some(files)) = result {
+                                    let paths: Vec<String> = files
+                                        .into_iter()
+                                        .map(|p| p.to_string_lossy().into_owned())
+                                        .collect();
+                                    s.add_import_sources(paths);
+                                }
+                            },
+                        );
+                    }),
+                )
+                .child(
+                    components::button(
+                        "import-add-folders",
+                        "添加文件夹",
+                        "添加文件夹…",
+                        false,
+                        !state.is_running,
+                        t,
+                        accent,
+                    )
+                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                        tx.open_folders(
+                            FileDialogOptions {
+                                title: "选择媒体文件夹".to_string(),
+                                ..Default::default()
+                            },
+                            |s: &mut AppState, result, _tx| {
+                                if let Ok(Some(folders)) = result {
+                                    let paths: Vec<String> = folders
+                                        .into_iter()
+                                        .map(|p| p.to_string_lossy().into_owned())
+                                        .collect();
+                                    s.add_import_sources(paths);
+                                }
+                            },
+                        );
+                    }),
+                )
+                .child(
+                    text(format!(
+                        "目标文件夹：{}",
+                        state
+                            .target_folder
+                            .clone()
+                            .filter(|f| !f.is_empty())
+                            .unwrap_or_else(|| "资源库根目录".to_string())
+                    ))
+                    .key("import-target-folder")
+                    .font(type_::LABEL)
+                    .color(t.text_secondary)
+                    .truncate()
+                    .grow(1.0),
+                ),
+        )
+        .child(
+            col()
+                .key("import-source-list-scroll")
+                .w_full()
+                .h(110.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(sources),
+        )
+        .child(
+            text(state.candidate_text.clone())
+                .key("import-candidate-text")
+                .font(type_::LABEL)
+                .color(t.text)
+                .truncate(),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(mode_radio(
+                    "import-mode-copy",
+                    "复制到资源库",
+                    "复制到资源库",
+                    state.mode == ImportMode::Copy,
+                    state.is_running,
+                    t,
+                    accent,
+                    |s: &mut AppState, _tx: &mut Tx| s.set_import_mode(ImportMode::Copy),
+                ))
+                .child(mode_radio(
+                    "import-mode-move",
+                    "剪切到资源库",
+                    "剪切到资源库",
+                    state.mode == ImportMode::Move,
+                    state.is_running,
+                    t,
+                    accent,
+                    |s: &mut AppState, _tx: &mut Tx| s.set_import_mode(ImportMode::Move),
+                ))
+                .child(mode_radio(
+                    "import-mode-reference",
+                    "仅引用",
+                    "仅引用（保留在原位置）",
+                    state.mode == ImportMode::Reference,
+                    state.is_running,
+                    t,
+                    accent,
+                    |s: &mut AppState, _tx: &mut Tx| s.set_import_mode(ImportMode::Reference),
+                )),
+        )
+        .child(
+            text(match state.display_mode() {
+                ImportMode::Copy => "本次导入：复制到资源库",
+                ImportMode::Move => "本次导入：剪切到资源库（原位置文件将被移动）",
+                ImportMode::Reference => "本次导入：仅登记引用（文件留在原位置）",
+            })
+            .key("import-mode-hint")
+            .font(type_::LABEL)
+            .color(if state.display_mode() == ImportMode::Move {
+                theme::warning(dark)
+            } else {
+                t.text_secondary
+            }),
+        );
+
+    let mut body = body;
+    if state.is_running {
+        body = body
+            .child(
+                text(format!(
+                    "{}{}",
+                    state.progress_text,
+                    if state.current_file_text.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {}", state.current_file_text)
+                    }
+                ))
+                .key("import-progress-text")
+                .font(type_::LABEL)
+                .color(accent)
+                .truncate(),
+            )
+            .child(components::progress_bar(
+                "import-progress",
+                state.progress_value,
+                false,
+                t,
+                accent,
+            ));
+    }
+    if !state.summary_text.is_empty() {
+        body = body.child(
+            text(state.summary_text.clone())
+                .key("import-summary")
+                .font(type_::BODY)
+                .color(if state.has_errors {
+                    theme::danger(dark)
+                } else {
+                    t.text
+                })
+                .wrap(),
+        );
+    }
+    if state.has_errors && !state.errors.is_empty() {
+        body = body.child(
+            text(state.errors.join("\n"))
+                .key("import-errors")
+                .font(type_::LABEL)
+                .color(theme::danger(dark))
+                .wrap(),
+        );
+    }
+
+    let verb = ImportDialogState::mode_verb(state.mode);
+    let start_caption = match state.mode {
+        ImportMode::Copy => "开始复制",
+        ImportMode::Move => "开始剪切",
+        ImportMode::Reference => "开始登记引用",
+    };
+    let start_enabled = !state.is_running && !state.is_enumerating && !state.sources.is_empty();
+    let buttons = row()
+        .gap(8.0)
+        .items_center()
+        .child(if state.is_running {
+            components::button(
+                "import-cancel",
+                "取消导入",
+                "取消导入",
+                false,
+                true,
+                t,
+                accent,
+            )
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.cancel_import())
+        } else {
+            components::button(
+                "import-close",
+                "关闭导入窗口",
+                "关闭",
+                false,
+                true,
+                t,
+                accent,
+            )
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_import_dialog())
+        })
+        .child(
+            components::button(
+                "import-start",
+                start_caption,
+                start_caption,
+                true,
+                start_enabled,
+                t,
+                accent,
+            )
+            .default_button()
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_import()),
+        );
+    let _ = verb;
+    let mut dialog = shell(
+        "dialog-import",
+        "导入媒体",
+        dw,
+        Some(dh),
+        "toolbar-import",
+        t,
+        body,
+        footer(buttons, t),
+    );
+    dialog = dialog.child(dialog_grip(
+        AppSettings::DIALOG_SIZE_IMPORT_MEDIA,
+        t,
+        accent,
+    ));
+    dialog
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mode_radio(
+    key: &'static str,
+    label: &'static str,
+    caption: &'static str,
+    checked: bool,
+    disabled: bool,
+    t: Theme,
+    accent: Color,
+    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    el().key(key)
+        .role("radio")
+        .label(label)
+        .checked(checked)
+        .focusable(!disabled)
+        .press_on_return()
+        .cursor(if disabled {
+            Cursor::Default
+        } else {
+            Cursor::Pointer
+        })
+        .h(26.0)
+        .px(8.0)
+        .center()
+        .radius(radius::SM)
+        .fill(if checked {
+            accent.alpha(0.18)
+        } else {
+            t.control_off
+        })
+        .border(1.0, if checked { accent } else { t.card_border })
+        .disabled(disabled)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| handler(s, tx))
+        .child(
+            text(format!("{} {}", if checked { "●" } else { "○" }, caption))
+                .font(type_::LABEL)
+                .color(if checked { accent } else { t.text }),
+        )
+}
+
+fn build_move_to(
+    s: &AppState,
+    state: &crate::app_state::MoveToDialogState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+    win_w: f32,
+    win_h: f32,
+) -> El {
+    let _ = s;
+    let key = AppSettings::DIALOG_SIZE_MOVE_TO;
+    let (dw, dh) = dialog_size_for(s, key, (380.0, 360.0), (460.0, 480.0), win_w, win_h);
+    let mut list = col().key("move-to-tree").w_full().gap(1.0);
+    if let Some(root) = state.roots.first() {
+        list = list.child(build_move_node(root, 0, state, t, accent));
+    }
+    let mut body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(6.0)
+        .child(
+            text("选择目标文件夹：")
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        )
+        .child(
+            col()
+                .key("move-to-tree-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        )
+        .child(
+            text(format!("将移动 {} 个库内文件", state.media_ids.len()))
+                .key("move-to-count")
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        );
+    if let Some(error) = &state.error_text {
+        body = body.child(
+            text(error.clone())
+                .key("move-to-error")
+                .font(type_::LABEL)
+                .color(theme::danger(dark)),
+        );
+    }
+    let buttons = row()
+        .gap(8.0)
+        .items_center()
+        .child(
+            components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
+        )
+        .child(
+            components::button("dialog-ok", "移动", "移动", true, true, t, accent)
+                .default_button()
+                .autofocus()
+                .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_move_to()),
+        );
+    let mut dialog = shell(
+        "dialog-move-to",
+        "移动到",
+        dw,
+        Some(dh),
+        "toolbar-move",
+        t,
+        body,
+        footer(buttons, t),
+    );
+    dialog = dialog.child(dialog_grip(AppSettings::DIALOG_SIZE_MOVE_TO, t, accent));
+    dialog
+}
+
+fn build_move_node(
+    node: &FolderNode,
+    depth: usize,
+    state: &crate::app_state::MoveToDialogState,
+    t: Theme,
+    accent: Color,
+) -> El {
+    let key = FolderKey {
+        location_kind: Some(
+            node.location_kind
+                .unwrap_or(frameshelf_core::models::MediaLocationKind::Library),
+        ),
+        folder: Some(node.folder.clone().unwrap_or_default()),
+    };
+    let node_key = if depth == 0 && node.folder.as_deref() == Some("") {
+        "move-node-root".to_string()
+    } else {
+        format!(
+            "move-node-{}",
+            encode_key_part(&format!(
+                "{:?}-{}",
+                key.location_kind,
+                key.folder.as_deref().unwrap_or("")
+            ))
+        )
+    };
+    let selected = state.selected.as_ref() == Some(&key);
+    let expanded = state.expanded.contains(&key);
+    let has_children = !node.children.is_empty();
+    let toggle = if has_children {
+        el().key(format!("{node_key}-toggle"))
+            .role("button")
+            .label(if expanded { "折叠" } else { "展开" })
+            .size(18.0, 24.0)
+            .center()
+            .hover_fill(t.hover)
+            .cursor(Cursor::Pointer)
+            .on_press({
+                let key = key.clone();
+                move |s: &mut AppState, _tx: &mut Tx| s.move_to_toggle_expanded(key.clone())
+            })
+            .child(
+                text(if expanded { "▾" } else { "▸" })
+                    .font(type_::LABEL)
+                    .color(t.text_secondary),
+            )
+    } else {
+        el().w(18.0).h(24.0)
+    };
+    let row_el = row()
+        .key(node_key.clone())
+        .role("treeitem")
+        .label(node.label.clone())
+        .checked(selected)
+        .expanded(expanded)
+        .w_full()
+        .h(24.0)
+        .pl(4.0 + depth as f32 * 14.0)
+        .gap(4.0)
+        .items_center()
+        .radius(radius::SM)
+        .fill(if selected {
+            accent.alpha(0.16)
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(t.hover)
+        .cursor(Cursor::Pointer)
+        .on_press({
+            let key = key.clone();
+            move |s: &mut AppState, _tx: &mut Tx| s.move_to_select(key.clone())
+        })
+        .child(toggle)
+        .child(
+            text(if depth == 0 { "▣" } else { "▰" })
+                .font(type_::LABEL)
+                .color(if selected { accent } else { t.text_secondary }),
+        )
+        .child(
+            text(node.label.clone())
+                .font(type_::BODY)
+                .color(if selected { accent } else { t.text })
+                .truncate(),
+        );
+    let mut out = col().w_full().gap(1.0).child(row_el);
+    if has_children && expanded {
+        for child in &node.children {
+            out = out.child(build_move_node(child, depth + 1, state, t, accent));
+        }
+    }
+    out
+}
+
+fn build_tag_picker(
+    s: &AppState,
+    state: &crate::app_state::TagPickerDialogState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+    win_w: f32,
+    win_h: f32,
+) -> El {
+    let key = AppSettings::DIALOG_SIZE_TAG_PICKER;
+    let (dw, dh) = dialog_size_for(s, key, (380.0, 400.0), (460.0, 520.0), win_w, win_h);
+    let (assigned, partial) = s.tag_picker_assigned_map();
+    let search = state.search_edit.text.trim().to_lowercase();
+    let searching = !search.is_empty();
+
+    let search_input = text_input(&state.search_edit, type_::BODY)
+        .key("tag-picker-search")
+        .label("搜索标签")
+        .placeholder("搜索标签名或分组名", t.text_secondary)
+        .single_line()
+        .h(28.0)
+        .px(8.0)
+        .grow(1.0)
+        .radius(radius::SM)
+        .fill(t.bg)
+        .border(1.0, t.card_border)
+        .focus_border(accent)
+        .color(t.text)
+        .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
+            Some(DialogState::TagPicker(state)) => &mut state.search_edit,
+            _ => unreachable!(),
+        })
+        .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_tag_picker());
+
+    let show_assigned_checked = state.show_assigned;
+    let show_assigned = components::checkbox(
+        "tag-picker-show-assigned",
+        "显示已添加的标签",
+        "显示已添加的标签",
+        show_assigned_checked,
+        t,
+        accent,
+    )
+    .on_press(|s: &mut AppState, _tx: &mut Tx| {
+        if let Some(DialogState::TagPicker(state)) = s.dialog.as_mut() {
+            state.show_assigned = !state.show_assigned;
+        }
+    });
+
+    let sections = s.tag_sections();
+    let mut list = col().key("tag-picker-list").w_full().gap(4.0);
+    let mut any_match = false;
+    for section in sections {
+        let group_matches = !searching || section.name.to_lowercase().contains(&search);
+        let visible_tags: Vec<frameshelf_core::models::Tag> = section
+            .tags
+            .iter()
+            .filter(|tag| {
+                let is_assigned = assigned.contains(&tag.id);
+                if !searching && is_assigned && !state.show_assigned {
+                    return false;
+                }
+                !searching || group_matches || tag.name.to_lowercase().contains(&search)
+            })
+            .cloned()
+            .collect();
+        if searching && visible_tags.is_empty() {
+            continue;
+        }
+        if !searching && visible_tags.is_empty() && section.id.is_none() {
+            continue;
+        }
+        any_match |= !visible_tags.is_empty();
+        let section_key = section.key();
+        let expanded = searching || !state.collapsed_sections.contains(&section_key);
+        if section.show_header {
+            list = list.child(
+                row()
+                    .key(format!("tag-picker-section-{section_key}"))
+                    .role("button")
+                    .label(format!("分组 {}", section.name))
+                    .checked(expanded)
+                    .w_full()
+                    .h(24.0)
+                    .px(4.0)
+                    .gap(4.0)
+                    .items_center()
+                    .radius(radius::SM)
+                    .hover_fill(t.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut AppState, _tx: &mut Tx| {
+                        if !s.tag_picker_search_active() {
+                            s.toggle_tag_picker_section(section_key);
+                        }
+                    })
+                    .child(
+                        text(if expanded { "▾" } else { "▸" })
+                            .font(type_::LABEL)
+                            .color(t.text_secondary),
+                    )
+                    .child(
+                        text(format!("{} ({})", section.name, visible_tags.len()))
+                            .font(type_::LABEL)
+                            .color(t.text)
+                            .grow(1.0),
+                    ),
+            );
+        }
+        if expanded {
+            for tag in visible_tags {
+                let tag_id = tag.id;
+                let is_assigned = assigned.contains(&tag_id);
+                let is_partial = partial.contains(&tag_id);
+                let checked = is_assigned || state.checked_new.contains(&tag_id);
+                let caption = if is_assigned {
+                    format!("{}（已添加）", tag.name)
+                } else if is_partial {
+                    format!("{}（部分已添加）", tag.name)
+                } else {
+                    tag.name.clone()
+                };
+                let row_el = components::checkbox(
+                    format!("tag-picker-item-{tag_id}"),
+                    format!("选择标签 {}", tag.name),
+                    caption,
+                    checked,
+                    t,
+                    accent,
+                )
+                .px(if section.show_header { 16.0 } else { 4.0 })
+                .w_full();
+                let row_el = if is_assigned {
+                    row_el
+                } else {
+                    row_el.on_press(move |s: &mut AppState, _tx: &mut Tx| {
+                        s.toggle_tag_picker_checked(tag_id)
+                    })
+                };
+                list = list.child(row_el);
+            }
+        }
+    }
+    if !any_match {
+        list = list.child(
+            text(if s.catalog.tags.is_empty() {
+                "还没有可用标签，请先在标签管理中创建。"
+            } else if searching {
+                "没有匹配的标签。"
+            } else {
+                "没有可添加的标签。"
+            })
+            .key("tag-picker-empty")
+            .font(type_::LABEL)
+            .color(t.text_secondary)
+            .wrap(),
+        );
+    }
+
+    let count = state.checked_new.len();
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .child(search_input)
+                .child(show_assigned),
+        )
+        .child(
+            col()
+                .key("tag-picker-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        )
+        .child(
+            text(if count == 0 {
+                "还未选择标签".to_string()
+            } else {
+                format!("已选择 {count} 个标签")
+            })
+            .key("tag-picker-summary")
+            .font(type_::LABEL)
+            .color(if count > 0 { accent } else { t.text_secondary }),
+        );
+    let body = if let Some(error) = &state.error_text {
+        body.child(
+            text(error.clone())
+                .key("tag-picker-error")
+                .font(type_::LABEL)
+                .color(theme::danger(dark)),
+        )
+    } else {
+        body
+    };
+    let buttons = row()
+        .gap(8.0)
+        .items_center()
+        .child(
+            components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
+        )
+        .child(
+            components::button("dialog-ok", "添加标签", "添加", true, count > 0, t, accent)
+                .default_button()
+                .autofocus()
+                .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_tag_picker()),
+        );
+    let mut dialog = shell(
+        "dialog-tag-picker",
+        "添加标签",
+        dw,
+        Some(dh),
+        "add-tags-button",
+        t,
+        body,
+        footer(buttons, t),
+    );
+    dialog = dialog.child(dialog_grip(AppSettings::DIALOG_SIZE_TAG_PICKER, t, accent));
+    dialog
+}
+
+fn build_text_prompt(
+    state: &crate::app_state::TextPromptDialogState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+) -> El {
+    let input = text_input(&state.edit, type_::BODY)
+        .key("dialog-text-prompt-input")
+        .label(state.label.clone())
+        .single_line()
+        .autofocus()
+        .w_full()
+        .h(30.0)
+        .px(8.0)
+        .radius(radius::SM)
+        .fill(t.bg)
+        .border(1.0, t.card_border)
+        .focus_border(accent)
+        .color(t.text)
+        .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
+            Some(DialogState::TextPrompt(state)) => &mut state.edit,
+            _ => unreachable!(),
+        })
+        .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_text_prompt())
+        .on_key_preview(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == rune::Key::Escape {
+                s.close_dialog(tx);
+                true
+            } else {
+                false
+            }
+        });
+    let mut body = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            text(state.label.clone())
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        )
+        .child(input);
+    if let Some(error) = &state.error_text {
+        body = body.child(
+            text(error.clone())
+                .key("dialog-text-prompt-error")
+                .font(type_::LABEL)
+                .color(theme::danger(dark))
+                .wrap(),
+        );
+    }
+    let is_marker = matches!(
+        state.purpose,
+        TextPromptPurpose::AddMarker { .. } | TextPromptPurpose::EditMarker { .. }
+    );
+    let buttons = row()
+        .gap(8.0)
+        .items_center()
+        .child(
+            components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
+        )
+        .child(
+            components::button(
+                "dialog-ok",
+                "确定",
+                if is_marker { "保存" } else { "确定" },
+                true,
+                true,
+                t,
+                accent,
+            )
+            .default_button()
+            .autofocus()
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_text_prompt()),
+        );
+    shell(
+        "dialog-text-prompt",
+        &state.title,
+        460.0,
+        None,
+        "pane-center",
+        t,
+        body,
+        footer(buttons, t),
+    )
+}
+
+fn build_rating_note(
+    state: &crate::app_state::RatingNoteDialogState,
+    t: Theme,
+    accent: Color,
+) -> El {
+    let input = text_input(&state.edit, type_::BODY)
+        .key("dialog-rating-note-input")
+        .label("评分备注")
+        .placeholder(
+            "输入评分备注（最长 2000 字，留空表示清除）",
+            t.text_secondary,
+        )
+        .autofocus()
+        .w_full()
+        .h(190.0)
+        .px(8.0)
+        .py(6.0)
+        .radius(radius::SM)
+        .fill(t.bg)
+        .border(1.0, t.card_border)
+        .focus_border(accent)
+        .color(t.text)
+        .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
+            Some(DialogState::RatingNote(state)) => &mut state.edit,
+            _ => unreachable!(),
+        })
+        .on_key_preview(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == rune::Key::Escape {
+                s.close_dialog(tx);
+                true
+            } else {
+                false
+            }
+        });
+    let body = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            text("全局评分备注对所有资源库有效；留空保存即清除。")
+                .font(type_::LABEL)
+                .color(t.text_secondary)
+                .wrap(),
+        )
+        .child(input);
+    let buttons = row()
+        .gap(8.0)
+        .items_center()
+        .child(
+            components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
+        )
+        .child(
+            components::button("dialog-ok", "保存评分备注", "保存", true, true, t, accent)
+                .default_button()
+                .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_rating_note()),
+        );
+    shell(
+        "dialog-rating-note",
+        "评分备注",
+        520.0,
+        None,
+        "rating-note-button",
+        t,
+        body,
+        footer(buttons, t),
+    )
+}
+
+#[allow(dead_code)]
+fn _keep_dialog_helpers(
+    _: &TagGroupSection,
+    _: &FolderNode,
+    _: &TextEdit,
+    _: FolderKey,
+    _: &PopupMenu,
+    _: folder_tree::FolderTreeError,
+    _: tag_group::TagGroupOption,
+) {
+    let _ = folder_node_key;
+    let _ = encode_key_part;
+}

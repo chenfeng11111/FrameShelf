@@ -3,6 +3,29 @@
 pub mod app_state;
 pub mod components;
 pub mod dialogs;
+pub mod layout;
+pub mod services;
 pub mod shortcuts;
 pub mod theme;
+pub mod thumbs;
 pub mod views;
+
+/// Build an `AppSpec` with the UI poll hook installed.
+pub fn app_spec(
+    title: &'static str,
+    size: (f32, f32),
+    init: fn() -> app_state::AppState,
+    min_size: Option<(f32, f32)>,
+) -> rune::AppSpec<app_state::AppState> {
+    rune::AppSpec::<app_state::AppState> {
+        min_size,
+        poll: Some(poll_app),
+        on_key: Some(shortcuts::app_on_key),
+        ..rune::AppSpec::new(title, size, init, views::main_window)
+    }
+}
+
+/// Poll hook: drains background updates and handles timed UI work.
+pub fn poll_app(s: &mut app_state::AppState, now: f64, tx: &mut rune::Tx) -> bool {
+    s.poll_ui(now, tx)
+}
