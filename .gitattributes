@@ -12,6 +12,9 @@
 
 *.md text eol=lf
 *.json text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+Cargo.lock text eol=lf
 
 *.png binary
 *.jpg binary

@@ -71,7 +71,7 @@
 
 ### 2.2 仓库结构
 
-保留现有 WPF 代码作为参照与回归基线（打 tag `v0.1-wpf`，必要时在独立分支维护），在同一仓库新增 Rust workspace：
+现有 WPF 代码作为参照与回归基线整体归档到 `legacy/wpf/`（归档前提交打 tag `v0.1-wpf`，必要时在独立分支维护）；仓库根目录完全留给 Rust workspace，不再保留 C# 构建入口：
 
 ```text
 FrameShelf/
@@ -90,37 +90,49 @@ FrameShelf/
 │  └─ patches/                    # 对 mpv / FFmpeg 的补丁（如有）
 ├─ crates/
 │  ├─ frameshelf-core/            # 纯 Rust，无 UI / 无平台依赖
-│  │  ├─ models/                  # MediaRecord / Library / Tag / MediaMetadata / Query ...
-│  │  ├─ rules/                   # BatchRenameRules / FolderTreeRules / DuplicateScanRules
+│  │  ├─ src/models/              # MediaRecord / Library / Tag / MediaMetadata / Query ...
+│  │  ├─ src/rules/               # BatchRenameRules / FolderTreeRules / DuplicateScanRules
 │  │  │                           # TagGroupRules / RevealRules / WindowSizeRules / ThumbnailFingerprint
-│  │  ├─ store/                   # SqliteLibraryStore：schema、迁移、串行工作线程
-│  │  ├─ services/                # LibraryService / ImportService / LibraryOrganizer
+│  │  ├─ src/store/               # SqliteLibraryStore：schema、迁移、串行工作线程
+│  │  ├─ src/services/            # LibraryService / ImportService / LibraryOrganizer
 │  │  │                           # DuplicateScanService / MetadataIndexer / VideoDurationReader
 │  │  │                           # ThumbnailService / ThumbnailCache / AppSettings
-│  │  └─ traits.rs                # Shell/播放/平台能力接口
+│  │  └─ src/traits.rs            # Shell/播放/平台能力接口
 │  ├─ frameshelf-media/           # 多媒体依赖封装
-│  │  ├─ mpv/                     # libmpv C API 薄 FFI、Player 状态机、属性观察与事件桥接
-│  │  ├─ mediainfo/               # MediaInfo C API 绑定
-│  │  ├─ image/                   # skia-safe 静态图/动图解码与缩放、RGBA 输出
-│  │  └─ ffmpeg/                  # 截帧子进程
+│  │  ├─ src/mpv.rs               # libmpv C API 薄 FFI、Player 状态机、属性观察与事件桥接
+│  │  ├─ src/mediainfo.rs         # MediaInfo C API 绑定
+│  │  ├─ src/image.rs             # skia-safe 静态图/动图解码与缩放、RGBA 输出
+│  │  └─ src/ffmpeg.rs            # 截帧子进程
 │  ├─ frameshelf-platform-win/    # Windows 原生能力
-│  │  ├─ shell_thumbnails.rs      # IShellItemImageFactory（专用 STA 线程，RGBA 输出）
-│  │  ├─ recycle_bin.rs           # IFileOperation / SHFileOperation 移入回收站
-│  │  ├─ natural_sort.rs          # StrCmpLogicalW
-│  │  ├─ shell_open.rs            # 默认程序打开 / 资源管理器定位
-│  │  └─ window.rs                # 置顶激活等窗口辅助（如 Rune API 不足）
+│  │  ├─ src/shell_thumbnails.rs  # IShellItemImageFactory（专用 STA 线程，RGBA 输出）
+│  │  ├─ src/recycle_bin.rs       # IFileOperation / SHFileOperation 移入回收站
+│  │  ├─ src/natural_sort.rs      # StrCmpLogicalW
+│  │  ├─ src/shell_open.rs        # 默认程序打开 / 资源管理器定位
+│  │  └─ src/window.rs            # 置顶激活等窗口辅助（如 Rune API 不足）
 │  ├─ frameshelf-ui/              # Rune 界面层
-│  │  ├─ app_state.rs             # 全局 AppState（资源库、浏览、预览、标签、对话框...）
-│  │  ├─ theme.rs                 # Theme.xaml → Rune 主题 token / rune-kit Kit
-│  │  ├─ components/              # 缩略图卡片、星级评分、标签块、树节点、分组行、进度条等
-│  │  ├─ views/                   # 主窗口：工具栏、三栏（文件夹树/标签、浏览、预览/详情）、状态栏
-│  │  ├─ dialogs/                 # 新建资源库、导入、移动、添加标签、查重结果、文本输入、评分备注
-│  │  └─ shortcuts.rs             # 键盘路由（浏览/预览/输入焦点上下文）
+│  │  ├─ src/app_state.rs         # 全局 AppState（资源库、浏览、预览、标签、对话框...）
+│  │  ├─ src/theme.rs             # Theme.xaml → Rune 主题 token / rune-kit Kit
+│  │  ├─ src/components/          # 缩略图卡片、星级评分、标签块、树节点、分组行、进度条等
+│  │  ├─ src/views/               # 主窗口：工具栏、三栏（文件夹树/标签、浏览、预览/详情）、状态栏
+│  │  ├─ src/dialogs/             # 新建资源库、导入、移动、添加标签、查重结果、文本输入、评分备注
+│  │  └─ src/shortcuts.rs         # 键盘路由（浏览/预览/输入焦点上下文）
 │  └─ frameshelf-app/             # 可执行入口：AppSpec、窗口注册、后台任务接线、CLI 参数
 ├─ tests/
 │  ├─ fixtures/                   # 旧版生成的最小资源库夹具、settings.json 夹具
 │  └─ ui/                         # Rune headless 集成测试（点击/键盘/树断言/快照）
-└─ src/FrameShelf.App/            # 现有 WPF 代码（迁移期间保留）
+├─ spikes/                        # Phase 0 技术验证 demo（各自独立 Cargo workspace，验证后迁移或删除）
+├─ docs/
+│  ├─ REWRITE_CHECKLIST.md        # 功能等价验收清单（逐条可勾选）
+│  ├─ DATA_COMPATIBILITY.md       # schema / library.json / settings.json 数据格式契约
+│  ├─ RUNE_API_NOTES.md           # 固定 revision 与已核实的 Rune API 约定
+│  └─ spikes/                     # 各技术验证的结论记录
+└─ legacy/wpf/                    # 归档的 WPF 参考实现（tag v0.1-wpf）
+   ├─ FrameShelf.sln
+   ├─ Directory.Build.props
+   ├─ Directory.Packages.props
+   ├─ global.json
+   ├─ src/FrameShelf.App/
+   └─ tests/FrameShelf.App.Tests/
 ```
 
 ### 2.3 职责与状态边界
@@ -226,7 +238,7 @@ FrameShelf/
 - 确认 Windows 工具链使用 MSVC（`x86_64-pc-windows-msvc`）；Rune 依赖直接从 GitHub 按固定 revision 拉取（可在 CI 缓存 `CARGO_HOME`/vendor 加速，非必需）。
 - 搭建 libmpv / FFmpeg 自建可复现构建流水线：`third_party/versions.lock` 固定 mpv、FFmpeg 及各子依赖版本/commit、Meson/FFmpeg configure 参数（`-Dgpl`/GPL 选项按 GPLv2+ 路线明确记录）、工具链版本与补丁；`scripts/build-libmpv.ps1` 产出 `libmpv-2.dll` 与所需 FFmpeg/依赖 DLL 并记录 SHA-256；验证重复构建结果一致（至少版本/依赖/哈希可校验）。同时搭好许可证材料骨架：`THIRD_PARTY_NOTICES.md`、`licenses/`、`scripts/package-sources.ps1` 源码包归档脚本与发布检查清单。
 - 把 `README.md` / `docs/ARCHITECTURE.md` 功能清单转成可勾选的验收清单（`docs/REWRITE_CHECKLIST.md`）。
-- 技术 Spike（每项有可运行 demo 与结论记录）：
+- 技术 Spike（每项有可运行 demo 与结论记录）：demo 放在 `spikes/<name>/`（各自独立 Cargo workspace，不加入根 workspace，避免互相阻塞），结论记录在 `docs/spikes/<name>.md`；验证通过后把值得保留的代码迁入 `crates/`，其余在 Phase 1 开始前清理。
   1. **Rune 基础 UI 能力**：三栏/分隔拖拽（`SplitView` 或自建 Grid）、虚拟化缩略图网格（`virtual_rows` + 异步 `Pixels` 加载 + LRU）、模态与多窗口弹窗、中文 `TextInput`（IME 候选与重命名/搜索）、右键菜单、快捷键路由；建一个“假浏览界面”验证帧率/内存。
   2. **视频嵌入**：`El::native_view` 嵌子 HWND 给 libmpv（`wid`，关闭 mpv 输入/OSD），完成播放/暂停/停止/跳转/精确 seek/0.5×–2× 保音调倍速/音量/静音；验证格式白名单全量样本、移动缩放、DPI、滚动/裁剪、多播放器（查重窗口）与焦点；确认 Rune 侧弹出菜单/下拉框不会与视频区域重叠或穿透；验证 `stop`/切换/销毁后文件句柄及时释放；在慢速磁盘上标定 `cache`/readahead 参数。`rune-media-av::Player` 不作为候选。
   3. **Shell 缩略图**：`IShellItemImageFactory` 在专用 STA 线程调用，图片与视频都能拿到缩略图并转 RGBA；失败可识别。

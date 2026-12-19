@@ -1,0 +1,19 @@
+[package]
+name = "frameshelf-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "frameshelf"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+frameshelf-core.workspace = true
+frameshelf-media.workspace = true
+frameshelf-platform-win.workspace = true
+frameshelf-ui.workspace = true

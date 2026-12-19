@@ -19,7 +19,7 @@ Services
 Models
 ```
 
-当前为单项目结构（`src/FrameShelf.App`），规模增大后可拆分为：
+当前为单项目结构（归档于 `legacy/wpf/src/FrameShelf.App`），规模增大后可拆分为：
 
 - `FrameShelf.Core`：模型、接口、纯逻辑（无 WPF 依赖）
 - `FrameShelf.Infrastructure`：MediaInfo、ffmpeg、SQLite、Shell 等实现

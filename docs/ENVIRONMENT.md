@@ -85,7 +85,7 @@ user.email=chenfeng124124@qq.com
 已执行：
 
 ```powershell
-dotnet build FrameShelf.sln -c Debug
+dotnet build legacy/wpf/FrameShelf.sln -c Debug
 ```
 
 结果：

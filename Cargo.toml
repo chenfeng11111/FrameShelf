@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/frameshelf-core",
+    "crates/frameshelf-media",
+    "crates/frameshelf-platform-win",
+    "crates/frameshelf-ui",
+    "crates/frameshelf-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+
+[workspace.dependencies]
+frameshelf-core = { path = "crates/frameshelf-core" }
+frameshelf-media = { path = "crates/frameshelf-media" }
+frameshelf-platform-win = { path = "crates/frameshelf-platform-win" }
+frameshelf-ui = { path = "crates/frameshelf-ui" }
+
+[workspace.lints.cargo]
+# 脚手架阶段各 crate 依赖已按目标架构接好，待实现代码逐步使用。
+unused_dependencies = "allow"
