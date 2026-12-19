@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 frameshelf-core.workspace = true
+rune.workspace = true

@@ -1,0 +1,200 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-12-19",
+  "project": "FrameShelf",
+  "projectLicense": "GPL-2.0-or-later",
+  "description": "Pinned versions, commits, source archives and build options for FrameShelf's reproducible libmpv/FFmpeg builds. Artifact SHA-256 values are TBD until an actual build is produced.",
+  "toolchain": {
+    "route": "MSYS2 MINGW64 + Meson + Ninja (GCC/MinGW-w64)",
+    "msys2": {
+      "required": true,
+      "installUrl": "https://www.msys2.org/",
+      "defaultRoot": "C:\\msys64",
+      "packages": [
+        "git",
+        "curl",
+        "tar",
+        "xz",
+        "gzip",
+        "make",
+        "patch",
+        "diffutils",
+        "mingw-w64-x86_64-toolchain",
+        "mingw-w64-x86_64-meson",
+        "mingw-w64-x86_64-ninja",
+        "mingw-w64-x86_64-pkgconf",
+        "mingw-w64-x86_64-python",
+        "mingw-w64-x86_64-nasm",
+        "mingw-w64-x86_64-libplacebo",
+        "mingw-w64-x86_64-libass"
+      ],
+      "status": "Not verified for building: this machine has a base MSYS2 install at C:\\msys64 (bash, pacman 6.1.0, pkg-config 3.0.11, nasm 3.02, make 4.4.1) but lacks gcc, g++, meson, ninja, python3, patch, objdump and the libplacebo/libass pkg-config modules; scripts/build-libmpv.ps1 exits 1 with install instructions."
+    },
+    "meson": {
+      "minimum": "1.3.0",
+      "source": "mpv v0.42.0 meson.build declares meson_version: '>=1.3.0'",
+      "verifiedVersion": "not installed"
+    },
+    "ninja": {
+      "minimum": "not separately pinned (use MSYS2 mingw-w64-x86_64-ninja)",
+      "verifiedVersion": "not installed"
+    },
+    "gcc": {
+      "note": "MSYS2 mingw-w64-x86_64-gcc; must support C++20 (mpv v0.42.0 cpp_std=c++20)",
+      "verifiedVersion": "not installed"
+    },
+    "python3": {
+      "note": "MSYS2 mingw-w64-x86_64-python; mpv meson.build calls find_program('python3')",
+      "verifiedVersion": "not installed"
+    },
+    "pkgConfig": {
+      "note": "MSYS2 pkgconf (mingw-w64-x86_64-pkgconf / base pkg-config)",
+      "verifiedVersion": "3.0.11 (MSYS2 base /usr/bin/pkg-config)"
+    },
+    "nasm": {
+      "note": "MSYS2 mingw-w64-x86_64-nasm; used by FFmpeg x86 assembly",
+      "verifiedVersion": "3.02 (MSYS2 base)"
+    },
+    "make": {
+      "note": "MSYS2 make; used by FFmpeg build",
+      "verifiedVersion": "GNU Make 4.4.1 (MSYS2 base)"
+    },
+    "pkgModules": [
+      {
+        "name": "libplacebo",
+        "minimum": "7.387.0",
+        "source": "mpv v0.42.0 meson.build hard dependency: dependency('libplacebo', version: '>=7.387.0')"
+      },
+      {
+        "name": "libass",
+        "minimum": "0.12.2",
+        "source": "mpv v0.42.0 meson.build hard dependency: dependency('libass', version: '>=0.12.2')"
+      }
+    ],
+    "hostTools": {
+      "powershell": "5.1.26100.9711 (verified on this machine)",
+      "rustc": "1.100.1 (20ddd0171 2026-11-25) MSVC (verified; used to build frameshelf-app, not libmpv)",
+      "cargo": "1.100.1 (3acc79c0c 2026-11-05) (verified)",
+      "git": "2.56.1.windows.2 (verified)",
+      "curl": "Windows curl.exe (required by scripts; not version-pinned)",
+      "tar": "Windows tar.exe (required by scripts to extract .tar.xz/.tar.gz)"
+    }
+  },
+  "components": [
+    {
+      "name": "mpv",
+      "version": "v0.42.0",
+      "tag": "v0.42.0",
+      "commit": "b0841e8c4d156b8403dc1876c4cbd9011eb583f3",
+      "tagObject": "b985c3634ef056b185e3f13c7ac597b3611f5774",
+      "versionVerification": "GitHub API repos/mpv-player/mpv/tags (annotated tag v0.42.0 -> commit b0841e8c4d156b8403dc1876c4cbd9011eb583f3, verified signature); git ls-remote via ghproxy.net and gh-proxy.com returned the same dereferenced commit.",
+      "releaseDate": "2026-11-05",
+      "license": "GPL-2.0-or-later (built with -Dgpl=true; upstream also supports LGPL-2.1+ builds)",
+      "sourceUrl": "https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0",
+      "sourceUrls": [
+        "https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0",
+        "https://api.github.com/repos/mpv-player/mpv/tarball/refs/tags/v0.42.0"
+      ],
+      "gitRepository": "https://github.com/mpv-player/mpv.git",
+      "gitMirrorExamples": [
+        "https://ghproxy.net/https://github.com/mpv-player/mpv.git",
+        "https://gh-proxy.com/https://github.com/mpv-player/mpv.git"
+      ],
+      "sourceArchiveName": "mpv-v0.42.0.tar.gz",
+      "sourceSha256": "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd",
+      "sourceArchiveRoot": "mpv-0.42.0",
+      "extractDir": "mpv-0.42.0",
+      "buildSystem": "meson",
+      "buildOptions": [
+        "--buildtype=release",
+        "--default-library=shared",
+        "-Dgpl=true",
+        "-Dlibmpv=true",
+        "-Dcplayer=false",
+        "-Dbuild-date=false",
+        "-Dtests=false",
+        "-Dmanpage-build=disabled",
+        "-Dhtml-build=disabled",
+        "-Dpdf-build=disabled",
+        "-Dlua=disabled",
+        "-Djavascript=disabled",
+        "-Dcplugins=disabled",
+        "-Dcdda=disabled",
+        "-Ddvda=disabled",
+        "-Ddvdnav=disabled",
+        "-Dlibarchive=disabled",
+        "-Dlibbluray=disabled",
+        "-Dlibcurl=disabled",
+        "-Dsubrandr=disabled",
+        "-Duchardet=disabled",
+        "-Dzimg=disabled",
+        "-Dvapoursynth=disabled",
+        "-Drubberband=disabled",
+        "-Dlcms2=disabled",
+        "-Djpeg=disabled"
+      ],
+      "patches": [],
+      "artifacts": [
+        {
+          "name": "libmpv-2.dll",
+          "sha256": "TBD",
+          "note": "No actual build has been produced yet; fill from target/libmpv/SHA256SUMS.txt after running scripts/build-libmpv.ps1 with a complete toolchain."
+        },
+        {
+          "name": "dependent runtime DLLs staged in target/libmpv/ (authoritative list in SHA256SUMS.txt)",
+          "sha256": "TBD",
+          "note": "No actual build has been produced yet."
+        }
+      ]
+    },
+    {
+      "name": "ffmpeg",
+      "version": "n9.1",
+      "tag": "n9.1",
+      "commit": "74e4393595cf2b5857f0da925c4e0dd74ea306e5",
+      "tagObject": "9d106a4c5a139fac2a62c349817017191217a9d8",
+      "versionVerification": "GitHub API repos/FFmpeg/FFmpeg/git/ref/tags/n9.1 -> annotated tag 9d106a4c... -> commit 74e43935... (verified signature, tagger date 2026-11-20); official git.ffmpeg.org GitWeb tags page shows n9.1 = 74e4393595cf2b5857f0da925c4e0dd74ea306e5; git ls-remote via gh-proxy.com matched.",
+      "releaseDate": "2026-11-20",
+      "license": "GPL-2.0-or-later for this build (--enable-gpl, --disable-version3, --disable-nonfree); upstream components include LGPL-2.1+ parts; see licenses/ffmpeg/",
+      "sourceUrl": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+      "sourceUrls": [
+        "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+      ],
+      "sourceSignatureUrl": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.asc",
+      "gitRepository": "https://git.ffmpeg.org/ffmpeg.git",
+      "gitMirrorExamples": [
+        "https://gh-proxy.com/https://github.com/FFmpeg/FFmpeg.git"
+      ],
+      "sourceArchiveName": "ffmpeg-9.1.tar.xz",
+      "sourceSha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+      "sourceArchiveRoot": "ffmpeg-9.1",
+      "extractDir": "ffmpeg-9.1",
+      "buildSystem": "configure + make",
+      "buildOptions": [
+        "--enable-gpl",
+        "--disable-version3",
+        "--disable-nonfree",
+        "--enable-shared",
+        "--disable-static",
+        "--disable-autodetect",
+        "--disable-programs",
+        "--disable-doc",
+        "--disable-debug",
+        "--enable-network",
+        "--enable-d3d11va",
+        "--enable-d3d12va",
+        "--enable-dxva2",
+        "--enable-w32threads",
+        "--extra-cflags=\"-ffile-prefix-map=<ffmpeg-src>=ffmpeg\""
+      ],
+      "patches": [],
+      "artifacts": [
+        {
+          "name": "shared FFmpeg runtime DLLs (avcodec/avformat/avutil/avfilter/swscale/swresample/avdevice, exact names and set recorded in target/libmpv/SHA256SUMS.txt after build)",
+          "sha256": "TBD",
+          "note": "No actual build has been produced yet."
+        }
+      ]
+    }
+  ]
+}

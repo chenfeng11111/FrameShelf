@@ -1,0 +1,22 @@
+[package]
+name = "animated-formats"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+# Requires libdav1d built from source with meson + ninja (not available on this
+# machine). Kept opt-in so the default spike build does not fail.
+image-avif-native = ["image/avif-native"]
+
+[dependencies]
+av1oxide = "=0.6.2"
+image = { version = "=0.25.10", default-features = false, features = ["webp", "png", "rayon"] }
+png = "=0.18.1"
+rune-codecs = { git = "https://github.com/anomalyco/rune", rev = "60cc4d6173295bc40ed772d48fe60587ee4b1669", default-features = false, features = ["std"] }
+rune-image = { git = "https://github.com/anomalyco/rune", rev = "60cc4d6173295bc40ed772d48fe60587ee4b1669", default-features = false, features = ["webp", "png", "animated", "avif"] }
+rune-webp = { git = "https://github.com/anomalyco/rune", rev = "60cc4d6173295bc40ed772d48fe60587ee4b1669", default-features = false, features = ["std"] }
+webp = { version = "=0.3.1", default-features = false }

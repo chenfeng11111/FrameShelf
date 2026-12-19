@@ -17,3 +17,4 @@ frameshelf-core.workspace = true
 frameshelf-media.workspace = true
 frameshelf-platform-win.workspace = true
 frameshelf-ui.workspace = true
+rune.workspace = true

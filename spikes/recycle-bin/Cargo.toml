@@ -1,0 +1,19 @@
+[package]
+name = "spike-recycle-bin"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# Direct dependency required by the `#[windows::core::implement(...)]` macro expansion.
+windows-core = "=0.101.0"
+windows = { version = "=0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }

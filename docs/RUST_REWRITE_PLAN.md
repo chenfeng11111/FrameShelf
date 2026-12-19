@@ -143,7 +143,7 @@ FrameShelf/
 - **后台任务**：长任务在 `rune::task::spawn`（一次性）或 `task::serve`（长期服务）中运行，完成后通过 `AppHandle::update` / `update_if` 回写 `AppState`；进度更新节流（约 50–100 ms）。查询类短任务可用 `rune::Latest<T>` 做 latest-wins 防抖。
 - **高频值**：播放进度、时间文本、音量、滑块拖动、滚动位置、图片缩放/平移用 `Live<T>` / `LiveText` 或 `Tx::live_only()`，避免每秒数十次重建视图；缩略图网格与查重结果列表用 `El::virtual_rows` / `virtual_items` 只挂载可见行。
 - **性能守则**（来自 Rune 文档）：`poll` 仅在可见状态变化时返回 `true`；非可视启动工作放 `App::on_ready`；重计算用 `Tracked` / `Selector` / `region` / `memo` 缩小失效范围；滚动列表缓存每行数据并在视图外完成 IO。
-- **数据通道**：缩略图、原图、动图帧不再走协议/URL；后台解码为 RGBA 后写入 `Pixels`（`Pixels::replace` / `with_rgba`）由 Rune 直接绘制，配合 `ImageCache` 复用。内存上限与 LRU 策略沿用旧版（约 300 张缩略图、动图 ≤300 帧 / 256 MB）。
+- **数据通道**：缩略图、原图、动图帧不再走协议/URL；后台解码为 RGBA 后写入 `Pixels`（固定 revision 提供 `Pixels::from_rgba` / `from_shared` / `from_rgba_gpu_only`，原计划的 `Pixels::replace` 在该 revision 不存在，需配合 `ImageCache` 或重新绑定）由 Rune 直接绘制。内存上限与 LRU 策略沿用旧版（约 300 张缩略图、动图 ≤300 帧 / 256 MB）。
 
 ### 2.4 关键技术方案
 
@@ -247,6 +247,8 @@ FrameShelf/
   6. **MediaInfo FFI**、**回收站**、**构建/发布流程**：最小编译调用通过；`scripts/build-libmpv.ps1` 构建出固定版本的 libmpv/FFmpeg；`scripts/build.ps1` 一键产出 `dist/FrameShelf/` 便携目录（主程序 + libmpv DLL + MediaInfo + 许可/声明文件），从干净环境直接运行验证；确认 MSVC 运行库依赖处理（静态 CRT 或随附 VC Runtime）；验证 `git pull` + 重新构建的更新路径与用户数据保留；`rune bundle` 作为可选打包能力记录结论。
   7. **Headless 测试能力**：`Runtime` 驱动点击/键盘、`--tree` / `--snap` 断言、生成截图；确定 UI 回归测试写法。
 - 产出：数据格式契约文档（schema / settings 字段清单）、`AppState` 与组件边界设计（初稿）、Rune API 使用约定（`key` 命名、`Live`/`Tracked`/`memo` 使用规范）、libmpv 配置基线与播放行为对照表、Spike 结论与备选方案。
+
+> **进度（2026-12-19）**：Rune 已固定到 `60cc4d6173295bc40ed772d48fe60587ee4b1669`（`.rune-pin.json`，该 revision 不需要 `[patch.crates-io]`；`native-file-dialog` feature 已在根 `Cargo.toml` 启用），根 workspace 的最小窗口与 headless 冒烟测试通过；`docs/REWRITE_CHECKLIST.md`、`docs/DATA_COMPATIBILITY.md`、`docs/RUNE_API_NOTES.md`、`docs/APP_STATE_DESIGN.md` 已产出；Spike 1–7 均有可行方案，demo 在 `spikes/`，结论记录在 `docs/spikes/`，状态一览见 `spikes/README.md`。未关闭项：libmpv 自建流水线因本机缺 MSYS2 MINGW64 工具链尚未实际构建（见 `third_party/BUILDING.md`）；各 spike 的需人工验证项（真实 IME 候选框、explorer 拖放、倍速听感、运行时 DPI、慢盘）列在各自结论文档。
 
 **退出门禁**：Spike 1–7 全部有明确可行方案（或备选已选定）；若 Rune 在关键项（视频嵌入、中文 IME、虚拟化网格、拖放时序）存在无法绕过的缺陷，先评估补丁/替代方案，再决定是否继续。
 

@@ -18,6 +18,8 @@ frameshelf-core = { path = "crates/frameshelf-core" }
 frameshelf-media = { path = "crates/frameshelf-media" }
 frameshelf-platform-win = { path = "crates/frameshelf-platform-win" }
 frameshelf-ui = { path = "crates/frameshelf-ui" }
+# native-file-dialog：Tx::open_file / open_folder 需要（Phase 0 drag-drop spike 验证），默认 features 不含。
+rune = { git = "https://github.com/anomalyco/rune", rev = "60cc4d6173295bc40ed772d48fe60587ee4b1669", features = ["native-file-dialog"] }
 
 [workspace.lints.cargo]
 # 脚手架阶段各 crate 依赖已按目标架构接好，待实现代码逐步使用。
