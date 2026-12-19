@@ -624,7 +624,8 @@ fn build_grid(s: &AppState, cols: usize, t: Theme, accent: Color, dark: bool) ->
                 s.set_items_per_row_anchored(next, tx);
                 true
             } else {
-                false
+                s.browse_wheel_scroll(&ev, tx);
+                true
             }
         })
         .child(row_list)

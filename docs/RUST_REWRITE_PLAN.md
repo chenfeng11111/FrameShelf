@@ -309,6 +309,8 @@ FrameShelf/
 
 **退出门禁**：`docs/ARCHITECTURE.md` 中记录的交互边界与历史修复点逐条回归通过。
 
+> **进度（2026-12-19）**：Phase 4 主体接线完成。`frameshelf-media::mpv` 已实现 libmpv 动态加载、固定基线选项（`gpu-next` / `d3d11` / `auto-safe`、关闭输入与 OSD、`audio-pitch-correction=yes`、约 3 秒缓存基线）、专用 `mpv_wait_event` 事件线程与 `mpv_observe_property`（`time-pos`/`duration`/`pause`/`eof-reached`/`core-idle`/`paused-for-cache`/`track-list`/`video-out-params`）、`END_FILE` 错误映射和幂等 `mpv_terminate_destroy`；`frameshelf-app` 通过 `frameshelf-ui` 的 `PlaybackBackend`/`PlaybackController` 接入 `NativeView` 容器、应用子 HWND 与真实 `MpvPlayer`；主预览与查重第二窗口各自持有播放器，支持播放/暂停/停止/精确 seek/倍速/音量/静音、播放占用租约、结束/出错释放、切换与关窗销毁第二播放器；所有文件操作（重命名/移动/移出/删除文件夹）前先停播。动图已用 Skia 显式 disposal 合成实现（300 帧 / 256 MB / 长边 2048、帧间隔 <20 ms 按 100 ms、循环次数、暂停/继续、切走释放），静态图补充 EXIF 方向校正、滚轮缩放、拖动平移与双击切换适应/原始尺寸。系统集成补齐：`on_placement` 窗口位置/尺寸/最大化持久化、单实例互斥与已有窗口激活、拖放延迟下一轮置顶激活后打开导入窗、定位文件夹与「移动到」初始行滚动请求、浏览区普通滚轮每格一行与触控板精确增量累积。`frameshelf-media` 31 个测试、`frameshelf-platform-win` 23 个测试与新增 `phase4_ui.rs` 7 个 headless 测试（真实播放后端用假实现验证状态机/第二播放器生命周期，动图/缩放/滚轮/窗口位置）全绿，clippy/fmt 通过。仍需人工回归（当前环境无法自动验证）：真实窗口内 libmpv 画面/音频、倍速保音调听感、多显示器 DPI/焦点/IME、Explorer 拖放与机械硬盘缓存延迟；WebP/AVIF 动图仍受 `skia-safe` 预编译解码器限制；10k+ 性能基准与打包发布留待 Phase 5。
+
 ### Phase 5 — 测试补齐、兼容性验证与发布（3–4 周）
 
 - 迁移剩余测试（目标：原测试迁移率 ≥ 90%，无法直接迁移的测试以 headless UI 测试 + 手工清单替代并记录原因）。

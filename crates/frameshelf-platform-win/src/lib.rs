@@ -12,9 +12,16 @@ pub mod natural_sort;
 pub mod recycle_bin;
 pub mod shell_open;
 pub mod shell_thumbnails;
+pub mod single_instance;
 pub mod window;
 
 pub use natural_sort::WindowsNameComparer;
 pub use recycle_bin::WindowsRecycleBin;
 pub use shell_open::{open_path, reveal_path};
 pub use shell_thumbnails::ShellThumbnailGenerator;
+pub use single_instance::{
+    SingleInstanceGuard, activate_existing_instance, find_window_by_title_prefix,
+};
+pub use window::{
+    ChildHostWindow, bring_to_front, client_size, is_window, parent_window, window_rect,
+};

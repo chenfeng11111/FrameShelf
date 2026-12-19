@@ -438,6 +438,8 @@ fn rating_tag_picker_and_rating_note_flow() {
         settings_store: Some(settings_service.clone()),
         name_comparer: Arc::new(PortableNaturalComparer),
         factory: state.app_services.factory.clone(),
+        playback_backend: None,
+        window_activator: None,
     };
     let mut rt = runtime_with(state);
     rt.click(&format!("card-{a_id}"));
@@ -1009,6 +1011,8 @@ fn settings_and_folders_order_persist_and_recent_libraries_update() {
         settings_store: Some(settings_service.clone()),
         name_comparer: Arc::new(PortableNaturalComparer),
         factory: state.app_services.factory.clone(),
+        playback_backend: None,
+        window_activator: None,
     };
     // Sort top-level folders manually and pin B to top.
     state.pin_folder_to_top(&FolderKey::library("B"));

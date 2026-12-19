@@ -8,7 +8,12 @@
 //! - [`SkiaThumbnailFingerprinter`]：解码缩略图并计算与旧版一致的 dHash 指纹。
 //!
 //! 各实现均满足 `Send + Sync`，可在后台线程并发调用；阻塞调用由调用方放到后台线程执行。
-//! 具体超时、取消与错误映射见各模块文档。`mpv` 模块仍是占位，留到 Phase 4。
+//! 具体超时、取消与错误映射见各模块文档。
+//!
+//! Phase 4 补齐：
+//! - [`mpv::MpvApi`] / [`mpv::MpvPlayer`]：libmpv 动态加载、基线选项、专用事件线程与属性观察；
+//! - [`image::decode_animated_rgba`]：GIF/APNG 等动图逐帧合成（300 帧 / 256 MB / 长边 2048）；
+//! - [`image::decode_image_rgba`]：静态图 EXIF 方向校正与线性缩放。
 
 pub mod ffmpeg;
 pub mod fingerprint;

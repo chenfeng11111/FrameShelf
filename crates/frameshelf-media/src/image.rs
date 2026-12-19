@@ -15,14 +15,15 @@ use std::path::Path;
 
 use frameshelf_core::traits::{ThumbnailGenerator, ThumbnailRequest};
 use frameshelf_core::{CancelToken, Result};
+use skia_safe::codec::codec_animation::DisposalMethod;
 use skia_safe::codec::codecs::Decoder;
 use skia_safe::codec::{
-    Codec, Result as CodecResult, SelectionPolicy, bmp_decoder, gif_decoder, ico_decoder,
-    jpeg_decoder, png_decoder, wbmp_decoder,
+    Codec, FrameInfo, NO_FRAME, Options as CodecOptions, Result as CodecResult, SelectionPolicy,
+    bmp_decoder, gif_decoder, ico_decoder, jpeg_decoder, png_decoder, wbmp_decoder,
 };
 use skia_safe::{
-    AlphaType, Color, ColorType, Data, EncodedImageFormat, FilterMode, Image, ImageInfo, Paint,
-    Rect, SamplingOptions, images, surfaces,
+    AlphaType, Color, ColorType, Data, EncodedImageFormat, EncodedOrigin, FilterMode, Image,
+    ImageInfo, MipmapMode, Paint, Rect, SamplingOptions, images, surfaces,
 };
 
 /// 缩略图方框边长（像素）。
@@ -95,7 +96,8 @@ pub struct DecodedRgba {
 }
 
 /// Decode an image file (or cached JPEG thumbnail) into straight-alpha RGBA,
-/// scaled down to fit `max_long_side` without upscaling.
+/// scaled down to fit `max_long_side` without upscaling. EXIF orientation is
+/// applied so the returned pixels are upright.
 pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba> {
     let bytes = std::fs::read(path).ok()?;
     if bytes.is_empty() || max_long_side == 0 {
@@ -104,6 +106,7 @@ pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba>
     let data = Data::new_with_owner(bytes);
     let decoders = image_decoders();
     let mut codec = Codec::from_data_with_decoders(data, &decoders)?;
+    let origin = codec.origin();
     let info = codec.info();
     let source_width = info.width();
     let source_height = info.height();
@@ -175,10 +178,343 @@ pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba>
     if !surface.read_pixels(&target_info, &mut rgba, row_bytes, (0, 0)) {
         return None;
     }
-    Some(DecodedRgba {
-        width: target_width as u32,
-        height: target_height as u32,
-        rgba,
+    unpremultiply(&mut rgba);
+    Some(apply_orientation(
+        &rgba,
+        target_width as usize,
+        target_height as usize,
+        origin,
+    ))
+}
+
+/// Limits and timing rules matching legacy `AnimatedImageLoader` /
+/// `AnimatedImage`.
+pub const MAX_ANIMATION_FRAMES: usize = 300;
+pub const ANIMATION_MEMORY_BUDGET: usize = 256 * 1024 * 1024;
+pub const MAX_ANIMATION_EDGE: usize = 2048;
+pub const MINIMUM_FRAME_MS: i32 = 20;
+pub const SHORT_FRAME_MS: i32 = 100;
+pub const MAXIMUM_FRAME_MS: i32 = 60_000;
+const BYTES_PER_PIXEL: usize = 4;
+const MINIMUM_SCALE: f64 = 0.02;
+
+/// A fully decoded animation: composite frames are upright, straight-alpha
+/// RGBA8, already scaled to honour the 300-frame / 256 MB / 2048-edge limits.
+#[derive(Debug, Clone)]
+pub struct DecodedAnimation {
+    pub width: u32,
+    pub height: u32,
+    pub frames: Vec<DecodedRgba>,
+    /// Normalized per-frame delay (ms).
+    pub durations_ms: Vec<u32>,
+    /// `None` means infinite; `Some(n)` is total play count (GIF repeat + 1).
+    pub play_count: Option<u32>,
+    pub cycle_ms: u64,
+    pub total_frames_on_disk: usize,
+    pub truncated: bool,
+}
+
+impl DecodedAnimation {
+    pub fn is_animated(&self) -> bool {
+        self.frames.len() > 1
+    }
+}
+
+pub fn normalize_frame_duration(ms: i32) -> i32 {
+    if ms < MINIMUM_FRAME_MS {
+        SHORT_FRAME_MS
+    } else {
+        ms.min(MAXIMUM_FRAME_MS)
+    }
+}
+
+/// Skia's premultiplied RGBA -> straight (unpremultiplied) RGBA, in place.
+fn unpremultiply(pixels: &mut [u8]) {
+    for px in pixels.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        if a == 0 {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+        } else if a < 255 {
+            for c in &mut px[..3] {
+                *c = (((u32::from(*c) * 255) + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+}
+
+/// Apply EXIF / Skia origin so the returned pixels are upright.
+pub fn apply_orientation(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    origin: EncodedOrigin,
+) -> DecodedRgba {
+    if origin == EncodedOrigin::TopLeft {
+        return DecodedRgba {
+            width: width as u32,
+            height: height as u32,
+            rgba: pixels.to_vec(),
+        };
+    }
+    let swaps = origin.swaps_width_height();
+    let (dst_w, dst_h) = if swaps {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let mut out = vec![0u8; dst_w * dst_h * 4];
+    for y in 0..height {
+        for x in 0..width {
+            let (xd, yd) = match origin {
+                EncodedOrigin::TopLeft => (x, y),
+                EncodedOrigin::TopRight => (width - 1 - x, y),
+                EncodedOrigin::BottomRight => (width - 1 - x, height - 1 - y),
+                EncodedOrigin::BottomLeft => (x, height - 1 - y),
+                EncodedOrigin::LeftTop => (y, x),
+                EncodedOrigin::RightTop => (height - 1 - y, x),
+                EncodedOrigin::RightBottom => (height - 1 - y, width - 1 - x),
+                EncodedOrigin::LeftBottom => (y, width - 1 - x),
+            };
+            let src = (y * width + x) * 4;
+            let dst = (yd * dst_w + xd) * 4;
+            out[dst..dst + 4].copy_from_slice(&pixels[src..src + 4]);
+        }
+    }
+    DecodedRgba {
+        width: dst_w as u32,
+        height: dst_h as u32,
+        rgba: out,
+    }
+}
+
+fn scale_premul(
+    pixels: &[u8],
+    src_w: usize,
+    src_h: usize,
+    dst_w: usize,
+    dst_h: usize,
+) -> Option<Vec<u8>> {
+    if src_w == dst_w && src_h == dst_h {
+        return Some(pixels.to_vec());
+    }
+    let src_info = ImageInfo::new(
+        (src_w as i32, src_h as i32),
+        ColorType::RGBA8888,
+        AlphaType::Premul,
+        None,
+    );
+    let image =
+        images::raster_from_data(&src_info, Data::new_with_owner(pixels.to_vec()), src_w * 4)?;
+    let dst_info = ImageInfo::new(
+        (dst_w as i32, dst_h as i32),
+        ColorType::RGBA8888,
+        AlphaType::Premul,
+        None,
+    );
+    let mut out = vec![0u8; dst_w * dst_h * 4];
+    {
+        let mut surface = surfaces::wrap_pixels(&dst_info, &mut out, None, None)?;
+        let canvas = surface.canvas();
+        canvas.clear(Color::TRANSPARENT);
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+        let sampling = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
+        canvas.draw_image_rect_with_sampling_options(
+            &image,
+            None,
+            Rect::from_wh(dst_w as f32, dst_h as f32),
+            sampling,
+            &paint,
+        );
+    }
+    Some(out)
+}
+
+fn animation_target_size(
+    width: usize,
+    height: usize,
+    max_edge: usize,
+    frame_count: usize,
+) -> (usize, usize, f64) {
+    let max_pixels = max_edge.clamp(1, MAX_ANIMATION_EDGE);
+    let mut scale = (max_pixels as f64 / width.max(height) as f64).min(1.0);
+    let budget_pixels = ANIMATION_MEMORY_BUDGET as f64 / BYTES_PER_PIXEL as f64;
+    loop {
+        let tw = ((width as f64 * scale).round() as usize).max(1);
+        let th = ((height as f64 * scale).round() as usize).max(1);
+        if scale > MINIMUM_SCALE && (tw as f64) * (th as f64) * (frame_count as f64) > budget_pixels
+        {
+            scale *= 0.75;
+        } else {
+            return (tw, th, scale);
+        }
+    }
+}
+
+fn clear_rect(buffer: &mut [u8], width: usize, height: usize, rect: (i32, i32, i32, i32)) {
+    let (l, t, r, b) = rect;
+    let x0 = l.clamp(0, width as i32) as usize;
+    let y0 = t.clamp(0, height as i32) as usize;
+    let x1 = r.clamp(0, width as i32) as usize;
+    let y1 = b.clamp(0, height as i32) as usize;
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    for y in y0..y1 {
+        let start = (y * width + x0) * 4;
+        let end = (y * width + x1) * 4;
+        buffer[start..end].fill(0);
+    }
+}
+
+fn rect_tuple(fi: &FrameInfo) -> (i32, i32, i32, i32) {
+    (fi.rect.left, fi.rect.top, fi.rect.right, fi.rect.bottom)
+}
+
+fn choose_prior_frame(i: usize, infos: &[FrameInfo]) -> Option<usize> {
+    if i == 0 {
+        return None;
+    }
+    let required = infos[i].required_frame;
+    let lower = if required == NO_FRAME {
+        0usize
+    } else if required < 0 {
+        return None;
+    } else {
+        required as usize
+    };
+    if lower >= i {
+        return None;
+    }
+    (lower..i)
+        .rev()
+        .find(|&j| infos[j].disposal_method != DisposalMethod::RestorePrevious)
+}
+
+/// Decode an animated image (GIF, animated PNG, etc. depending on the decoders
+/// available in Skia) using explicit disposal composition, matching legacy
+/// `AnimatedImageLoader`. Returns `None` when the file cannot be decoded or
+/// has no frames. The long edge is capped at 2048, frames at 300 and total
+/// decoded RGBA memory at 256 MiB.
+pub fn decode_animated_rgba(path: &Path, max_long_side: u32) -> Option<DecodedAnimation> {
+    if max_long_side == 0 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let data = Data::new_with_owner(bytes);
+    let decoders = image_decoders();
+    let mut codec = Codec::from_data_with_decoders(data, &decoders)?;
+    let origin = codec.origin();
+    let info = codec.info();
+    let src_w = info.width().max(0) as usize;
+    let src_h = info.height().max(0) as usize;
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+    let total_frames_on_disk = codec.get_frame_count();
+    if total_frames_on_disk == 0 {
+        return None;
+    }
+    let repetition_count = codec.get_repetition_count();
+    let all_infos: Vec<FrameInfo> = (0..total_frames_on_disk)
+        .filter_map(|index| codec.get_frame_info(index))
+        .collect();
+    let kept_frames = total_frames_on_disk
+        .min(all_infos.len())
+        .min(MAX_ANIMATION_FRAMES);
+    if kept_frames == 0 {
+        return None;
+    }
+    if kept_frames == 1 {
+        // Single-frame file: callers should use the static image path.
+        return None;
+    }
+    let truncated = kept_frames < total_frames_on_disk.min(all_infos.len());
+    let (target_w, target_h, _scale) =
+        animation_target_size(src_w, src_h, max_long_side as usize, kept_frames);
+    let play_count = repetition_count.map(|n| (n.saturating_add(1)).min(u32::MAX as usize) as u32);
+
+    let src_info = ImageInfo::new(
+        (src_w as i32, src_h as i32),
+        ColorType::RGBA8888,
+        AlphaType::Premul,
+        None,
+    );
+    let row_bytes = src_w * 4;
+    let mut canvas = vec![0u8; row_bytes * src_h];
+    let mut work = vec![0u8; row_bytes * src_h];
+    let mut restore_previous: Option<Vec<u8>> = None;
+    let mut frames = Vec::with_capacity(kept_frames);
+    let mut durations_ms = Vec::with_capacity(kept_frames);
+    let mut cycle_ms = 0u64;
+
+    for i in 0..kept_frames {
+        let fi = all_infos[i];
+        if i > 0 {
+            let prev = all_infos[i - 1];
+            match prev.disposal_method {
+                DisposalMethod::Keep => {}
+                DisposalMethod::RestoreBGColor => {
+                    clear_rect(&mut canvas, src_w, src_h, rect_tuple(&prev));
+                }
+                DisposalMethod::RestorePrevious => {
+                    if let Some(saved) = restore_previous.take() {
+                        canvas.copy_from_slice(&saved);
+                    } else {
+                        canvas.fill(0);
+                    }
+                }
+            }
+        }
+        if fi.disposal_method == DisposalMethod::RestorePrevious {
+            restore_previous = Some(canvas.clone());
+        } else {
+            restore_previous = None;
+        }
+        work.copy_from_slice(&canvas);
+        let prior = choose_prior_frame(i, &all_infos[..kept_frames]);
+        let options = CodecOptions {
+            frame_index: i,
+            prior_frame: prior,
+            ..CodecOptions::default()
+        };
+        let result = codec.get_pixels_with_options(&src_info, &mut work, row_bytes, Some(&options));
+        if !matches!(result, CodecResult::Success | CodecResult::IncompleteInput) {
+            return None;
+        }
+        std::mem::swap(&mut canvas, &mut work);
+
+        let mut scaled = if target_w == src_w && target_h == src_h {
+            canvas.clone()
+        } else {
+            scale_premul(&canvas, src_w, src_h, target_w, target_h)?
+        };
+        unpremultiply(&mut scaled);
+        let frame = apply_orientation(&scaled, target_w, target_h, origin);
+        frames.push(frame);
+
+        let duration = normalize_frame_duration(fi.duration);
+        if duration > 0 {
+            cycle_ms += duration as u64;
+        }
+        durations_ms.push(duration.max(0) as u32);
+    }
+
+    let first = frames.first()?;
+    Some(DecodedAnimation {
+        width: first.width,
+        height: first.height,
+        frames,
+        durations_ms,
+        play_count,
+        cycle_ms,
+        total_frames_on_disk,
+        truncated,
     })
 }
 
@@ -543,5 +879,103 @@ mod tests {
 
         assert!(matches!(result, Err(Error::Cancelled)));
         assert!(!destination.exists());
+    }
+
+    #[test]
+    fn orientation_transforms_pixels_and_dimensions() {
+        // 2x1 image: left red, right blue.
+        let pixels = vec![255, 0, 0, 255, 0, 0, 255, 255];
+        let upright = apply_orientation(&pixels, 2, 1, EncodedOrigin::TopLeft);
+        assert_eq!((upright.width, upright.height), (2, 1));
+        assert_eq!(upright.rgba, pixels);
+
+        // Rotate 90° clockwise (RightTop / EXIF 6): 1x2, top red, bottom blue.
+        let rotated = apply_orientation(&pixels, 2, 1, EncodedOrigin::RightTop);
+        assert_eq!((rotated.width, rotated.height), (1, 2));
+        assert_eq!(rotated.rgba, vec![255, 0, 0, 255, 0, 0, 255, 255]);
+
+        // Flip horizontally (TopRight / EXIF 2): 2x1, blue then red.
+        let flipped = apply_orientation(&pixels, 2, 1, EncodedOrigin::TopRight);
+        assert_eq!(flipped.rgba, vec![0, 0, 255, 255, 255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn frame_duration_normalization_matches_legacy() {
+        assert_eq!(normalize_frame_duration(0), 100);
+        assert_eq!(normalize_frame_duration(19), 100);
+        assert_eq!(normalize_frame_duration(20), 20);
+        assert_eq!(normalize_frame_duration(100), 100);
+        assert_eq!(normalize_frame_duration(70_000), 60_000);
+    }
+
+    fn test_ffmpeg() -> Option<std::ffi::OsString> {
+        if let Some(path) = std::env::var_os("FRAMESHELF_FFMPEG") {
+            return Some(path);
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let mut dir = exe.parent();
+            for _ in 0..6 {
+                let Some(current) = dir else { break };
+                let candidate = current
+                    .join("target")
+                    .join("tools")
+                    .join("ffmpeg")
+                    .join("bin")
+                    .join("ffmpeg.exe");
+                if candidate.is_file() {
+                    return Some(candidate.into_os_string());
+                }
+                dir = current.parent();
+            }
+        }
+        let ok = std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        ok.then(|| std::ffi::OsString::from("ffmpeg"))
+    }
+
+    #[test]
+    fn decodes_animated_gif_with_limits_when_ffmpeg_is_available() {
+        let Some(ffmpeg) = test_ffmpeg() else {
+            eprintln!("skipping animated GIF test: ffmpeg unavailable");
+            return;
+        };
+        let workspace = tempdir().unwrap();
+        let gif = workspace.path().join("anim.gif");
+        let status = std::process::Command::new(ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=5:duration=1",
+                "-vf",
+                "split[a][b];[a]palettegen[p];[b][p]paletteuse",
+            ])
+            .arg(&gif)
+            .status()
+            .expect("run ffmpeg");
+        if !status.success() || !gif.is_file() {
+            eprintln!("skipping animated GIF test: ffmpeg could not generate gif");
+            return;
+        }
+        let animation = decode_animated_rgba(&gif, 2048).expect("decode gif");
+        assert!(animation.frames.len() > 1, "expected multiple frames");
+        assert_eq!(animation.frames.len(), animation.durations_ms.len());
+        assert_eq!(animation.width, 64);
+        assert_eq!(animation.height, 48);
+        assert!(!animation.frames[0].rgba.is_empty());
+        assert!(animation.cycle_ms > 0);
+        assert!(animation.play_count.is_none());
+
+        // Long edge cap is honoured.
+        let small = decode_animated_rgba(&gif, 32).expect("decode scaled gif");
+        assert!(small.width.max(small.height) <= 32);
     }
 }

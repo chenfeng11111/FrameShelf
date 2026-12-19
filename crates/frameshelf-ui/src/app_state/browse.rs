@@ -7,7 +7,7 @@ use frameshelf_core::models::{
     MediaLocationKind, MediaQuery, MediaRecord, MediaSortField, Tag, TagMatchMode,
 };
 use frameshelf_core::rules::{browse_drop, media_formats, playback_rates};
-use rune::{Key, KeyEvent, PointerPress, PopupItem, PopupMenu, TextEdit, Tx};
+use rune::{Key, KeyEvent, PointerPress, PopupItem, PopupMenu, TextEdit, Tx, WheelEvent};
 
 use super::{
     AppState, BrowseItem, FolderKey, RatingFilter, RenameState, SEARCH_DEBOUNCE, ScrollTarget,
@@ -399,6 +399,43 @@ impl AppState {
         self.scroll_probe.y.set(target_y);
         self.settings.items_per_row = new_cols as i32;
         self.persist_settings();
+    }
+
+    /// Ordinary (non-Ctrl) wheel scrolling in the browse grid: one row per
+    /// wheel notch; precise trackpad deltas accumulate until a whole row.
+    pub fn browse_wheel_scroll(&mut self, ev: &WheelEvent, tx: &mut Tx) {
+        let cols = self.browse.items_per_row.max(1);
+        let pitch = crate::layout::card_metrics(self.layout_probe.center_width.get(), cols)
+            .row_pitch
+            .max(1.0);
+        let current = self.scroll_probe.y.get() as f32;
+        let max_y = self.scroll_probe.max_y.get().max(0.0) as f32;
+        let offset_delta = if let Some(ticks) = ev.ticks {
+            self.browse.wheel_accum = 0.0;
+            if ticks.abs() > f32::EPSILON {
+                -ticks * pitch
+            } else if ev.dy.abs() > f32::EPSILON {
+                -ev.dy.signum() * pitch
+            } else {
+                0.0
+            }
+        } else if ev.notch {
+            self.browse.wheel_accum = 0.0;
+            if ev.dy.abs() > f32::EPSILON {
+                -ev.dy.signum() * pitch
+            } else {
+                0.0
+            }
+        } else {
+            self.browse.wheel_accum += -ev.dy;
+            let rows = (self.browse.wheel_accum / pitch).trunc();
+            self.browse.wheel_accum -= rows * pitch;
+            rows * pitch
+        };
+        let target = (current + offset_delta).clamp(0.0, max_y);
+        self.scroll_probe.y.set(f64::from(target));
+        tx.scroll_to_instant("browse-grid-scroll", 0.0, target);
+        tx.instant();
     }
 
     pub fn set_items_per_row_anchored(&mut self, new_cols: usize, tx: &mut Tx) {
@@ -799,6 +836,8 @@ impl AppState {
         let library = services.library.clone();
         let backend = services.backend.clone();
         let tx_post = self.make_poster();
+        // Stop playback before renaming files so the player releases its handles.
+        self.stop_preview_internal();
         self.set_status(if is_batch {
             "正在批量重命名…"
         } else {
@@ -882,6 +921,7 @@ impl AppState {
         if records.is_empty() {
             return Ok(());
         }
+        self.stop_preview_internal();
         let cancel = CancelToken::new();
         let result = if is_batch {
             let result = frameshelf_core::services::organizer::rename_media_batch(

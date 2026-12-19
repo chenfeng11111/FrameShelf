@@ -13,6 +13,7 @@ use frameshelf_core::rules::duplicate_scan as duplicate_rules;
 use frameshelf_core::services::duplicate_scan::{self, ManualGroups};
 use rune::{Key, KeyEvent, SharedWindowSpec, Tx};
 
+use super::preview_detail::{ensure_preview_player, poll_preview_player, start_preview_file};
 use super::{
     AppState, DuplicateGroupState, DuplicateWindowState, FolderKey, MessageAction, PreviewState,
     UiMessage,
@@ -220,6 +221,7 @@ impl DuplicateWindowState {
     }
 
     pub fn sync_preview(&mut self) {
+        self.preview.stop_playback();
         let Some(id) = self.current_item else {
             self.preview.media_id = None;
             self.preview.reset_for_media();
@@ -231,19 +233,11 @@ impl DuplicateWindowState {
             self.preview.reset_for_media();
             return;
         };
-        let path = candidate
-            .record
-            .resolve_path("")
-            .to_string_lossy()
-            .into_owned();
-        let _ = path;
+        self.preview.reset_for_media();
         self.preview.media_id = Some(id);
         self.preview.stored_path = Some(candidate.record.stored_path.clone());
         self.preview.is_video = candidate.record.kind == MediaKind::Video;
-        self.preview.show_video = false;
-        self.preview.is_playing = false;
         self.preview.duration_ms = candidate.duration_ms;
-        self.preview.position_ms = 0;
         self.preview.is_seeking = false;
         self.preview.markers.clear();
         self.preview.marker_editing_enabled = false;
@@ -310,7 +304,9 @@ impl AppState {
         if let Some(cancel) = duplicate.cancel.take() {
             cancel.cancel();
         }
-        duplicate.preview.playback_lease = None;
+        // Destroy the second mpv instance and release its file handle before
+        // any pending remove/reveal action runs.
+        duplicate.preview.shutdown_player();
         self.settings.duplicate_preview_ratio = duplicate.preview_ratio.clamp(0.15, 0.75);
         self.persist_settings();
         self.duplicate_handle.handle = None;
@@ -356,6 +352,7 @@ impl AppState {
         duplicate.checked.clear();
         duplicate.selected_ids.clear();
         duplicate.current_item = None;
+        duplicate.preview.stop_playback();
         duplicate.preview.reset_for_media();
         let cancel = CancelToken::new();
         duplicate.cancel = Some(cancel.clone());
@@ -729,6 +726,141 @@ impl AppState {
         tx.close_window();
     }
 
+    pub fn duplicate_preview_play_pause(&mut self) {
+        let Some(services) = self.services() else {
+            return;
+        };
+        let playback_rate =
+            frameshelf_core::rules::playback_rates::normalize(self.settings.playback_rate);
+        let backend = self.app_services.playback_backend.clone();
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
+        let Some(id) = dup.current_item else {
+            return;
+        };
+        let Some(candidate) = dup.candidate(id).cloned() else {
+            return;
+        };
+        if candidate.record.kind != MediaKind::Video {
+            return;
+        }
+        let path = candidate.record.resolve_path(services.library.root_path());
+        if !path.is_file() {
+            dup.preview.message = Some("文件不存在。".to_string());
+            return;
+        }
+        if !dup.preview.show_video {
+            if dup.preview.playback_lease.is_none() {
+                dup.preview.playback_lease = services
+                    .playback
+                    .begin_playback(path.to_string_lossy().as_ref())
+                    .ok();
+            }
+            dup.preview.playback_rate = playback_rate;
+            dup.preview.show_video = true;
+            dup.preview.is_playing = true;
+            dup.preview.position_ms = 0;
+            dup.preview.file_loaded = false;
+            dup.preview.playback_started = false;
+            dup.preview.applied_playback_rate = Some(playback_rate);
+            dup.preview.message = None;
+            dup.preview.seek_live.snap(0.0);
+            dup.preview
+                .time_live
+                .set(frameshelf_core::rules::format::format_time(0));
+            if backend.is_some() {
+                if dup.preview.native_view.is_none() {
+                    dup.preview.native_view = Some(rune::NativeView::new());
+                }
+                match ensure_preview_player(&mut dup.preview, &backend) {
+                    Ok(_) => {
+                        if let Err(error) = start_preview_file(&mut dup.preview, &path) {
+                            dup.preview.message = Some(format!("无法播放：{error}"));
+                            dup.preview.show_video = false;
+                            dup.preview.is_playing = false;
+                            dup.preview.playback_lease = None;
+                        }
+                    }
+                    Err(error) if error.starts_with("pending") => {}
+                    Err(error) => {
+                        dup.preview.message = Some(format!("无法播放：{error}"));
+                        dup.preview.show_video = false;
+                        dup.preview.is_playing = false;
+                        dup.preview.playback_lease = None;
+                    }
+                }
+            }
+            if let Some(pending) = dup.preview.pending_seek_ms.take() {
+                let seconds = pending.max(0) as f64 / 1000.0;
+                if let Some(player) = &dup.preview.player
+                    && dup.preview.file_loaded
+                {
+                    let _ = player.seek_exact(seconds);
+                } else {
+                    dup.preview.pending_seek_ms = Some(pending);
+                }
+            }
+        } else {
+            let playing = !dup.preview.is_playing;
+            dup.preview.is_playing = playing;
+            if let Some(player) = &dup.preview.player {
+                let _ = player.set_paused(!playing);
+            }
+        }
+    }
+
+    pub fn duplicate_preview_stop(&mut self) {
+        if let Some(dup) = self.duplicate.as_mut() {
+            dup.preview.stop_playback();
+            dup.preview.message = None;
+        }
+    }
+
+    pub fn duplicate_preview_seek_relative(&mut self, delta_ms: i64) {
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
+        if !dup.preview.show_video {
+            return;
+        }
+        let duration = dup.preview.duration_ms.max(0);
+        let position = (dup.preview.position_ms + delta_ms).clamp(0, duration);
+        dup.preview.position_ms = position;
+        let fraction = if duration > 0 {
+            position as f32 / duration as f32
+        } else {
+            0.0
+        };
+        dup.preview.seek_live.snap(fraction.clamp(0.0, 1.0));
+        dup.preview
+            .time_live
+            .set(frameshelf_core::rules::format::format_time(position));
+        if let Some(player) = &dup.preview.player {
+            if dup.preview.file_loaded {
+                let _ = player.seek_exact(position.max(0) as f64 / 1000.0);
+                dup.preview.pending_seek_ms = None;
+            } else {
+                dup.preview.pending_seek_ms = Some(position);
+            }
+        }
+    }
+
+    pub(super) fn poll_duplicate_preview(&mut self, now: f64, wake: &mut Option<f64>) -> bool {
+        let Some(root) = self.library_root_path() else {
+            return false;
+        };
+        let backend = self.app_services.playback_backend.clone();
+        let Some(dup) = self.duplicate.as_mut() else {
+            return false;
+        };
+        let path = dup.current_item.and_then(|id| {
+            dup.candidate(id)
+                .map(|candidate| candidate.record.resolve_path(&root))
+        });
+        poll_preview_player(&mut dup.preview, &backend, now, path.as_deref(), wake)
+    }
+
     pub fn duplicate_open_external(&mut self, id: i64, tx: &mut Tx) {
         let Some(services) = self.services() else {
             return;
@@ -794,26 +926,24 @@ impl AppState {
                         }
                     }
                     Key::Left => {
-                        if duplicate.preview.show_video {
-                            let position = (duplicate.preview.position_ms - 5000).max(0);
-                            duplicate.preview.position_ms = position;
-                        }
+                        let _ = duplicate;
+                        self.duplicate_preview_seek_relative(-5000);
                     }
-                    Key::Right if duplicate.preview.show_video => {
-                        let duration = duplicate.preview.duration_ms.max(0);
-                        let position = (duplicate.preview.position_ms + 5000).min(duration);
-                        duplicate.preview.position_ms = position;
+                    Key::Right => {
+                        let _ = duplicate;
+                        self.duplicate_preview_seek_relative(5000);
                     }
                     _ => {}
                 }
                 true
             }
             Key::Text(t) if t == " " => {
-                if let Some(duplicate) = self.duplicate.as_mut()
-                    && duplicate.current_item.is_some()
+                if self
+                    .duplicate
+                    .as_ref()
+                    .is_some_and(|dup| dup.current_item.is_some())
                 {
-                    duplicate.preview.is_playing = !duplicate.preview.is_playing;
-                    duplicate.preview.show_video = true;
+                    self.duplicate_preview_play_pause();
                 }
                 true
             }

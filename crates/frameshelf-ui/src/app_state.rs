@@ -24,7 +24,7 @@ use frameshelf_core::rules::folder_tree::FolderNode;
 use rune::{Live, LiveText, TextEdit, Tx};
 
 use crate::layout;
-use crate::services::{AppServices, LibraryServices};
+use crate::services::{AppServices, LibraryServices, PlaybackController};
 use crate::thumbs::ThumbStore;
 
 pub mod browse;
@@ -56,6 +56,8 @@ pub struct LayoutProbe {
     pub dialog_size: Cell<(f32, f32)>,
     pub window_size: Cell<(f32, f32)>,
     pub duplicate_left_width: Cell<f32>,
+    /// Available image preview area (logical points), used for zoom/pan clamping.
+    pub preview_image_size: Cell<(f32, f32)>,
 }
 
 #[derive(Default)]
@@ -292,6 +294,8 @@ pub struct BrowseState {
     pub metadata_due: Option<f64>,
     pub metadata_generation: u64,
     pub metadata_loading: Option<i64>,
+    /// Accumulated precise (trackpad) wheel delta for one-row-per-notch scrolling.
+    pub wheel_accum: f32,
 }
 
 impl Default for BrowseState {
@@ -324,6 +328,130 @@ impl Default for BrowseState {
             metadata_due: None,
             metadata_generation: 0,
             metadata_loading: None,
+            wheel_accum: 0.0,
+        }
+    }
+}
+
+/// Playback state of an animated image (GIF / APNG).
+pub struct AnimationPlayback {
+    pub frames: Vec<rune::Pixels>,
+    pub durations_ms: Vec<u32>,
+    pub cycle_ms: u64,
+    /// Total play count (`None` = infinite).
+    pub play_count: Option<u32>,
+    pub frame_index: usize,
+    pub is_playing: bool,
+    pub finished: bool,
+    pub elapsed_ms: f64,
+    pub started_at: Option<f64>,
+}
+
+impl AnimationPlayback {
+    pub fn new(
+        frames: Vec<rune::Pixels>,
+        durations_ms: Vec<u32>,
+        cycle_ms: u64,
+        play_count: Option<u32>,
+    ) -> Self {
+        Self {
+            frames,
+            durations_ms,
+            cycle_ms: cycle_ms.max(1),
+            play_count,
+            frame_index: 0,
+            is_playing: true,
+            finished: false,
+            elapsed_ms: 0.0,
+            started_at: None,
+        }
+    }
+
+    pub fn current_pixels(&self) -> Option<&rune::Pixels> {
+        self.frames
+            .get(self.frame_index.min(self.frames.len().saturating_sub(1)))
+    }
+
+    fn elapsed_at(&self, now: f64) -> f64 {
+        let running = self
+            .started_at
+            .map(|started| (now - started).max(0.0) * 1000.0)
+            .unwrap_or(0.0);
+        self.elapsed_ms + running
+    }
+
+    fn frame_for_elapsed(&self, elapsed: f64) -> Option<usize> {
+        if let Some(play_count) = self.play_count {
+            let total = self.cycle_ms.saturating_mul(u64::from(play_count.max(1)));
+            if elapsed >= total as f64 {
+                return None;
+            }
+        }
+        let local = elapsed % self.cycle_ms as f64;
+        let mut acc = 0.0f64;
+        for (index, duration) in self.durations_ms.iter().enumerate() {
+            acc += f64::from(*duration);
+            if local < acc {
+                return Some(index);
+            }
+        }
+        Some(self.frames.len().saturating_sub(1))
+    }
+
+    /// Advance to the frame due at `now`; returns whether the visible frame
+    /// changed and the next wake delay in milliseconds.
+    pub fn tick(&mut self, now: f64) -> (bool, Option<f64>) {
+        if !self.is_playing || self.frames.is_empty() {
+            return (false, None);
+        }
+        if self.started_at.is_none() {
+            self.started_at = Some(now);
+        }
+        let elapsed = self.elapsed_at(now);
+        match self.frame_for_elapsed(elapsed) {
+            Some(index) => {
+                let changed = index != self.frame_index;
+                self.frame_index = index;
+                let elapsed_in_frame = elapsed % self.cycle_ms as f64;
+                let mut acc = 0.0f64;
+                let mut remaining = 100.0f64;
+                for (i, duration) in self.durations_ms.iter().enumerate() {
+                    let next = acc + f64::from(*duration);
+                    if elapsed_in_frame < next || i == self.durations_ms.len() - 1 {
+                        remaining = (next - elapsed_in_frame).max(5.0);
+                        break;
+                    }
+                    acc = next;
+                }
+                (changed, Some(remaining.min(1000.0)))
+            }
+            None => {
+                // Finite play count reached: stop on the last frame.
+                let changed = self.frame_index != self.frames.len().saturating_sub(1);
+                self.frame_index = self.frames.len().saturating_sub(1);
+                self.elapsed_ms = 0.0;
+                self.started_at = None;
+                self.is_playing = false;
+                self.finished = true;
+                (changed, None)
+            }
+        }
+    }
+
+    /// Pause or resume. `now` is the last poll clock value.
+    pub fn toggle(&mut self, now: f64) {
+        if self.is_playing {
+            self.elapsed_ms = self.elapsed_at(now);
+            self.started_at = None;
+            self.is_playing = false;
+        } else {
+            if self.finished {
+                self.finished = false;
+                self.elapsed_ms = 0.0;
+                self.frame_index = 0;
+            }
+            self.started_at = None;
+            self.is_playing = true;
         }
     }
 }
@@ -345,6 +473,7 @@ pub struct PreviewState {
     pub applied_playback_rate: Option<f64>,
     pub image: Option<rune::Pixels>,
     pub image_size: (u32, u32),
+    pub animation: Option<AnimationPlayback>,
     pub is_thumbnail: bool,
     pub is_loading: bool,
     pub message: Option<String>,
@@ -353,6 +482,15 @@ pub struct PreviewState {
     pub marker_editing_enabled: bool,
     pub marker_load_token: u64,
     pub playback_lease: Option<frameshelf_core::services::playback::PlaybackLease>,
+    /// libmpv player and its Rune NativeView slot. Field order is deliberate:
+    /// the player (which owns the mpv core and child HWND) must be destroyed
+    /// before the NativeView container slot is released.
+    pub player: Option<Arc<dyn PlaybackController>>,
+    pub native_view: Option<rune::NativeView>,
+    pub file_loaded: bool,
+    pub playback_started: bool,
+    /// Last poll clock value, used by pause/resume handlers.
+    pub last_now: f64,
     /// High-frequency values bound with Live/LiveText.
     pub zoom: Live<f32>,
     pub offset: Live<[f32; 2]>,
@@ -379,6 +517,7 @@ impl PreviewState {
             applied_playback_rate: None,
             image: None,
             image_size: (0, 0),
+            animation: None,
             is_thumbnail: false,
             is_loading: false,
             message: None,
@@ -387,6 +526,11 @@ impl PreviewState {
             marker_editing_enabled,
             marker_load_token: 0,
             playback_lease: None,
+            player: None,
+            native_view: None,
+            file_loaded: false,
+            playback_started: false,
+            last_now: 0.0,
             zoom: Live::new(1.0),
             offset: Live::new([0.0, 0.0]),
             seek_live: Live::new(0.0),
@@ -403,11 +547,14 @@ impl PreviewState {
         self.applied_playback_rate = None;
         self.image = None;
         self.image_size = (0, 0);
+        self.animation = None;
         self.is_thumbnail = false;
         self.is_loading = false;
         self.message = None;
         self.markers.clear();
         self.playback_lease = None;
+        self.file_loaded = false;
+        self.playback_started = false;
         self.zoom.snap(1.0);
         self.offset.snap([0.0, 0.0]);
         self.seek_live.snap(0.0);
@@ -420,8 +567,41 @@ impl PreviewState {
         self.position_ms = 0;
         self.pending_seek_ms = None;
         self.applied_playback_rate = None;
+        self.file_loaded = false;
+        self.playback_started = false;
         self.seek_live.snap(0.0);
         self.time_live.set("00:00");
+    }
+
+    /// Unload the current file (keeping the mpv handle/slot for reuse) and
+    /// release the playback lease.
+    pub fn stop_playback(&mut self) {
+        if let Some(player) = &self.player {
+            let _ = player.stop();
+        }
+        self.playback_lease = None;
+        self.reset_playback_visuals();
+    }
+
+    /// Tear down the player and release its child HWND + NativeView slot.
+    pub fn shutdown_player(&mut self) {
+        if let Some(player) = self.player.take() {
+            player.destroy();
+        }
+        // Drop the slot after the player has destroyed the child HWND.
+        self.native_view = None;
+        self.playback_lease = None;
+        self.file_loaded = false;
+        self.playback_started = false;
+    }
+
+    /// Pixels currently shown in the preview image area.
+    pub fn display_pixels(&self) -> Option<&rune::Pixels> {
+        if let Some(animation) = &self.animation {
+            animation.current_pixels()
+        } else {
+            self.image.as_ref()
+        }
     }
 }
 
@@ -627,6 +807,9 @@ pub struct MoveToDialogState {
     pub selected: Option<FolderKey>,
     pub media_ids: Vec<i64>,
     pub error_text: Option<String>,
+    /// Set when the dialog opens; the poll hook scrolls the initial source
+    /// folder row into view once.
+    pub scroll_pending: bool,
 }
 
 pub struct TagPickerDialogState {
@@ -973,6 +1156,35 @@ impl AppState {
         self.persist_layout();
     }
 
+    /// Update in-memory window geometry from Rune's native placement report.
+    /// Persistence happens on close/Drop via [`Self::save_layout_snapshot`].
+    pub fn apply_window_placement(&mut self, placement: rune::WindowPlacement) {
+        let scale = if placement.scale.is_finite() && placement.scale > 0.0 {
+            placement.scale
+        } else {
+            1.0
+        };
+        if let Some(((ox, oy), (ow, oh))) = placement.work_area {
+            self.layout.work_area = ((ow as f64 / scale) as f32, (oh as f64 / scale) as f32);
+            let _ = ox;
+            let _ = oy;
+        }
+        let ((px, py), (pw, ph)) = if placement.maximized || placement.minimized {
+            placement
+                .restore
+                .unwrap_or((placement.position, placement.content_size))
+        } else {
+            (placement.position, placement.content_size)
+        };
+        if pw > 0 && ph > 0 && pw <= 100_000 && ph <= 100_000 {
+            self.settings.window_width = (f64::from(pw) / scale).max(1.0);
+            self.settings.window_height = (f64::from(ph) / scale).max(1.0);
+            self.settings.window_left = Some(f64::from(px) / scale);
+            self.settings.window_top = Some(f64::from(py) / scale);
+        }
+        self.settings.window_maximized = placement.maximized;
+    }
+
     pub fn visible_items(&self) -> &[BrowseItem] {
         &self.browse.items
     }
@@ -1013,6 +1225,42 @@ impl AppState {
         }
         let mut next_wake: Option<f64> = None;
 
+        // Requested tree reveal: scroll the header row just enough to be visible.
+        if let Some(key) = self.folder_tree.reveal_request.take() {
+            tx.scroll_into_view(crate::views::left::folder_node_key(&key));
+            changed = true;
+        }
+        // "Move to" dialog: scroll the initially selected source folder row into view.
+        if let Some(DialogState::MoveTo(state)) = self.dialog.as_mut()
+            && state.scroll_pending
+        {
+            state.scroll_pending = false;
+            if let Some(key) = state.selected.clone() {
+                let node_key = if key.location_kind.is_none()
+                    || (key.location_kind == Some(MediaLocationKind::Library)
+                        && key.folder.as_deref() == Some(""))
+                {
+                    "move-node-root".to_string()
+                } else {
+                    format!(
+                        "move-node-{}",
+                        crate::views::left::encode_key_part(&format!(
+                            "{:?}-{}",
+                            key.location_kind,
+                            key.folder.as_deref().unwrap_or("")
+                        ))
+                    )
+                };
+                tx.scroll_into_view(node_key);
+                changed = true;
+            }
+        }
+
+        // Playback events / observed properties and animated-image clocks.
+        if self.poll_preview_ui(now, &mut next_wake) {
+            changed = true;
+        }
+
         let consider = |due: f64, next_wake: &mut Option<f64>| match next_wake {
             Some(current) if *current <= due => {}
             _ => *next_wake = Some(due),
@@ -1035,6 +1283,11 @@ impl AppState {
                 self.browse.drop_due_at = None;
                 let sources = std::mem::take(&mut self.browse.pending_drop_sources);
                 if !sources.is_empty() && self.has_library() {
+                    // Bring the main window to the front in the turn after the
+                    // drop event returned, then open the import dialog.
+                    if let Some(activator) = self.app_services.window_activator.clone() {
+                        activator.bring_to_front();
+                    }
                     self.open_import_dialog(sources);
                     changed = true;
                 }
@@ -1070,6 +1323,12 @@ impl Drop for AppState {
     fn drop(&mut self) {
         if let Some(cancel) = self.duplicate.as_mut().and_then(|dup| dup.cancel.take()) {
             cancel.cancel();
+        }
+        // Destroy mpv cores and release file handles before the window/NativeView
+        // containers go away.
+        self.preview.shutdown_player();
+        if let Some(duplicate) = self.duplicate.as_mut() {
+            duplicate.preview.shutdown_player();
         }
         let (left, right) =
             layout::normalize_columns(self.layout.left_ratio, self.layout.right_ratio);

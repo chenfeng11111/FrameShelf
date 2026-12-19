@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use frameshelf_core::models::AppSettings;
 use frameshelf_core::rules::window_size;
@@ -15,17 +15,167 @@ use frameshelf_core::services::playback::MediaPlaybackCoordinator;
 use frameshelf_core::services::settings::AppSettingsService;
 use frameshelf_core::services::thumbnails::ThumbnailService;
 use frameshelf_core::traits::ThumbnailProvider;
-use frameshelf_media::image::decode_image_rgba;
+use frameshelf_media::image::{decode_animated_rgba, decode_image_rgba};
+use frameshelf_media::mpv::{MpvApi, MpvPlayer, PlayerEvent as MediaPlayerEvent, PlayerState};
 use frameshelf_media::{
     FfmpegThumbnailGenerator, MediaInfoReader, SkiaImageThumbnailGenerator,
     SkiaThumbnailFingerprinter,
 };
-use frameshelf_platform_win::{ShellThumbnailGenerator, WindowsNameComparer, WindowsRecycleBin};
+use frameshelf_platform_win::{
+    ChildHostWindow, ShellThumbnailGenerator, WindowsNameComparer, WindowsRecycleBin,
+    bring_to_front,
+};
 use frameshelf_ui::app_state::AppState;
 use frameshelf_ui::services::{
-    AppServices, ImageBitmapLoader, LibraryFactory, LibraryServices, ThumbnailBitmapLoader,
+    AnimatedBitmap, AppServices, ImageBitmapLoader, LibraryFactory, LibraryServices,
+    PlaybackBackend, PlaybackController, PlayerEvent, PlayerSnapshot, ThumbnailBitmapLoader,
+    WindowActivator,
 };
 use frameshelf_ui::thumbs::RgbaBitmap;
+use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+struct AppPlaybackBackend {
+    api: Result<Arc<MpvApi>, String>,
+}
+
+struct AppMpvController {
+    // Drop order: mpv core/child HWND must be released before the host slot.
+    player: Mutex<Option<MpvPlayer>>,
+    host: Mutex<Option<ChildHostWindow>>,
+}
+
+impl AppMpvController {
+    fn with_player<T>(&self, f: impl FnOnce(&MpvPlayer) -> Result<T, String>) -> Result<T, String> {
+        let guard = self
+            .player
+            .lock()
+            .map_err(|_| "播放器句柄锁异常".to_string())?;
+        let Some(player) = guard.as_ref() else {
+            return Err("播放器已销毁".to_string());
+        };
+        f(player)
+    }
+}
+
+impl PlaybackController for AppMpvController {
+    fn load(&self, path: &Path) -> Result<(), String> {
+        self.with_player(|player| player.loadfile(&path.to_string_lossy()))
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        self.with_player(|player| player.stop())
+    }
+
+    fn set_paused(&self, paused: bool) -> Result<(), String> {
+        self.with_player(|player| player.set_paused(paused))
+    }
+
+    fn seek_exact(&self, seconds: f64) -> Result<(), String> {
+        self.with_player(|player| player.seek_exact(seconds))
+    }
+
+    fn set_speed(&self, speed: f64) -> Result<(), String> {
+        self.with_player(|player| player.set_speed(speed))
+    }
+
+    fn set_volume(&self, volume: i32) -> Result<(), String> {
+        self.with_player(|player| player.set_volume(volume))
+    }
+
+    fn set_mute(&self, muted: bool) -> Result<(), String> {
+        self.with_player(|player| player.set_mute(muted))
+    }
+
+    fn snapshot(&self) -> PlayerSnapshot {
+        let state = self
+            .with_player(|player| Ok(player.snapshot()))
+            .unwrap_or_else(|_| PlayerState::default());
+        PlayerSnapshot {
+            time_pos: state.time_pos,
+            duration: state.duration,
+            paused: state.paused,
+            eof_reached: state.eof_reached,
+            core_idle: state.core_idle,
+            paused_for_cache: state.paused_for_cache,
+            loaded: state.loaded,
+            error: state.error,
+        }
+    }
+
+    fn take_events(&self) -> Vec<PlayerEvent> {
+        let events = self
+            .with_player(|player| Ok(player.take_events()))
+            .unwrap_or_default();
+        events
+            .into_iter()
+            .map(|event| match event {
+                MediaPlayerEvent::FileLoaded => PlayerEvent::FileLoaded,
+                MediaPlayerEvent::EndFile { reason, eof, error } => {
+                    PlayerEvent::EndFile { reason, eof, error }
+                }
+                MediaPlayerEvent::Shutdown => PlayerEvent::Shutdown,
+            })
+            .collect()
+    }
+
+    fn destroy(&self) {
+        // Destroy mpv (blocking terminate_destroy) first, then the child HWND.
+        if let Ok(mut guard) = self.player.lock()
+            && let Some(player) = guard.take()
+        {
+            player.destroy();
+            drop(player);
+        }
+        if let Ok(mut guard) = self.host.lock() {
+            guard.take();
+        }
+    }
+}
+
+impl Drop for AppMpvController {
+    fn drop(&mut self) {
+        self.destroy();
+    }
+}
+
+impl PlaybackBackend for AppPlaybackBackend {
+    fn create_player(
+        &self,
+        native_view: &rune::NativeView,
+    ) -> Result<Arc<dyn PlaybackController>, String> {
+        let api = self.api.as_ref().map_err(|e| e.clone())?;
+        if !native_view.in_window() {
+            return Err("pending: NativeView container not attached".to_string());
+        }
+        let handle = native_view
+            .window_handle()
+            .map_err(|error| format!("pending: NativeView handle unavailable: {error}"))?;
+        let parent = match handle.as_raw() {
+            RawWindowHandle::Win32(win32) => win32.hwnd.get(),
+            _ => return Err("不支持的原生窗口类型".to_string()),
+        };
+        let host = ChildHostWindow::new(parent)?;
+        let player = MpvPlayer::new(api.clone(), host.hwnd())?;
+        Ok(Arc::new(AppMpvController {
+            player: Mutex::new(Some(player)),
+            host: Mutex::new(Some(host)),
+        }))
+    }
+}
+
+struct AppWindowActivator {
+    hwnd: Arc<Mutex<Option<isize>>>,
+}
+
+impl WindowActivator for AppWindowActivator {
+    fn bring_to_front(&self) {
+        if let Ok(guard) = self.hwnd.lock()
+            && let Some(hwnd) = *guard
+        {
+            bring_to_front(hwnd);
+        }
+    }
+}
 
 struct AppThumbnailLoader;
 
@@ -47,6 +197,29 @@ impl ImageBitmapLoader for AppImageLoader {
             width: image.width,
             height: image.height,
             rgba: image.rgba,
+        })
+    }
+
+    fn load_animation(&self, path: &Path, max_long_side: u32) -> Option<AnimatedBitmap> {
+        let animation = decode_animated_rgba(path, max_long_side)?;
+        if animation.frames.len() <= 1 {
+            return None;
+        }
+        Some(AnimatedBitmap {
+            width: animation.width,
+            height: animation.height,
+            frames: animation
+                .frames
+                .into_iter()
+                .map(|frame| RgbaBitmap {
+                    width: frame.width,
+                    height: frame.height,
+                    rgba: frame.rgba,
+                })
+                .collect(),
+            durations_ms: animation.durations_ms,
+            play_count: animation.play_count,
+            cycle_ms: animation.cycle_ms,
         })
     }
 }
@@ -121,7 +294,30 @@ fn parse_library_arg(args: &[String]) -> Option<String> {
     None
 }
 
+fn on_placement(
+    state: &mut AppState,
+    placement: rune::WindowPlacement,
+    _tx: &mut rune::Tx,
+) -> bool {
+    state.apply_window_placement(placement);
+    false
+}
+
 fn main() {
+    // Single instance: activate the existing window and exit if already running.
+    let _single_instance =
+        match frameshelf_platform_win::single_instance::acquire("Local\\FrameShelf.SingleInstance")
+        {
+            Ok(Some(guard)) => Some(guard),
+            Ok(None) => {
+                frameshelf_platform_win::single_instance::activate_existing_instance("FrameShelf");
+                return;
+            }
+            Err(error) => {
+                eprintln!("FrameShelf: single-instance guard unavailable: {error}");
+                None
+            }
+        };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let settings_service = AppSettingsService::default_path()
         .and_then(|path| AppSettingsService::new(path).ok())
@@ -131,10 +327,19 @@ fn main() {
         .map(|service| service.load())
         .unwrap_or_default();
 
+    let mpv_api = MpvApi::load_default().map(Arc::new);
+    if let Err(error) = &mpv_api {
+        eprintln!("FrameShelf: libmpv unavailable: {error}");
+    }
+    let main_hwnd = Arc::new(Mutex::new(None::<isize>));
     let services = AppServices {
         settings_store: settings_service,
         name_comparer: Arc::new(WindowsNameComparer),
         factory: Some(Arc::new(AppLibraryFactory)),
+        playback_backend: Some(Arc::new(AppPlaybackBackend { api: mpv_api })),
+        window_activator: Some(Arc::new(AppWindowActivator {
+            hwnd: Arc::clone(&main_hwnd),
+        })),
     };
     let mut state = AppState::new(settings.clone(), services);
 
@@ -165,7 +370,28 @@ fn main() {
     .unwrap_or((1320.0, 840.0));
 
     let spec = frameshelf_ui::app_spec("FrameShelf", width, AppState::default, Some(min_size));
-    spec.with_state(state).run();
+    let hwnd_slot = Arc::clone(&main_hwnd);
+    let mut app = spec
+        .with_state(state)
+        .on_window(move |window| {
+            let _ = window.with_raw_handle(|handle| {
+                if let RawWindowHandle::Win32(win32) = handle.as_raw()
+                    && let Ok(mut guard) = hwnd_slot.lock()
+                    && guard.is_none()
+                {
+                    *guard = Some(win32.hwnd.get());
+                }
+            });
+        })
+        .on_placement(on_placement)
+        .on_close(|state, _tx| {
+            state.save_layout_snapshot();
+        })
+        .maximized(settings.window_maximized);
+    if let (Some(left), Some(top)) = (settings.window_left, settings.window_top) {
+        app = app.logical_position((left, top));
+    }
+    app.run();
 }
 
 #[allow(dead_code)]

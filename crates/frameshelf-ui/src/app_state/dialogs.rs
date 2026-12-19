@@ -547,6 +547,7 @@ impl AppState {
             selected: Some(source_key),
             media_ids: library_records.iter().map(|r| r.id).collect(),
             error_text: None,
+            scroll_pending: true,
         }));
     }
 
@@ -580,6 +581,8 @@ impl AppState {
         let Some(services) = self.services() else {
             return;
         };
+        // Stop playback before moving files so the player releases its handles.
+        self.stop_preview_internal();
         let records: Vec<MediaRecord> = self
             .browse
             .items
@@ -848,6 +851,7 @@ impl AppState {
                 let folder = folder.clone();
                 let new_name = text.clone();
                 self.dialog = None;
+                self.stop_preview_internal();
                 self.spawn_task("frameshelf-rename-folder", move || {
                     let cancel = CancelToken::new();
                     let result = frameshelf_core::services::organizer::rename_folder(
@@ -890,6 +894,7 @@ impl AppState {
                     .map(|item| item.record.clone())
                     .collect();
                 self.dialog = None;
+                self.stop_preview_internal();
                 self.spawn_task("frameshelf-rename-media", move || {
                     let cancel = CancelToken::new();
                     let result = if is_batch {
@@ -1111,6 +1116,8 @@ impl AppState {
         };
         let library = services.library.clone();
         let backend = services.backend.clone();
+        // Stop playback before deleting a folder so open media handles are released.
+        self.stop_preview_internal();
         self.progress.operation = Some(super::StatusProgress::indeterminate("正在删除文件夹…"));
         let tx = self.make_poster();
         self.spawn_task("frameshelf-delete-folder", move || {
@@ -1157,6 +1164,8 @@ impl AppState {
         }
         let library = services.library.clone();
         let backend = services.backend.clone();
+        // Stop playback before moving files to the recycle bin.
+        self.stop_preview_internal();
         self.progress.operation = Some(super::StatusProgress::determined(
             "正在移出",
             0,

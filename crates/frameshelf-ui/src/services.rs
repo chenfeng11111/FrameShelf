@@ -22,9 +22,78 @@ pub trait ThumbnailBitmapLoader: Send + Sync {
     fn load_thumbnail(&self, thumbnail_path: &Path) -> Option<RgbaBitmap>;
 }
 
+/// A decoded animation delivered to the UI layer.
+pub struct AnimatedBitmap {
+    pub width: u32,
+    pub height: u32,
+    pub frames: Vec<RgbaBitmap>,
+    pub durations_ms: Vec<u32>,
+    pub play_count: Option<u32>,
+    pub cycle_ms: u64,
+}
+
 /// Decodes an original image file to RGBA (downscaled, EXIF-oriented).
 pub trait ImageBitmapLoader: Send + Sync {
     fn load_image(&self, path: &Path, max_long_side: u32) -> Option<RgbaBitmap>;
+
+    /// Decode an animated image (GIF, APNG, ...). Returning `None` falls back
+    /// to the static image path; single-frame results should return `None`.
+    fn load_animation(&self, _path: &Path, _max_long_side: u32) -> Option<AnimatedBitmap> {
+        None
+    }
+}
+
+/// Snapshot of libmpv observed properties consumed by the UI poll loop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlayerSnapshot {
+    pub time_pos: Option<f64>,
+    pub duration: Option<f64>,
+    pub paused: Option<bool>,
+    pub eof_reached: Option<bool>,
+    pub core_idle: Option<bool>,
+    pub paused_for_cache: Option<bool>,
+    pub loaded: bool,
+    pub error: Option<String>,
+}
+
+/// Asynchronous player events drained by the UI poll loop.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerEvent {
+    FileLoaded,
+    EndFile {
+        reason: i32,
+        eof: bool,
+        error: Option<String>,
+    },
+    Shutdown,
+}
+
+/// A single player instance (main preview or duplicate window preview).
+pub trait PlaybackController: Send + Sync {
+    fn load(&self, path: &Path) -> Result<(), String>;
+    fn stop(&self) -> Result<(), String>;
+    fn set_paused(&self, paused: bool) -> Result<(), String>;
+    fn seek_exact(&self, seconds: f64) -> Result<(), String>;
+    fn set_speed(&self, speed: f64) -> Result<(), String>;
+    fn set_volume(&self, volume: i32) -> Result<(), String>;
+    fn set_mute(&self, muted: bool) -> Result<(), String>;
+    fn snapshot(&self) -> PlayerSnapshot;
+    fn take_events(&self) -> Vec<PlayerEvent>;
+    fn destroy(&self);
+}
+
+/// Creates players bound to a Rune `NativeView` slot (implemented on Windows
+/// by `frameshelf-app` using `frameshelf-media` + `frameshelf-platform-win`).
+pub trait PlaybackBackend: Send + Sync {
+    fn create_player(
+        &self,
+        native_view: &rune::NativeView,
+    ) -> Result<Arc<dyn PlaybackController>, String>;
+}
+
+/// Brings the main application window to the foreground after drag/drop.
+pub trait WindowActivator: Send + Sync {
+    fn bring_to_front(&self);
 }
 
 /// Per-library shared services and the current library handle.
@@ -100,6 +169,8 @@ pub struct AppServices {
     pub settings_store: Option<Arc<AppSettingsService>>,
     pub name_comparer: Arc<dyn NameComparer>,
     pub factory: Option<Arc<dyn LibraryFactory>>,
+    pub playback_backend: Option<Arc<dyn PlaybackBackend>>,
+    pub window_activator: Option<Arc<dyn WindowActivator>>,
 }
 
 impl Default for AppServices {
@@ -108,6 +179,8 @@ impl Default for AppServices {
             settings_store: None,
             name_comparer: Arc::new(PortableNaturalComparer),
             factory: Some(Arc::new(CoreLibraryFactory)),
+            playback_backend: None,
+            window_activator: None,
         }
     }
 }

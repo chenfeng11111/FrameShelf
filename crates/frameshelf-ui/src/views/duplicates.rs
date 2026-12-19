@@ -713,9 +713,21 @@ fn build_preview_pane(
     let id = candidate.record.id;
 
     if dup.preview.show_video {
-        pane = pane.child(
+        pane = pane.child(if let Some(slot) = dup.preview.native_view.as_ref() {
+            el().key("preview-native-view")
+                .role("region")
+                .label("视频画面")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .radius(radius::SM)
+                .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
+                .native_view(slot)
+        } else {
             col()
                 .key("preview-native-view")
+                .role("region")
+                .label("视频画面")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -724,12 +736,7 @@ fn build_preview_pane(
                 .radius(radius::SM)
                 .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
                 .child(text("视频画面").font(type_::TITLE).color(Color::WHITE))
-                .child(
-                    text("（libmpv 嵌入在 Phase 4 接入）")
-                        .font(type_::LABEL)
-                        .color(t.text_secondary),
-                ),
-        );
+        });
     } else if let Some(pixels) = s.thumbs.get(id) {
         pane = pane.child(
             el().key("preview-cover")
@@ -770,16 +777,7 @@ fn build_preview_pane(
         t,
         accent,
     )
-    .on_press(|s: &mut AppState, _tx: &mut Tx| {
-        if let Some(dup) = s.duplicate.as_mut() {
-            if !dup.preview.show_video {
-                dup.preview.show_video = true;
-                dup.preview.is_playing = true;
-            } else {
-                dup.preview.is_playing = !dup.preview.is_playing;
-            }
-        }
-    });
+    .on_press(|s: &mut AppState, _tx: &mut Tx| s.duplicate_preview_play_pause());
     let stop_button = components::button(
         "stop-button",
         "停止播放",
@@ -789,19 +787,13 @@ fn build_preview_pane(
         t,
         accent,
     )
-    .on_press(|s: &mut AppState, _tx: &mut Tx| {
-        if let Some(dup) = s.duplicate.as_mut() {
-            dup.preview.show_video = false;
-            dup.preview.is_playing = false;
-            dup.preview.position_ms = 0;
-        }
-    });
+    .on_press(|s: &mut AppState, _tx: &mut Tx| s.duplicate_preview_stop());
     let time_text = format!(
         "{} / {}",
         format_rules::format_time(dup.preview.position_ms),
         format_rules::format_time(dup.preview.duration_ms)
     );
-    pane.child(
+    let final_pane = pane.child(
         col()
             .key("dup-preview-controls")
             .w_full()
@@ -826,5 +818,16 @@ fn build_preview_pane(
                     .color(t.text_secondary)
                     .wrap(),
             ),
-    )
+    );
+    if let Some(message) = &dup.preview.message {
+        final_pane.child(
+            text(message.clone())
+                .key("dup-preview-message")
+                .font(type_::LABEL)
+                .color(crate::theme::danger(dark))
+                .wrap(),
+        )
+    } else {
+        final_pane
+    }
 }

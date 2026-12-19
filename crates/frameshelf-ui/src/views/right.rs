@@ -2,11 +2,12 @@
 
 use frameshelf_core::rules::{format as format_rules, playback_rates};
 use rune::tok::{Theme, radius, type_};
-use rune::{Color, Cursor, El, KeyEvent, PopupMenu, SurfaceFit, Tx, col, el, row, text};
+use rune::{
+    Color, Cursor, Drag, El, KeyEvent, Phase, PopupMenu, SurfaceFit, Tx, col, el, row, text,
+};
 
-use crate::app_state::{AppState, FolderKey};
+use crate::app_state::AppState;
 use crate::components;
-use crate::views::left::folder_node_key;
 
 #[allow(clippy::too_many_arguments)]
 pub fn build_right_column(
@@ -26,12 +27,19 @@ pub fn build_right_column(
         .w(width)
         .h_full()
         .min_h(0.0)
-        .child(build_preview(s, top_height, t, accent, dark))
+        .child(build_preview(s, width, top_height, t, accent, dark))
         .child(splitter)
         .child(build_detail(s, bottom_height, t, accent, dark))
 }
 
-fn build_preview(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) -> El {
+fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color, dark: bool) -> El {
+    // Approximate the image area available below the title/controls for
+    // zoom/pan clamping (clamped to a sensible minimum).
+    let image_area = (
+        (width - 20.0).max(40.0),
+        (height - if s.preview.is_video { 120.0 } else { 48.0 }).max(40.0),
+    );
+    s.layout_probe.preview_image_size.set(image_area);
     let item = s.primary_item();
     let title = item
         .map(|item| item.record.file_name.clone())
@@ -92,6 +100,31 @@ fn build_preview(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool)
     .h(24.0)
     .on_press(|s: &mut AppState, _tx: &mut Tx| s.request_add_marker());
 
+    let animation_button = s.preview.animation.as_ref().map(|animation| {
+        components::button(
+            "animation-toggle",
+            if animation.is_playing {
+                "暂停动图"
+            } else {
+                "播放动图"
+            },
+            if animation.is_playing {
+                "暂停动图"
+            } else {
+                "播放动图"
+            },
+            false,
+            true,
+            t,
+            accent,
+        )
+        .h(24.0)
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.preview_toggle_animation();
+            tx.live_only();
+        })
+    });
+
     let mut panel = components::panel("pane-preview", "预览", t)
         .w_full()
         .h(height)
@@ -113,6 +146,7 @@ fn build_preview(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool)
                         .truncate()
                         .grow(1.0),
                 )
+                .children(animation_button)
                 .child(speed_combo)
                 .child(add_marker),
         );
@@ -148,9 +182,21 @@ fn build_preview(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool)
 
     if is_video {
         if s.preview.show_video {
-            content = content.child(
+            content = content.child(if let Some(slot) = s.preview.native_view.as_ref() {
+                el().key("preview-native-view")
+                    .role("region")
+                    .label("视频画面")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .radius(radius::SM)
+                    .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
+                    .native_view(slot)
+            } else {
                 col()
                     .key("preview-native-view")
+                    .role("region")
+                    .label("视频画面")
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
@@ -159,12 +205,7 @@ fn build_preview(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool)
                     .radius(radius::SM)
                     .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
                     .child(text("视频画面").font(type_::TITLE).color(Color::WHITE))
-                    .child(
-                        text("（libmpv 嵌入在 Phase 4 接入）")
-                            .font(type_::LABEL)
-                            .color(t.text_secondary),
-                    ),
-            );
+            });
         } else if s.preview.is_missing {
             content = content.child(
                 col()
@@ -222,14 +263,8 @@ fn build_preview(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool)
                 .center()
                 .child(text("加载中…").font(type_::BODY).color(t.text_secondary)),
         );
-    } else if let Some(pixels) = &s.preview.image {
-        content = content.child(
-            el().key("preview-image")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .pixels_fit(pixels, SurfaceFit::Fit),
-        );
+    } else if let Some(pixels) = s.preview.display_pixels() {
+        content = content.child(build_image_surface(s, pixels, t, dark));
     } else {
         content = content.child(
             col()
@@ -250,6 +285,57 @@ fn build_preview(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool)
     }
     panel = panel.child(content);
     panel
+}
+
+fn build_image_surface(s: &AppState, pixels: &rune::Pixels, t: Theme, dark: bool) -> El {
+    let _ = (t, dark);
+    col()
+        .key("preview-image")
+        .role("img")
+        .label("图片预览")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .clip_rounded(radius::SM)
+        .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
+        .cursor(Cursor::Pointer)
+        .on_wheel(|s: &mut AppState, ev: rune::WheelEvent, tx: &mut Tx| {
+            if s.preview.is_thumbnail {
+                return false;
+            }
+            let factor = if ev.dy < 0.0 { 1.25 } else { 0.8 };
+            s.preview_zoom_by(factor);
+            tx.live_only();
+            true
+        })
+        .on_double_press(|s: &mut AppState, _tx: &mut Tx| {
+            s.preview_toggle_fit();
+        })
+        .on_drag(
+            |s: &mut AppState, drag: &mut Drag, tx: &mut Tx| match drag.phase {
+                Phase::Down => {
+                    let offset = s.preview.offset.get();
+                    drag.set_data_rect([offset[0], offset[1], 0.0, 0.0]);
+                }
+                Phase::Move => {
+                    let start = drag.data_rect();
+                    s.preview_set_offset([start[0] + drag.dx, start[1] + drag.dy]);
+                    tx.live_only();
+                }
+                Phase::Up => {
+                    tx.live_only();
+                }
+            },
+        )
+        .child(
+            el().key("preview-image-surface")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .pixels_fit(pixels, SurfaceFit::Fit)
+                .live_scale(&s.preview.zoom)
+                .live_offset(&s.preview.offset),
+        )
 }
 
 fn build_playback_controls(s: &AppState, t: Theme, accent: Color) -> El {
@@ -347,7 +433,7 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color) -> El {
     .h(26.0)
     .on_press(|s: &mut AppState, _tx: &mut Tx| s.toggle_preview_mute());
 
-    let time_text = el()
+    let time_text = text("")
         .key("time-text")
         .font(type_::LABEL)
         .color(t.text)
@@ -590,19 +676,8 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                     t,
                     accent,
                 )
-                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                .on_press(move |s: &mut AppState, _tx: &mut Tx| {
                     s.reveal_in_browser(record_for_reveal.id);
-                    let (kind, folder) = frameshelf_core::rules::reveal::target(&record_for_reveal);
-                    if kind.is_some()
-                        && let Some(folder) = folder
-                        && !folder.is_empty()
-                    {
-                        let key = FolderKey {
-                            location_kind: Some(record_for_reveal.location_kind),
-                            folder: Some(folder.to_string()),
-                        };
-                        tx.scroll_into_view(folder_node_key(&key));
-                    }
                 }),
             );
         }

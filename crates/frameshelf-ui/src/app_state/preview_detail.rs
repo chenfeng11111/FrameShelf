@@ -1,14 +1,209 @@
 //! Preview, detail metadata, rating, rating note, tags and markers.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{MediaKind, MediaMetadata, MediaRecord, Tag};
-use frameshelf_core::rules::{format as format_rules, playback_rates, rating_note};
+use frameshelf_core::rules::{format as format_rules, media_formats, playback_rates, rating_note};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use super::{
-    AppState, BrowseItem, DialogState, PreviewState, RatingNoteDialogState, TagPickerDialogState,
-    TextPromptDialogState, TextPromptPurpose, UiMessage,
+    AnimationPlayback, AppState, BrowseItem, DialogState, PreviewState, RatingNoteDialogState,
+    TagPickerDialogState, TextPromptDialogState, TextPromptPurpose, UiMessage,
 };
+use crate::services::{AnimatedBitmap, PlaybackBackend, PlayerEvent};
+
+pub(super) fn ensure_preview_player(
+    preview: &mut PreviewState,
+    backend: &Option<Arc<dyn PlaybackBackend>>,
+) -> Result<bool, String> {
+    if preview.player.is_some() {
+        return Ok(false);
+    }
+    let Some(backend) = backend else {
+        return Ok(false);
+    };
+    if preview.native_view.is_none() {
+        preview.native_view = Some(rune::NativeView::new());
+    }
+    let slot = preview
+        .native_view
+        .as_ref()
+        .expect("native view just created");
+    match backend.create_player(slot) {
+        Ok(player) => {
+            preview.player = Some(player);
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn start_preview_file(preview: &mut PreviewState, path: &Path) -> Result<(), String> {
+    let Some(player) = preview.player.clone() else {
+        preview.playback_started = false;
+        return Ok(());
+    };
+    let _ = player.stop();
+    let _ = player.set_speed(preview.playback_rate);
+    let _ = player.set_volume(preview.volume);
+    let _ = player.set_mute(preview.is_muted);
+    let _ = player.set_paused(!preview.is_playing);
+    preview.playback_started = true;
+    preview.file_loaded = false;
+    preview.applied_playback_rate = Some(preview.playback_rate);
+    player.load(path)?;
+    Ok(())
+}
+
+fn apply_loaded_player_state(preview: &mut PreviewState) {
+    let Some(player) = preview.player.clone() else {
+        return;
+    };
+    let _ = player.set_speed(preview.playback_rate);
+    let _ = player.set_volume(preview.volume);
+    let _ = player.set_mute(preview.is_muted);
+    let _ = player.set_paused(!preview.is_playing);
+    preview.applied_playback_rate = Some(preview.playback_rate);
+    if let Some(pending) = preview.pending_seek_ms.take() {
+        let seconds = (pending.max(0) as f64) / 1000.0;
+        let _ = player.seek_exact(seconds);
+    }
+}
+
+/// Drain libmpv events and observed properties for one preview. Returns true
+/// when visible state changed and schedules the next poll wake when needed.
+pub(super) fn poll_preview_player(
+    preview: &mut PreviewState,
+    backend: &Option<Arc<dyn PlaybackBackend>>,
+    now: f64,
+    path_for_media: Option<&Path>,
+    wake: &mut Option<f64>,
+) -> bool {
+    let mut changed = false;
+    preview.last_now = now;
+
+    if preview.show_video
+        && preview.is_video
+        && preview.player.is_none()
+        && backend.is_some()
+        && let Some(path) = path_for_media
+    {
+        match ensure_preview_player(preview, backend) {
+            Ok(true) => {
+                preview.message = None;
+                if let Err(error) = start_preview_file(preview, path) {
+                    preview.message = Some(format!("无法播放：{error}"));
+                    preview.show_video = false;
+                    preview.is_playing = false;
+                    preview.playback_lease = None;
+                    changed = true;
+                } else {
+                    changed = true;
+                }
+            }
+            Ok(false) => {}
+            Err(error) if error.starts_with("pending") => {
+                // NativeView container not mounted yet; retry shortly.
+                *wake = Some(now + 0.016);
+            }
+            Err(error) => {
+                preview.message = Some(format!("无法播放：{error}"));
+                preview.show_video = false;
+                preview.is_playing = false;
+                preview.playback_lease = None;
+                changed = true;
+            }
+        }
+    }
+
+    let Some(player) = preview.player.clone() else {
+        if preview.show_video {
+            *wake = Some(now + 0.05);
+        }
+        return changed;
+    };
+
+    for event in player.take_events() {
+        match event {
+            PlayerEvent::FileLoaded => {
+                preview.file_loaded = true;
+                apply_loaded_player_state(preview);
+                changed = true;
+            }
+            PlayerEvent::EndFile { eof, error, .. } => {
+                if preview.show_video {
+                    preview.playback_lease = None;
+                    if let Some(error) = error {
+                        preview.reset_playback_visuals();
+                        preview.message = Some("播放出错，无法显示此视频。".to_string());
+                        let _ = error;
+                    } else if eof {
+                        preview.reset_playback_visuals();
+                    }
+                    changed = true;
+                }
+            }
+            PlayerEvent::Shutdown => {}
+        }
+    }
+
+    if preview.show_video {
+        let snapshot = player.snapshot();
+        let duration_ms = snapshot
+            .duration
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map(|seconds| (seconds * 1000.0).round() as i64)
+            .unwrap_or(0);
+        if duration_ms > 0 && duration_ms != preview.duration_ms {
+            preview.duration_ms = duration_ms;
+            changed = true;
+        }
+        if !preview.is_seeking
+            && let Some(seconds) = snapshot.time_pos.filter(|value| value.is_finite())
+        {
+            let position = (seconds.max(0.0) * 1000.0).round() as i64;
+            if position != preview.position_ms {
+                preview.position_ms = position;
+                let fraction = if preview.duration_ms > 0 {
+                    (position as f32 / preview.duration_ms as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                preview.seek_live.snap(fraction);
+                preview.time_live.set(format_rules::format_time(position));
+                changed = true;
+            }
+        }
+        if let Some(error) = snapshot.error {
+            preview.reset_playback_visuals();
+            preview.message = Some(format!("播放出错，无法显示此视频。({error})"));
+            preview.playback_lease = None;
+            changed = true;
+        }
+        if preview.show_video && (preview.is_playing || !preview.file_loaded) {
+            *wake = Some(now + 0.05);
+        }
+    }
+    changed
+}
+
+pub(super) fn poll_preview_animation(
+    preview: &mut PreviewState,
+    now: f64,
+    wake: &mut Option<f64>,
+) -> bool {
+    let Some(animation) = preview.animation.as_mut() else {
+        return false;
+    };
+    let (changed, delay) = animation.tick(now);
+    if let Some(delay_ms) = delay {
+        let due = now + delay_ms / 1000.0;
+        *wake = Some(wake.map_or(due, |current| current.min(due)));
+    }
+    changed
+}
 
 impl AppState {
     // ── Preview identity / loading ───────────────────────────────────────────
@@ -80,8 +275,10 @@ impl AppState {
         let loader = services.image_loader.clone();
         let token = self.preview.load_token;
         let media_id = record.id;
+        let supports_animation = media_formats::supports_animation(&record.file_name);
         self.preview.is_loading = true;
         self.preview.is_thumbnail = false;
+        self.preview.animation = None;
         let Some(loader) = loader else {
             // Fall back to cached thumbnail when no image decoder is configured.
             self.preview.is_loading = false;
@@ -90,17 +287,48 @@ impl AppState {
         };
         let tx = self.make_poster();
         self.spawn_task("frameshelf-preview-image", move || {
-            let result = if path.is_file() {
+            let exists = path.is_file();
+            let animation: Option<AnimatedBitmap> = if exists && supports_animation {
+                loader
+                    .load_animation(&path, 2048)
+                    .filter(|animation| animation.frames.len() > 1)
+            } else {
+                None
+            };
+            let result = if animation.is_some() {
+                None
+            } else if exists {
                 loader.load_image(&path, 4096)
             } else {
                 None
             };
-            let exists = path.is_file();
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                 if s.preview.media_id != Some(media_id) || s.preview.load_token != token {
                     return;
                 }
                 s.preview.is_loading = false;
+                if let Some(animation) = animation
+                    && exists
+                    && animation.frames.len() > 1
+                {
+                    if let Some(first) = animation.frames.first() {
+                        s.preview.image_size = (first.width, first.height);
+                    }
+                    let frames: Vec<rune::Pixels> = animation
+                        .frames
+                        .into_iter()
+                        .map(|frame| frame.into_pixels())
+                        .collect();
+                    s.preview.image = None;
+                    s.preview.animation = Some(AnimationPlayback::new(
+                        frames,
+                        animation.durations_ms,
+                        animation.cycle_ms,
+                        animation.play_count,
+                    ));
+                    s.preview.message = None;
+                    return;
+                }
                 match result {
                     Some(bitmap) if exists => {
                         s.preview.image_size = (bitmap.width, bitmap.height);
@@ -236,11 +464,10 @@ impl AppState {
         true
     }
 
-    // ── Playback state machine (Phase 3; actual libmpv wired in Phase 4) ────
+    // ── Playback state machine (libmpv via PlaybackBackend) ────────────────
 
-    fn stop_preview_internal(&mut self) {
-        self.preview.playback_lease = None;
-        self.preview.reset_playback_visuals();
+    pub(super) fn stop_preview_internal(&mut self) {
+        self.preview.stop_playback();
     }
 
     pub fn preview_play_pause(&mut self) {
@@ -256,14 +483,23 @@ impl AppState {
             let Some(services) = self.services() else {
                 return;
             };
-            if self.preview.playback_lease.is_none()
-                && let Some(record) = self
-                    .preview
-                    .media_id
-                    .and_then(|id| self.item_by_id(id))
-                    .map(|item| item.record.clone())
-                && let Some(path) = self.current_record_path(&record)
-            {
+            let record = self
+                .preview
+                .media_id
+                .and_then(|id| self.item_by_id(id))
+                .map(|item| item.record.clone());
+            let Some(record) = record else {
+                return;
+            };
+            let Some(path) = self.current_record_path(&record) else {
+                return;
+            };
+            if !path.is_file() {
+                self.preview.is_missing = true;
+                self.preview.message = Some("文件不存在。".to_string());
+                return;
+            }
+            if self.preview.playback_lease.is_none() {
                 self.preview.playback_lease = services
                     .playback
                     .begin_playback(path.to_string_lossy().as_ref())
@@ -272,16 +508,46 @@ impl AppState {
             self.preview.show_video = true;
             self.preview.is_playing = true;
             self.preview.position_ms = 0;
+            self.preview.file_loaded = false;
+            self.preview.playback_started = false;
             self.preview.applied_playback_rate = Some(self.preview.playback_rate);
             self.preview.message = None;
             self.preview.seek_live.snap(0.0);
-            self.preview.time_live.set("00:00");
+            self.preview.time_live.set(format_rules::format_time(0));
+
+            if self.app_services.playback_backend.is_some() {
+                if self.preview.native_view.is_none() {
+                    self.preview.native_view = Some(rune::NativeView::new());
+                }
+                match ensure_preview_player(&mut self.preview, &self.app_services.playback_backend)
+                {
+                    Ok(_) => {
+                        if let Err(error) = start_preview_file(&mut self.preview, &path) {
+                            self.preview.message = Some(format!("无法播放：{error}"));
+                            self.preview.show_video = false;
+                            self.preview.is_playing = false;
+                            self.preview.playback_lease = None;
+                        }
+                    }
+                    Err(error) if error.starts_with("pending") => {}
+                    Err(error) => {
+                        self.preview.message = Some(format!("无法播放：{error}"));
+                        self.preview.show_video = false;
+                        self.preview.is_playing = false;
+                        self.preview.playback_lease = None;
+                    }
+                }
+            }
             if let Some(pending) = self.preview.pending_seek_ms.take() {
                 self.seek_preview_to(pending);
             }
             self.sync_playback_status_text();
         } else {
-            self.preview.is_playing = !self.preview.is_playing;
+            let playing = !self.preview.is_playing;
+            self.preview.is_playing = playing;
+            if let Some(player) = &self.preview.player {
+                let _ = player.set_paused(!playing);
+            }
             self.sync_playback_status_text();
         }
     }
@@ -316,7 +582,11 @@ impl AppState {
 
     pub fn seek_preview_to(&mut self, position_ms: i64) {
         let duration = self.preview.duration_ms.max(0);
-        let position = position_ms.clamp(0, duration);
+        let position = if duration > 0 {
+            position_ms.clamp(0, duration)
+        } else {
+            position_ms.max(0)
+        };
         self.preview.position_ms = position;
         let fraction = if duration > 0 {
             position as f32 / duration as f32
@@ -327,6 +597,16 @@ impl AppState {
         self.preview
             .time_live
             .set(format_rules::format_time(position));
+        if self.preview.show_video
+            && let Some(player) = &self.preview.player
+        {
+            if self.preview.file_loaded {
+                let _ = player.seek_exact(position.max(0) as f64 / 1000.0);
+                self.preview.pending_seek_ms = None;
+            } else {
+                self.preview.pending_seek_ms = Some(position);
+            }
+        }
     }
 
     pub fn preview_seek_relative(&mut self, delta_ms: i64) {
@@ -344,6 +624,9 @@ impl AppState {
         self.settings.playback_rate = normalized;
         if self.preview.show_video {
             self.preview.applied_playback_rate = Some(normalized);
+        }
+        if let Some(player) = &self.preview.player {
+            let _ = player.set_speed(normalized);
         }
         self.persist_settings();
         self.set_status(format!("播放速度 {}", playback_rates::format(normalized)));
@@ -366,6 +649,12 @@ impl AppState {
         if volume > previous && self.preview.is_muted {
             self.preview.is_muted = false;
         }
+        if let Some(player) = &self.preview.player {
+            let _ = player.set_volume(volume);
+            if volume > previous {
+                let _ = player.set_mute(self.preview.is_muted);
+            }
+        }
     }
 
     pub fn preview_adjust_volume(&mut self, delta: i32) {
@@ -374,6 +663,119 @@ impl AppState {
 
     pub fn toggle_preview_mute(&mut self) {
         self.preview.is_muted = !self.preview.is_muted;
+        if let Some(player) = &self.preview.player {
+            let _ = player.set_mute(self.preview.is_muted);
+        }
+    }
+
+    // ── Animated images ─────────────────────────────────────────────────────
+
+    pub fn preview_toggle_animation(&mut self) {
+        let now = self.preview.last_now;
+        if let Some(animation) = self.preview.animation.as_mut() {
+            animation.toggle(now);
+        }
+    }
+
+    // ── Static image zoom / pan ─────────────────────────────────────────────
+
+    fn preview_clamp_offsets(&self, zoom: f32, offset: [f32; 2]) -> [f32; 2] {
+        let (viewport_w, viewport_h) = self.layout_probe.preview_image_size.get();
+        let (display_w, display_h) = (
+            self.preview.image_size.0 as f32,
+            self.preview.image_size.1 as f32,
+        );
+        if viewport_w <= 0.0 || viewport_h <= 0.0 || display_w <= 0.0 || display_h <= 0.0 {
+            return [0.0, 0.0];
+        }
+        let fit = (viewport_w / display_w).min(viewport_h / display_h);
+        if fit <= 0.0 {
+            return [0.0, 0.0];
+        }
+        let max_x = ((display_w * fit * zoom) - viewport_w).max(0.0) / 2.0;
+        let max_y = ((display_h * fit * zoom) - viewport_h).max(0.0) / 2.0;
+        [
+            offset[0].clamp(-max_x, max_x),
+            offset[1].clamp(-max_y, max_y),
+        ]
+    }
+
+    pub fn preview_zoom_by(&mut self, factor: f32) {
+        if self.preview.is_thumbnail || factor <= 0.0 || self.preview.display_pixels().is_none() {
+            return;
+        }
+        let zoom = (self.preview.zoom.get() * factor).clamp(1.0, 8.0);
+        let offset = self.preview_clamp_offsets(zoom, self.preview.offset.get());
+        self.preview.zoom.set(zoom);
+        self.preview.offset.set(offset);
+    }
+
+    pub fn preview_pan_by(&mut self, dx: f32, dy: f32) {
+        if self.preview.is_thumbnail || self.preview.display_pixels().is_none() {
+            return;
+        }
+        let offset = self.preview.offset.get();
+        self.preview_set_offset([offset[0] + dx, offset[1] + dy]);
+    }
+
+    pub fn preview_set_offset(&mut self, offset: [f32; 2]) {
+        if self.preview.is_thumbnail || self.preview.display_pixels().is_none() {
+            return;
+        }
+        let next = self.preview_clamp_offsets(self.preview.zoom.get(), offset);
+        self.preview.offset.set(next);
+    }
+
+    pub fn preview_toggle_fit(&mut self) {
+        if self.preview.is_thumbnail || self.preview.display_pixels().is_none() {
+            return;
+        }
+        let current = self.preview.zoom.get();
+        if current > 1.0 + 1e-4 {
+            self.preview.zoom.set(1.0);
+            self.preview.offset.set([0.0, 0.0]);
+        } else {
+            let (viewport_w, viewport_h) = self.layout_probe.preview_image_size.get();
+            let (display_w, display_h) = (
+                self.preview.image_size.0 as f32,
+                self.preview.image_size.1 as f32,
+            );
+            if viewport_w > 0.0 && viewport_h > 0.0 && display_w > 0.0 && display_h > 0.0 {
+                let fit = (viewport_w / display_w).min(viewport_h / display_h);
+                if fit > 0.0 {
+                    self.preview.zoom.set((1.0 / fit).clamp(1.0, 8.0));
+                }
+            }
+            self.preview.offset.set([0.0, 0.0]);
+        }
+    }
+
+    /// Poll hook for playback and animation clocks. Returns true when visible
+    /// state changed.
+    pub fn poll_preview_ui(&mut self, now: f64, wake: &mut Option<f64>) -> bool {
+        let mut changed = false;
+        let path = self
+            .preview
+            .media_id
+            .and_then(|id| self.item_by_id(id))
+            .map(|item| item.record.clone())
+            .and_then(|record| self.current_record_path(&record));
+        if poll_preview_player(
+            &mut self.preview,
+            &self.app_services.playback_backend,
+            now,
+            path.as_deref(),
+            wake,
+        ) {
+            changed = true;
+        }
+        if poll_preview_animation(&mut self.preview, now, wake) {
+            changed = true;
+        }
+        if self.poll_duplicate_preview(now, wake) {
+            changed = true;
+        }
+        changed
     }
 
     pub fn handle_preview_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -511,6 +913,9 @@ impl AppState {
             self.seek_preview_to(marker.position_ms);
             if !self.preview.is_playing {
                 self.preview.is_playing = true;
+                if let Some(player) = &self.preview.player {
+                    let _ = player.set_paused(false);
+                }
             }
         } else {
             self.preview.pending_seek_ms = Some(marker.position_ms);
