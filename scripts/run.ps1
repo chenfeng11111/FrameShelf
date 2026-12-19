@@ -25,7 +25,7 @@ if (-not (Test-Path -LiteralPath $exePath)) {
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $appDir 'libmpv-2.dll'))) {
-    Write-Host "[run][WARN] libmpv-2.dll is missing from dist\FrameShelf\; video playback will fail until scripts\build-libmpv.ps1 produces it." -ForegroundColor Yellow
+    Write-Host "[run][WARN] libmpv-2.dll is missing from dist\FrameShelf\; video playback will fail until scripts\fetch-libmpv.ps1 stages it." -ForegroundColor Yellow
 }
 
 $previousLocation = Get-Location

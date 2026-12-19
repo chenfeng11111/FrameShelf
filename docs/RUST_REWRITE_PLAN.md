@@ -2,9 +2,9 @@
 
 > 目标：用 Rust 重写业务与系统能力层，用 **Rune**（原生 GPU 渲染 Rust UI 框架）重写 Windows 界面，播放后端采用 **libmpv**，交付与当前 WPF 版本**功能等价、数据文件双向兼容**的桌面应用；后续（Windows 等价完成后）再基于同一核心开发 **Android 版本**，支持通过**局域网访问另一台设备上的资源**。
 >
-> 许可证：本项目已确认调整为 **GPLv2+（GPL-2.0-or-later）**，与 GPLv2+ 的 libmpv / FFmpeg 兼容；发布时仍需履行 GPLv2+ 的源码提供与第三方许可声明义务。
+> 许可证：本项目已确认调整为 **GPLv2+（GPL-2.0-or-later）**，与 GPLv2+ 的 libmpv / FFmpeg 兼容；发布时仍需履行源码提供与第三方许可声明义务。改用第三方预编译 libmpv 后，其 FFmpeg 以 `--enable-gpl --enable-version3` 构建，组合作品实际按 **GPLv3** 条款分发（项目自身的 GPL-2.0-or-later 允许这一点），详见 2.4。
 >
-> 平台与发布方式（已确认）：**先 Windows**；Rune 接受预发布形态，**基于固定 revision 开发**（可直接访问 GitHub）；libmpv / FFmpeg 采用**自建可复现构建脚本**产出；发布采用「下载源码 → 一键构建 → 运行构建产物（便携输出目录）」方式，方便通过更新源码后重新构建来升级。
+> 平台与发布方式（已确认）：**先 Windows**；Rune 接受预发布形态，**基于固定 revision 开发**（可直接访问 GitHub）；libmpv / FFmpeg 使用**第三方预编译版本**（按 SHA-256 固定，`scripts/fetch-libmpv.ps1` 下载并校验，不再自行编译）；发布采用「下载源码 → 一键构建 → 运行构建产物（便携输出目录）」方式，方便通过更新源码后重新构建来升级。
 >
 > 基线版本：当前 C# / WPF 实现（约 22,000 行源码、9,000 行测试、546 个测试、12 个视图）。功能清单与交互细节以 `README.md`、`docs/ARCHITECTURE.md`、`docs/ROADMAP.md` 为准。
 >
@@ -59,13 +59,13 @@
 | 高频更新 | `Live<T>` / `LiveText`、`Tracked` / `Selector` / `region` / `memo` | 播放进度、音量、滚动、缩放、进度条不重建整棵视图；大列表用 `El::virtual_rows` / `virtual_items` |
 | 数据库 | `rusqlite`（bundled） | 单工作线程串行访问，schema 与旧版完全一致；模型与查询结果保持可序列化，供后续局域网协议复用 |
 | 图片解码 | `skia-safe`（或 Rune `rune-image` 解码 + `Pixels` 上传） | 静态图缩放/EXIF/动图逐帧合成、dHash 计算；解码结果以 RGBA `Pixels` 交给 Rune 绘制；Rune/`skia-safe` 在 Windows 与 Android 均可用 |
-| 视频播放 | **libmpv（GPLv2+ 构建）+ `El::native_view` 嵌入 HWND**（Windows，已定） | FFmpeg 覆盖全部现有容器/编码；`speed` + `audio-pitch-correction`（scaletempo2）实现 0.5×–2× 保音调变速；精确 seek、属性观察与事件模型清晰；项目已调整为 GPLv2+，可直接使用 GPL 构建的 libmpv，无需自建 LGPL 版本；Android 阶段采用对应 libmpv Android 构建与平台播放视图封装 |
+| 视频播放 | **libmpv（第三方预编译 GPL 构建）+ `El::native_view` 嵌入 HWND**（Windows，已定） | FFmpeg 覆盖全部现有容器/编码；`speed` + `audio-pitch-correction`（scaletempo2）实现 0.5×–2× 保音调变速；精确 seek、属性观察与事件模型清晰；项目已调整为 GPLv2+，可直接使用第三方 GPL 构建的 libmpv（预编译包内的 FFmpeg 以 `--enable-version3` 构建，组合作品按 GPLv3 分发）；Android 阶段采用对应 libmpv Android 构建与平台播放视图封装 |
 | 元数据 | MediaInfo C API（`mediainfo` 动态库） | 或 CLI 兜底，接口保持原有语义；Android 阶段改用可移植方案或服务端返回的元数据 |
 | 缩略图兜底 | `ffmpeg` 子进程 | 与旧版命令行一致；Android 阶段改为内置解码或服务端缩略图 |
 | Windows 集成 | `windows` crate + Rune 原生能力 | Shell COM 缩略图、回收站、自然排序、默认程序打开、置顶激活；拖放/文件对话框/右键菜单/窗口位置记忆优先用 Rune 内置 API；全部封装在 `frameshelf-platform-win` |
 | 远端与移动端（后续 Phase 6） | `frameshelf-core` 的本地/远端数据源抽象 + 桌面端内嵌局域网服务 | 预留 `LibraryBackend` / `MediaSource` 抽象、可序列化协议模型、响应式 UI；本期不实现，详见 2.5 |
 | 打包与更新 | **源码构建 + 便携输出目录**（主要方式） | 一键脚本 `scripts/build.ps1` 输出 `dist/FrameShelf/`（含主程序、`libmpv-2.dll` 等原生 DLL、`licenses/`、`THIRD_PARTY_NOTICES.md` 等）；更新 = 拉取新源码/tag 后重新构建并运行构建产物（用户资源库与 `%LOCALAPPDATA%\FrameShelf\settings.json` 不变）；另可打 zip 分发；MSIX/安装器非必需，未来可加 |
-| 许可证 | **GPLv2+（GPL-2.0-or-later）** | 与 GPLv2+ 的 libmpv / FFmpeg 兼容；仍需发布源码与第三方许可声明 |
+| 许可证 | **GPLv2+（GPL-2.0-or-later）** | 项目自身按 GPL-2.0-or-later；随第三方预编译 libmpv 分发时组合作品按 GPLv3 条款分发；仍需提供源码与第三方许可声明 |
 
 > 原先 Tauri 方案中的 WebView2、TypeScript/Vue/Vite、Pinia、`ts-rs` IPC 类型、自定义 URI 协议、`tauri-plugin-dialog`、Playwright、WebView2 运行时依赖全部移除。
 
@@ -83,11 +83,12 @@ FrameShelf/
 ├─ scripts/
 │  ├─ build.ps1                   # 一键构建并组装 dist/FrameShelf/
 │  ├─ run.ps1                     # 运行 dist/FrameShelf/ 构建产物
-│  ├─ build-libmpv.ps1            # 自建可复现构建 libmpv + FFmpeg 依赖（固定版本/参数/补丁）
-│  └─ package-sources.ps1         # 归档第三方对应源码与构建说明（GPLv2+ 合规）
+│  ├─ fetch-libmpv.ps1            # 下载并校验固定版本的第三方预编译 libmpv（暂存到 target/libmpv/）
+│  └─ package-sources.ps1         # 归档第三方对应源码与构建脚本（GPL 合规）
 ├─ third_party/
-│  ├─ versions.lock               # mpv / FFmpeg / 依赖库版本、commit、构建参数、产物 SHA-256
-│  └─ patches/                    # 对 mpv / FFmpeg 的补丁（如有）
+│  ├─ README.md                   # 预编译 libmpv 的来源、获取与升级说明
+│  ├─ versions.lock               # 预编译包归档与包内文件的 SHA-256、mpv / FFmpeg commit、构建参数
+│  └─ libmpv-dependencies.md      # 预编译包静态链接的第三方依赖清单（含未固定版本项）
 ├─ crates/
 │  ├─ frameshelf-core/            # 纯 Rust，无 UI / 无平台依赖
 │  │  ├─ src/models/              # MediaRecord / Library / Tag / MediaMetadata / Query ...
@@ -164,7 +165,7 @@ FrameShelf/
 
 #### 视频播放（libmpv 与 Rune `native_view`）
 
-- 采用方案（已定）：使用 **libmpv**（GPLv2+ 构建，随包分发 `libmpv-2.dll` 及所需 FFmpeg/依赖 DLL），通过 Rune 的 `El::native_view` 在布局内承载应用自建的 HWND，并在初始化前设置 `wid=<hwnd>`、`vo=gpu-next`（或 `gpu`）+ `gpu-api=d3d11`、`hwdec=auto-safe`；关闭 mpv 自带输入与 OSD（`osc=no`、`osd-level=0`、`input-default-bindings=no`、`input-vo-keyboard=no`、`input-cursor=no` 等），由 Rune 统一处理键鼠与焦点。不使用 Rune 控件覆盖视频区域，控制条仍放在视频矩形之外，规避 airspace/命中测试问题。
+- 采用方案（已定）：使用 **libmpv**（第三方预编译 GPL 构建，随包分发单文件 `libmpv-2.dll`，FFmpeg 等依赖已静态链接在内），通过 Rune 的 `El::native_view` 在布局内承载应用自建的 HWND，并在初始化前设置 `wid=<hwnd>`、`vo=gpu-next`（或 `gpu`）+ `gpu-api=d3d11`、`hwdec=auto-safe`；关闭 mpv 自带输入与 OSD（`osc=no`、`osd-level=0`、`input-default-bindings=no`、`input-vo-keyboard=no`、`input-cursor=no` 等），由 Rune 统一处理键鼠与焦点。不使用 Rune 控件覆盖视频区域，控制条仍放在视频矩形之外，规避 airspace/命中测试问题。
 - 播放状态机（沿用旧版语义）：
   - 选中视频只显示封面缩略图，不创建/加载 mpv；点击播放才 `loadfile` 并开始播放；`pause` 不释放播放占用；`stop` 卸载文件、释放占用并恢复封面；切换选中自动停止；关闭查重窗口时销毁第二个 `mpv_handle` 并释放文件句柄（保证随后重命名/移入回收站成功）。
   - 倍速：`speed` 属性（0.5×–2×），保持 `audio-pitch-correction=yes`（scaletempo2），播放中切换立即生效；选择持久化在 `playbackRate`。
@@ -180,9 +181,9 @@ FrameShelf/
 
 #### 许可证与发布合规
 
-- 项目许可证已确认为 **GPLv2+（GPL-2.0-or-later）**，与 GPLv2+ 的 mpv/FFmpeg 兼容；仓库根 `LICENSE` 为 GPLv2 全文，源文件/README 标注 "or later"。
-- 固定并记录 mpv、FFmpeg 及关键第三方依赖版本；保留构建配置（Meson/FFmpeg configure 参数、补丁、工具链版本）与 SBOM；在 Release 中随附对应源码包（或同等有效的书面提供方式）以及 `licenses/`、`THIRD_PARTY_NOTICES.md`，关于页包含 mpv、FFmpeg 等署名与源码获取地址。
-- 若使用预编译 mpv/libmpv 二进制，需确认其确为 GPLv2+ 且对应源码可获取（更推荐由项目自建/固定构建脚本产出，保证源码与二进制一一对应）；FFmpeg 构建注意 `--enable-gpl`/`--enable-nonfree` 的配置记录与源码提供。
+- 项目许可证已确认为 **GPLv2+（GPL-2.0-or-later）**；仓库根 `LICENSE` 为 GPLv2 全文，源文件/README 标注 "or later"。
+- 播放后端使用第三方预编译 libmpv：固定并记录提供方、归档与包内文件的 SHA-256、mpv / FFmpeg commit 与构建参数（`third_party/versions.lock`）；在 Release 中随附对应源码包（或同等有效的书面提供方式）以及 `licenses/`、`THIRD_PARTY_NOTICES.md`，关于页包含 mpv、FFmpeg 等署名与源码获取地址。
+- **预编译带来的合规变化（需维护者确认）**：提供方的 FFmpeg 以 `--enable-gpl --enable-version3` 构建（未启用 `--enable-nonfree`），因此与 libmpv 组合后的作品按 **GPLv3** 条款分发；提供方没有固定全部静态依赖的 commit（见 `third_party/libmpv-dependencies.md`），这些依赖的对应源码只能以上游在构建日期前后的版本为准。若不能接受其中任何一条，需要改用固定依赖版本的自建构建或其他提供方。
 - 其余依赖（Rune/MIT、Skia/BSD-3、rusqlite/MIT、MediaInfo 等）统一登记第三方许可以和文本；不复制 mpv/FFmpeg 内部源码到自有 crate，FFI 仅基于 ISC 的 `client.h` 声明。
 - 编解码专利许可（H.264/HEVC/AAC 等）与开源许可证独立，若面向商业分发需另行评估。
 
@@ -236,7 +237,7 @@ FrameShelf/
 
 - 阅读 Rune 文档与示例（`examples/hello`、`todo`、`settings`、`drop-files`、`electron-port`、`video-player`、`kit-gallery`），确认当前 pin revision；初始化项目：`rune new`（或手工 workspace）+ `rune doctor` + `.rune-pin.json` + CI 执行 `rune check`、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`、headless 冒烟。
 - 确认 Windows 工具链使用 MSVC（`x86_64-pc-windows-msvc`）；Rune 依赖直接从 GitHub 按固定 revision 拉取（可在 CI 缓存 `CARGO_HOME`/vendor 加速，非必需）。
-- 搭建 libmpv / FFmpeg 自建可复现构建流水线：`third_party/versions.lock` 固定 mpv、FFmpeg 及各子依赖版本/commit、Meson/FFmpeg configure 参数（`-Dgpl`/GPL 选项按 GPLv2+ 路线明确记录）、工具链版本与补丁；`scripts/build-libmpv.ps1` 产出 `libmpv-2.dll` 与所需 FFmpeg/依赖 DLL 并记录 SHA-256；验证重复构建结果一致（至少版本/依赖/哈希可校验）。同时搭好许可证材料骨架：`THIRD_PARTY_NOTICES.md`、`licenses/`、`scripts/package-sources.ps1` 源码包归档脚本与发布检查清单。
+- 固定第三方预编译 libmpv：`third_party/versions.lock` 记录提供方、归档与包内文件的 SHA-256、mpv / FFmpeg commit 与构建参数；`scripts/fetch-libmpv.ps1` 下载、校验并暂存到 `target/libmpv/`；`third_party/libmpv-dependencies.md` 列出预编译包静态链接的依赖及其固定情况。同时搭好许可证材料骨架：`THIRD_PARTY_NOTICES.md`、`licenses/`、`scripts/package-sources.ps1` 源码包归档脚本与发布检查清单。
 - 把 `README.md` / `docs/ARCHITECTURE.md` 功能清单转成可勾选的验收清单（`docs/REWRITE_CHECKLIST.md`）。
 - 技术 Spike（每项有可运行 demo 与结论记录）：demo 放在 `spikes/<name>/`（各自独立 Cargo workspace，不加入根 workspace，避免互相阻塞），结论记录在 `docs/spikes/<name>.md`；验证通过后把值得保留的代码迁入 `crates/`，其余在 Phase 1 开始前清理。
   1. **Rune 基础 UI 能力**：三栏/分隔拖拽（`SplitView` 或自建 Grid）、虚拟化缩略图网格（`virtual_rows` + 异步 `Pixels` 加载 + LRU）、模态与多窗口弹窗、中文 `TextInput`（IME 候选与重命名/搜索）、右键菜单、快捷键路由；建一个“假浏览界面”验证帧率/内存。
@@ -244,11 +245,11 @@ FrameShelf/
   3. **Shell 缩略图**：`IShellItemImageFactory` 在专用 STA 线程调用，图片与视频都能拿到缩略图并转 RGBA；失败可识别。
   4. **图片/动图预览**：静态图缩放平移、GIF/WebP 动图逐帧切换与暂停/继续、`Pixels` 内存与帧率表现。
   5. **拖放与时序**：资源管理器拖入文件/文件夹，验证 Drop 后提主窗口到最上层并打开导入窗口；必要时补 Win32 兜底。
-  6. **MediaInfo FFI**、**回收站**、**构建/发布流程**：最小编译调用通过；`scripts/build-libmpv.ps1` 构建出固定版本的 libmpv/FFmpeg；`scripts/build.ps1` 一键产出 `dist/FrameShelf/` 便携目录（主程序 + libmpv DLL + MediaInfo + 许可/声明文件），从干净环境直接运行验证；确认 MSVC 运行库依赖处理（静态 CRT 或随附 VC Runtime）；验证 `git pull` + 重新构建的更新路径与用户数据保留；`rune bundle` 作为可选打包能力记录结论。
+  6. **MediaInfo FFI**、**回收站**、**构建/发布流程**：最小编译调用通过；`scripts/fetch-libmpv.ps1` 取得固定版本的预编译 libmpv；`scripts/build.ps1` 一键产出 `dist/FrameShelf/` 便携目录（主程序 + libmpv DLL + MediaInfo + 许可/声明文件），从干净环境直接运行验证；确认 MSVC 运行库依赖处理（静态 CRT 或随附 VC Runtime）；验证 `git pull` + 重新构建的更新路径与用户数据保留；`rune bundle` 作为可选打包能力记录结论。
   7. **Headless 测试能力**：`Runtime` 驱动点击/键盘、`--tree` / `--snap` 断言、生成截图；确定 UI 回归测试写法。
 - 产出：数据格式契约文档（schema / settings 字段清单）、`AppState` 与组件边界设计（初稿）、Rune API 使用约定（`key` 命名、`Live`/`Tracked`/`memo` 使用规范）、libmpv 配置基线与播放行为对照表、Spike 结论与备选方案。
 
-> **进度（2026-12-19）**：Rune 已固定到 `60cc4d6173295bc40ed772d48fe60587ee4b1669`（`.rune-pin.json`，该 revision 不需要 `[patch.crates-io]`；`native-file-dialog` feature 已在根 `Cargo.toml` 启用），根 workspace 的最小窗口与 headless 冒烟测试通过；`docs/REWRITE_CHECKLIST.md`、`docs/DATA_COMPATIBILITY.md`、`docs/RUNE_API_NOTES.md`、`docs/APP_STATE_DESIGN.md` 已产出；Spike 1–7 均有可行方案，demo 在 `spikes/`，结论记录在 `docs/spikes/`，状态一览见 `spikes/README.md`。未关闭项：libmpv 自建流水线因本机缺 MSYS2 MINGW64 工具链尚未实际构建（见 `third_party/BUILDING.md`）；各 spike 的需人工验证项（真实 IME 候选框、explorer 拖放、倍速听感、运行时 DPI、慢盘）列在各自结论文档。
+> **进度（2026-12-19）**：Rune 已固定到 `60cc4d6173295bc40ed772d48fe60587ee4b1669`（`.rune-pin.json`，该 revision 不需要 `[patch.crates-io]`；`native-file-dialog` feature 已在根 `Cargo.toml` 启用），根 workspace 的最小窗口与 headless 冒烟测试通过；`docs/REWRITE_CHECKLIST.md`、`docs/DATA_COMPATIBILITY.md`、`docs/RUNE_API_NOTES.md`、`docs/APP_STATE_DESIGN.md` 已产出；Spike 1–7 均有可行方案，demo 在 `spikes/`，结论记录在 `docs/spikes/`，状态一览见 `spikes/README.md`。未关闭项：libmpv 已改为使用第三方预编译版本（见 `third_party/README.md`），预编译带来的 GPLv3 与依赖未固定问题见 2.4；各 spike 的需人工验证项（真实 IME 候选框、explorer 拖放、倍速听感、运行时 DPI、慢盘）列在各自结论文档。
 
 **退出门禁**：Spike 1–7 全部有明确可行方案（或备选已选定）；若 Rune 在关键项（视频嵌入、中文 IME、虚拟化网格、拖放时序）存在无法绕过的缺陷，先评估补丁/替代方案，再决定是否继续。
 
@@ -308,7 +309,7 @@ FrameShelf/
 - 兼容性：旧版创建资源库 → 新版打开并修改 → 旧版打开验证；旧版 `settings.json` 直接读取；缩略图缓存复用。
 - UI 自动化：Rune headless 场景覆盖启动、打开资源库、浏览筛选、批量重命名规则、查重分组与手动合并、导入对话框校验、快捷键路由；原生拖放/文件对话框/libmpv 实际画面与音频保留人工回归脚本。
 - 性能基准：10k+ 媒体库打开、滚动、筛选、查重耗时与内存对比旧版（允许 ±20%，不应明显回退）；检查普通 GPU 与仅有软件渲染（CpuPainter/WARP）环境的可用性。
-- 打包发布：提供 `scripts/build.ps1`（一键构建并组装 `dist/FrameShelf/`，包含主程序、`libmpv-2.dll` 及所需 FFmpeg/依赖 DLL、MediaInfo 原生库、`LICENSE`、`licenses/`、`THIRD_PARTY_NOTICES.md`、对应 mpv/FFmpeg 源码包与构建说明/补丁、版本信息）与 `scripts/run.ps1`；原生 DLL 由 `scripts/build-libmpv.ps1` 按 `third_party/versions.lock` 自建产出，源码包由 `scripts/package-sources.ps1` 按同版本生成；更新流程为 `git pull`（或切换 tag）后重新执行构建脚本并运行构建产物，用户资源库与 `%LOCALAPPDATA%` 配置保持不变；另可提供便携 zip 作为分发产物；图标与版本信息；ffmpeg 缩略图兜底仍由用户 PATH 或配置提供；验证 `rune_notify::adopt`/`__COMPAT_LAYER` 等打包注意事项（如用到通知/启动器）；MSIX/安装器留作后续可选。
+- 打包发布：提供 `scripts/build.ps1`（一键构建并组装 `dist/FrameShelf/`，包含主程序、`libmpv-2.dll` 及所需 FFmpeg/依赖 DLL、MediaInfo 原生库、`LICENSE`、`licenses/`、`THIRD_PARTY_NOTICES.md`、对应 mpv/FFmpeg 源码包与构建说明、版本信息）与 `scripts/run.ps1`；原生 DLL 由 `scripts/fetch-libmpv.ps1` 按 `third_party/versions.lock` 下载并校验第三方预编译包，源码包由 `scripts/package-sources.ps1` 按同版本生成；更新流程为 `git pull`（或切换 tag）后重新执行构建脚本并运行构建产物，用户资源库与 `%LOCALAPPDATA%` 配置保持不变；另可提供便携 zip 作为分发产物；图标与版本信息；ffmpeg 缩略图兜底仍由用户 PATH 或配置提供；验证 `rune_notify::adopt`/`__COMPAT_LAYER` 等打包注意事项（如用到通知/启动器）；MSIX/安装器留作后续可选。
 - 在副本资源库上 dogfood 一段时间，修复回归后切换默认版本，归档 WPF 代码。
 
 **退出门禁**：便携构建目录（`dist/FrameShelf/`）在干净环境直接运行；更新路径（拉取源码/标签后重新构建）验证通过；验收清单 100% 勾选或遗留项有明确说明。
@@ -362,7 +363,7 @@ Windows 版本稳定（完成 Phase 0–5 并 dogfood 通过）后单独立项�
 | 测试迁移低估（ViewModel 测试依赖 WPF Dispatcher） | 测试数量下降、信心不足 | 先把 ViewModel 状态机与规则下沉到 `frameshelf-ui`/`frameshelf-core` 纯逻辑层；用 Rune headless `Runtime` 驱动交互断言；剩余以组件测试 + 清单覆盖 |
 | 后续 Android / 局域网需求设计过晚导致返工 | 数据层/UI 与远程访问耦合，重写成本增加 | 本期只做三件事：core 数据源 trait 抽象、模型可序列化、UI 响应式布局意识；平台代码全部隔离在平台 crate；Phase 6 前做一次协议与同步边界评审 |
 | 便携构建目录更新时丢失用户数据或原生 DLL 未同步 | 更新后无法启动或配置丢失 | 用户数据固定存 `%LOCALAPPDATA%` 与资源库内 `.frameshelf`，与 `dist/` 解耦；构建脚本原子替换输出目录并一并复制匹配版本的原生 DLL/许可文件；发布校验版本号与 DLL 版本一致 |
-| 自建 libmpv / FFmpeg 构建环境漂移或不可复现 | 产物与源码/许可不对应，或升级时构建失败 | `third_party/versions.lock` 锁版本/commit/参数/补丁/工具链并记录产物哈希；构建脚本在干净环境验证；CI 缓存源码包；发布前执行可复现性检查与 `package-sources.ps1` 对应性校验 |
+| 第三方预编译 libmpv 的依赖未固定、合规边界变宽 | 产物与源码不能逐字节对应；组合作品许可变为 GPLv3 | `third_party/versions.lock` 固定归档与包内文件 SHA-256、记录 mpv/FFmpeg commit 与构建参数；`third_party/libmpv-dependencies.md` 列出静态依赖与未固定项；发布前由维护者确认 GPLv3 与源码提供方式是否可接受，否则回到固定依赖版本的自建构建或更换提供方 |
 
 ---
 
@@ -385,10 +386,10 @@ Windows 版本稳定（完成 Phase 0–5 并 dogfood 通过）后单独立项�
 
 - 开源协议调整为 **GPLv2+（GPL-2.0-or-later）**，`LICENSE` 已更新。
 - UI 采用 **Rune**，接受预发布形态，**基于固定 revision 开发**（不随意升级）。
-- 视频播放采用 **libmpv**（GPLv2+ 构建，经 `El::native_view` 嵌入），不采用 `rune-media-av::Player`。
+- 视频播放采用 **libmpv**（第三方预编译 GPL 构建，经 `El::native_view` 嵌入），不采用 `rune-media-av::Player`。
 - **平台路线**：当前先交付 Windows 功能等价；后续计划开发 **Android 版本**，并支持通过**局域网访问另一台设备上的资源**（本期仅做架构预留，见 2.5）。
 - **打包与更新方式**：以「下载源码 → 执行构建脚本 → 运行构建产物（便携 `dist/FrameShelf/`）」为主要方式，更新即拉取新源码/tag 重新构建；不做强制安装器，MSIX/安装器留作可选。
-- **依赖获取与构建**：可直接访问 GitHub，Rune 按固定 revision 拉取（Phase 0 选定具体 revision 后写入 `.rune-pin.json`）；libmpv / FFmpeg 采用**自建可复现构建脚本**（`third_party/versions.lock` + `scripts/build-libmpv.ps1`，固定版本/commit/参数/补丁/工具链并记录产物哈希，源码包由 `scripts/package-sources.ps1` 与二进制对应归档）。
+- **依赖获取与构建**：可直接访问 GitHub，Rune 按固定 revision 拉取（Phase 0 选定具体 revision 后写入 `.rune-pin.json`）；libmpv / FFmpeg 使用**第三方预编译版本**（`shinchiro/mpv-winbuild-cmake` 发布的 `mpv-dev-x86_64` 包），由 `third_party/versions.lock` 固定归档与包内文件 SHA-256、`scripts/fetch-libmpv.ps1` 下载并校验，源码由 `scripts/package-sources.ps1` 归档；本项目不再自行编译 mpv / FFmpeg。
 
 进入 Phase 0 前待确认：
 

@@ -50,6 +50,13 @@ $env:GIT_CONFIG_VALUE_0 = "https://github.com/"
 
 - `gh-proxy.com` 镜像实测可用（`git ls-remote` 与 `git clone --depth 1 --branch dev` 均成功）；`ghproxy.net` 的 `git ls-remote` 可用，但克隆时返回 HTTP 502，后续以 `gh-proxy.com` 为准。
 - 环境变量只影响当前 shell 进程及其子进程，不写入任何 git 配置文件。
+- **优先走系统代理**：本机 Windows 系统代理为 `127.0.0.1:7897`（`HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyServer`）。git / cargo / curl 都不会自动读取它，需要显式指定；设置进程级环境变量后直连 GitHub 正常（`git ls-remote` 实测通过）：
+
+  ```powershell
+  $env:HTTPS_PROXY = "http://127.0.0.1:7897"
+  ```
+
+  直连可用时不需要上面的镜像改写；镜像只作为代理不可用时的退路。`scripts/fetch-libmpv.ps1` 与 `scripts/package-sources.ps1` 接受 `-Proxy` 参数（或 `FRAMESHELF_PROXY` / `HTTPS_PROXY` 环境变量）。
 
 ### 1.3 Pin 更新方法
 

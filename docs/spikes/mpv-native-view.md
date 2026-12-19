@@ -54,7 +54,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify.ps1
 ### 2.1 DLL 获取顺序与来源
 
 1. 先检查 `target/libmpv/libmpv-2.dll`：Spike 执行时该目录**尚不存在**（另一 agent 的自建流水线未产出产物）。
-2. 因此从 `gh-proxy.com` 镜像下载预编译包到临时目录（**仅用于 spike，不进入仓库、不作为发布物**）：
+2. 因此从 `gh-proxy.com` 镜像下载预编译包到临时目录（当时仅用于 spike，不进入仓库、不作为发布物；**后续项目已改为固定使用同一份预编译包，见 `third_party/README.md`**）：
    - 来源：`shinchiro/mpv-winbuild-cmake` release `20261210` 的 `mpv-dev-x86_64-20261210-git-afd386480c.7z`（URL：`https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z`，经 `https://gh-proxy.com/` 访问）
    - 落盘：`C:\Users\chenf\AppData\Local\Temp\opencode\libmpv\libmpv-2.dll`（123,267,584 字节，SHA-256 `0CDEA144D82472C0FA7B74E6184D30CBEA123D2BCAD9F4F8DEC9BDED4FCCB62A`）
    - 自报版本：`mpv v0.42.0-269-gafd386480`，FFmpeg `N-129782-ga08586ab6`，client API version `131079`（2.7）。
@@ -291,5 +291,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify.ps1 `
 ```
 
 - 可选环境变量：`FRAMESHELF_LIBMPV_DLL` 或 `FRAMESHELF_LIBMPV` 指定 DLL（`--dll` 优先级更高）。
-- 复现时若 `C:\Users\chenf\AppData\Local\Temp\opencode\libmpv\libmpv-2.dll` 不存在，可从上述 shinchiro 镜像 URL 重新下载 `mpv-dev-x86_64-20261210-git-afd386480c.7z`，用系统自带 `tar.exe -xf` 解压（bsdtar 支持 7z）；或改用 `target/libmpv/libmpv-2.dll`（若自建流水线已产出）。**仓库内不保存任何 DLL/二进制**。
+- 复现时若 `C:\Users\chenf\AppData\Local\Temp\opencode\libmpv\libmpv-2.dll` 不存在，可从上述 shinchiro 镜像 URL 重新下载 `mpv-dev-x86_64-20261210-git-afd386480c.7z`，用系统自带 `tar.exe -xf` 解压（bsdtar 支持 7z）；或运行 `scripts/fetch-libmpv.ps1` 把同一份预编译包校验后暂存到 `target/libmpv/`（项目已改为使用该预编译包，见 `third_party/README.md`）。**仓库内不保存任何 DLL/二进制**。
 - 产物位置：`C:\Users\chenf\AppData\Local\Temp\opencode\mpv-native-view\{media,shots,run-<时间戳>}`；仓库内仅 `spikes/mpv-native-view/`（源码/脚本/README）与 `docs/spikes/mpv-native-view.md`。

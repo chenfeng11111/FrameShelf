@@ -1,200 +1,205 @@
 {
-  "schema": 1,
+  "schema": 2,
   "updatedAt": "2026-12-19",
   "project": "FrameShelf",
   "projectLicense": "GPL-2.0-or-later",
-  "description": "Pinned versions, commits, source archives and build options for FrameShelf's reproducible libmpv/FFmpeg builds. Artifact SHA-256 values are TBD until an actual build is produced.",
-  "toolchain": {
-    "route": "MSYS2 MINGW64 + Meson + Ninja (GCC/MinGW-w64)",
-    "msys2": {
-      "required": true,
-      "installUrl": "https://www.msys2.org/",
-      "defaultRoot": "C:\\msys64",
-      "packages": [
-        "git",
-        "curl",
-        "tar",
-        "xz",
-        "gzip",
-        "make",
-        "patch",
-        "diffutils",
-        "mingw-w64-x86_64-toolchain",
-        "mingw-w64-x86_64-meson",
-        "mingw-w64-x86_64-ninja",
-        "mingw-w64-x86_64-pkgconf",
-        "mingw-w64-x86_64-python",
-        "mingw-w64-x86_64-nasm",
-        "mingw-w64-x86_64-libplacebo",
-        "mingw-w64-x86_64-libass"
-      ],
-      "status": "Not verified for building: this machine has a base MSYS2 install at C:\\msys64 (bash, pacman 6.1.0, pkg-config 3.0.11, nasm 3.02, make 4.4.1) but lacks gcc, g++, meson, ninja, python3, patch, objdump and the libplacebo/libass pkg-config modules; scripts/build-libmpv.ps1 exits 1 with install instructions."
-    },
-    "meson": {
-      "minimum": "1.3.0",
-      "source": "mpv v0.42.0 meson.build declares meson_version: '>=1.3.0'",
-      "verifiedVersion": "not installed"
-    },
-    "ninja": {
-      "minimum": "not separately pinned (use MSYS2 mingw-w64-x86_64-ninja)",
-      "verifiedVersion": "not installed"
-    },
-    "gcc": {
-      "note": "MSYS2 mingw-w64-x86_64-gcc; must support C++20 (mpv v0.42.0 cpp_std=c++20)",
-      "verifiedVersion": "not installed"
-    },
-    "python3": {
-      "note": "MSYS2 mingw-w64-x86_64-python; mpv meson.build calls find_program('python3')",
-      "verifiedVersion": "not installed"
-    },
-    "pkgConfig": {
-      "note": "MSYS2 pkgconf (mingw-w64-x86_64-pkgconf / base pkg-config)",
-      "verifiedVersion": "3.0.11 (MSYS2 base /usr/bin/pkg-config)"
-    },
-    "nasm": {
-      "note": "MSYS2 mingw-w64-x86_64-nasm; used by FFmpeg x86 assembly",
-      "verifiedVersion": "3.02 (MSYS2 base)"
-    },
-    "make": {
-      "note": "MSYS2 make; used by FFmpeg build",
-      "verifiedVersion": "GNU Make 4.4.1 (MSYS2 base)"
-    },
-    "pkgModules": [
+  "description": "FrameShelf 不自行编译 mpv / FFmpeg，固定使用第三方发布的预编译 libmpv 包。scripts/fetch-libmpv.ps1 按本文件下载并校验归档与包内文件，scripts/package-sources.ps1 按 sources 归档对应源码。",
+  "provider": {
+    "name": "shinchiro/mpv-winbuild-cmake",
+    "repository": "https://github.com/shinchiro/mpv-winbuild-cmake",
+    "releaseTag": "20261210",
+    "releaseUrl": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210",
+    "buildSystem": "CMake + MinGW-w64 交叉工具链（mpv-winbuild-cmake），在 Linux 上构建",
+    "note": "提供方每日发布构建；本项目按归档 SHA-256 固定其中一次构建。"
+  },
+  "artifact": {
+    "name": "mpv-dev-x86_64-20261210-git-afd386480c.7z",
+    "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z",
+    "size": 32156873,
+    "sha256": "9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5",
+    "sha256Source": "GitHub Releases API 的 asset digest（sha256:9f7cb0c5…），并已对本地下载副本复算一致",
+    "files": [
       {
-        "name": "libplacebo",
-        "minimum": "7.387.0",
-        "source": "mpv v0.42.0 meson.build hard dependency: dependency('libplacebo', version: '>=7.387.0')"
+        "path": "libmpv-2.dll",
+        "size": 123267584,
+        "sha256": "0cdea144d82472c0fa7b74e6184d30cbea123d2bcad9f4f8dec9bded4fccb62a",
+        "required": true
       },
       {
-        "name": "libass",
-        "minimum": "0.12.2",
-        "source": "mpv v0.42.0 meson.build hard dependency: dependency('libass', version: '>=0.12.2')"
+        "path": "include/mpv/client.h",
+        "size": 86136,
+        "sha256": "ba4e134b75ad48ccda90c56292b04a5222b815795682bfb946300ab6edbbb12a",
+        "required": true
+      },
+      {
+        "path": "include/mpv/render.h",
+        "size": 36146,
+        "sha256": "56952833d52fd6e8ac699c06b34ae87a219e4f80e592cafbd18422734ccbd51e",
+        "required": true
+      },
+      {
+        "path": "include/mpv/render_gl.h",
+        "size": 7328,
+        "sha256": "48662c0ed9872a14dd9e1684105c97f69f94a0414709c254c5d372adc41d2e69",
+        "required": true
+      },
+      {
+        "path": "include/mpv/stream_cb.h",
+        "size": 9589,
+        "sha256": "188e58b6d14383e15a5dffdc4ecebbdfbf2e412b9c099ff21b571f747a8ce32d",
+        "required": true
+      },
+      {
+        "path": "libmpv.dll.a",
+        "size": 53308,
+        "sha256": "bef1b89f534bc86b33135e1f04fa2d5064b9d48b5de8bc9866665bbf43def793",
+        "required": true
       }
-    ],
-    "hostTools": {
-      "powershell": "5.1.26100.9711 (verified on this machine)",
-      "rustc": "1.100.1 (20ddd0171 2026-11-25) MSVC (verified; used to build frameshelf-app, not libmpv)",
-      "cargo": "1.100.1 (3acc79c0c 2026-11-05) (verified)",
-      "git": "2.56.1.windows.2 (verified)",
-      "curl": "Windows curl.exe (required by scripts; not version-pinned)",
-      "tar": "Windows tar.exe (required by scripts to extract .tar.xz/.tar.gz)"
-    }
+    ]
   },
-  "components": [
+  "upstream": [
     {
       "name": "mpv",
-      "version": "v0.42.0",
-      "tag": "v0.42.0",
-      "commit": "b0841e8c4d156b8403dc1876c4cbd9011eb583f3",
-      "tagObject": "b985c3634ef056b185e3f13c7ac597b3611f5774",
-      "versionVerification": "GitHub API repos/mpv-player/mpv/tags (annotated tag v0.42.0 -> commit b0841e8c4d156b8403dc1876c4cbd9011eb583f3, verified signature); git ls-remote via ghproxy.net and gh-proxy.com returned the same dereferenced commit.",
-      "releaseDate": "2026-11-05",
-      "license": "GPL-2.0-or-later (built with -Dgpl=true; upstream also supports LGPL-2.1+ builds)",
-      "sourceUrl": "https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0",
-      "sourceUrls": [
-        "https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0",
-        "https://api.github.com/repos/mpv-player/mpv/tarball/refs/tags/v0.42.0"
-      ],
-      "gitRepository": "https://github.com/mpv-player/mpv.git",
-      "gitMirrorExamples": [
-        "https://ghproxy.net/https://github.com/mpv-player/mpv.git",
-        "https://gh-proxy.com/https://github.com/mpv-player/mpv.git"
-      ],
-      "sourceArchiveName": "mpv-v0.42.0.tar.gz",
-      "sourceSha256": "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd",
-      "sourceArchiveRoot": "mpv-0.42.0",
-      "extractDir": "mpv-0.42.0",
-      "buildSystem": "meson",
+      "version": "v0.42.0-269-gafd386480",
+      "repository": "https://github.com/mpv-player/mpv.git",
+      "commit": "afd386480c27e8556e9fdef503a9ca82ab754d4f",
+      "commitDate": "2026-12-06T17:35:48Z",
+      "license": "GPL-2.0-or-later（构建未关闭 mpv 默认的 gpl 选项）",
       "buildOptions": [
-        "--buildtype=release",
         "--default-library=shared",
-        "-Dgpl=true",
+        "--prefer-static",
+        "-Ddebug=true",
+        "-Db_ndebug=true",
+        "-Doptimization=3",
+        "-Db_lto=true",
         "-Dlibmpv=true",
-        "-Dcplayer=false",
-        "-Dbuild-date=false",
-        "-Dtests=false",
-        "-Dmanpage-build=disabled",
-        "-Dhtml-build=disabled",
-        "-Dpdf-build=disabled",
-        "-Dlua=disabled",
-        "-Djavascript=disabled",
-        "-Dcplugins=disabled",
-        "-Dcdda=disabled",
-        "-Ddvda=disabled",
-        "-Ddvdnav=disabled",
-        "-Dlibarchive=disabled",
-        "-Dlibbluray=disabled",
-        "-Dlibcurl=disabled",
-        "-Dsubrandr=disabled",
-        "-Duchardet=disabled",
-        "-Dzimg=disabled",
-        "-Dvapoursynth=disabled",
-        "-Drubberband=disabled",
-        "-Dlcms2=disabled",
-        "-Djpeg=disabled"
+        "-Dpdf-build=enabled",
+        "-Dlua=enabled",
+        "-Djavascript=enabled",
+        "-Dsdl2-gamepad=enabled",
+        "-Dlibarchive=enabled",
+        "-Dlibbluray=enabled",
+        "-Ddvdnav=enabled",
+        "-Duchardet=enabled",
+        "-Drubberband=enabled",
+        "-Dlcms2=enabled",
+        "-Dopenal=enabled",
+        "-Dspirv-cross=enabled",
+        "-Dvulkan=enabled",
+        "-Dvapoursynth=enabled",
+        "-Dsubrandr=enabled",
+        "-Dsixel=enabled",
+        "-Dgl=enabled",
+        "-Degl-angle=enabled",
+        "-Dlibcurl=enabled"
       ],
-      "patches": [],
-      "artifacts": [
-        {
-          "name": "libmpv-2.dll",
-          "sha256": "TBD",
-          "note": "No actual build has been produced yet; fill from target/libmpv/SHA256SUMS.txt after running scripts/build-libmpv.ps1 with a complete toolchain."
-        },
-        {
-          "name": "dependent runtime DLLs staged in target/libmpv/ (authoritative list in SHA256SUMS.txt)",
-          "sha256": "TBD",
-          "note": "No actual build has been produced yet."
-        }
-      ]
+      "buildOptionsSource": "mpv-winbuild-cmake packages/mpv.cmake（tag 20261210），x86_64 + GCC"
     },
     {
       "name": "ffmpeg",
-      "version": "n9.1",
-      "tag": "n9.1",
-      "commit": "74e4393595cf2b5857f0da925c4e0dd74ea306e5",
-      "tagObject": "9d106a4c5a139fac2a62c349817017191217a9d8",
-      "versionVerification": "GitHub API repos/FFmpeg/FFmpeg/git/ref/tags/n9.1 -> annotated tag 9d106a4c... -> commit 74e43935... (verified signature, tagger date 2026-11-20); official git.ffmpeg.org GitWeb tags page shows n9.1 = 74e4393595cf2b5857f0da925c4e0dd74ea306e5; git ls-remote via gh-proxy.com matched.",
-      "releaseDate": "2026-11-20",
-      "license": "GPL-2.0-or-later for this build (--enable-gpl, --disable-version3, --disable-nonfree); upstream components include LGPL-2.1+ parts; see licenses/ffmpeg/",
-      "sourceUrl": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
-      "sourceUrls": [
-        "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
-      ],
-      "sourceSignatureUrl": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.asc",
-      "gitRepository": "https://git.ffmpeg.org/ffmpeg.git",
-      "gitMirrorExamples": [
-        "https://gh-proxy.com/https://github.com/FFmpeg/FFmpeg.git"
-      ],
-      "sourceArchiveName": "ffmpeg-9.1.tar.xz",
-      "sourceSha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
-      "sourceArchiveRoot": "ffmpeg-9.1",
-      "extractDir": "ffmpeg-9.1",
-      "buildSystem": "configure + make",
+      "version": "N-129782-ga08586ab6",
+      "repository": "https://github.com/FFmpeg/FFmpeg.git",
+      "commit": "a08586ab61540afbf523538f6896af8969a22483",
+      "commitDate": "2026-12-09T23:07:45Z",
+      "license": "GPL-3.0-or-later（--enable-gpl --enable-version3；未启用 --enable-nonfree）",
       "buildOptions": [
+        "--target-os=mingw32",
+        "--pkg-config-flags=--static",
+        "--enable-cross-compile",
+        "--enable-runtime-cpudetect",
         "--enable-gpl",
-        "--disable-version3",
-        "--disable-nonfree",
-        "--enable-shared",
-        "--disable-static",
-        "--disable-autodetect",
-        "--disable-programs",
+        "--enable-version3",
+        "--enable-avisynth",
+        "--enable-vapoursynth",
+        "--enable-libass",
+        "--enable-libbluray",
+        "--enable-libdvdnav",
+        "--enable-libdvdread",
+        "--enable-libfreetype",
+        "--enable-libfribidi",
+        "--enable-libfontconfig",
+        "--enable-libharfbuzz",
+        "--enable-libmodplug",
+        "--enable-libopenmpt",
+        "--enable-libmp3lame",
+        "--enable-lcms2",
+        "--enable-libopus",
+        "--enable-libsoxr",
+        "--enable-libspeex",
+        "--enable-libvorbis",
+        "--enable-libbs2b",
+        "--enable-librubberband",
+        "--enable-libvpx",
+        "--enable-libwebp",
+        "--enable-libx264",
+        "--enable-libx265",
+        "--enable-libaom",
+        "--enable-libsvtav1",
+        "--enable-libdav1d",
+        "--enable-libuavs3d",
+        "--enable-libdavs2",
+        "--enable-libzimg",
+        "--enable-openssl",
+        "--enable-libxml2",
+        "--enable-libmysofa",
+        "--enable-libssh",
+        "--enable-libsrt",
+        "--enable-libvpl",
+        "--enable-libjxl",
+        "--enable-libplacebo",
+        "--enable-libzvbi",
+        "--enable-libaribcaption",
+        "--enable-cuda-llvm",
+        "--enable-cuvid",
+        "--enable-nvdec",
+        "--enable-nvenc",
+        "--enable-amf",
+        "--enable-openal",
         "--disable-doc",
-        "--disable-debug",
-        "--enable-network",
-        "--enable-d3d11va",
-        "--enable-d3d12va",
-        "--enable-dxva2",
-        "--enable-w32threads",
-        "--extra-cflags=\"-ffile-prefix-map=<ffmpeg-src>=ffmpeg\""
+        "--disable-ffplay",
+        "--disable-ffprobe",
+        "--enable-vaapi",
+        "--disable-vdpau",
+        "--disable-videotoolbox",
+        "--disable-decoder=libaom_av1"
       ],
-      "patches": [],
-      "artifacts": [
-        {
-          "name": "shared FFmpeg runtime DLLs (avcodec/avformat/avutil/avfilter/swscale/swresample/avdevice, exact names and set recorded in target/libmpv/SHA256SUMS.txt after build)",
-          "sha256": "TBD",
-          "note": "No actual build has been produced yet."
-        }
-      ]
+      "buildOptionsSource": "mpv-winbuild-cmake packages/ffmpeg.cmake（tag 20261210），x86_64 + GCC"
+    },
+    {
+      "name": "mpv-winbuild-cmake",
+      "version": "20261210",
+      "repository": "https://github.com/shinchiro/mpv-winbuild-cmake.git",
+      "commit": "75033c1e5b207aee88d0c44a5839331ba64dfb5d",
+      "commitDate": "2026-12-03T02:07:30+05:30",
+      "role": "构建脚本与依赖清单（packages/*.cmake）；静态依赖清单见 third_party/libmpv-dependencies.md"
     }
+  ],
+  "sources": [
+    {
+      "name": "mpv",
+      "archive": "mpv-afd386480c27e8556e9fdef503a9ca82ab754d4f.tar.gz",
+      "url": "https://codeload.github.com/mpv-player/mpv/tar.gz/afd386480c27e8556e9fdef503a9ca82ab754d4f",
+      "commit": "afd386480c27e8556e9fdef503a9ca82ab754d4f",
+      "sha256": "9800478bc34bc075f986cbac1578ed494c28c26ef4608907f60469d3d33302ef"
+    },
+    {
+      "name": "ffmpeg",
+      "archive": "ffmpeg-a08586ab61540afbf523538f6896af8969a22483.tar.gz",
+      "url": "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/a08586ab61540afbf523538f6896af8969a22483",
+      "commit": "a08586ab61540afbf523538f6896af8969a22483",
+      "sha256": "521849f1aebd1ef21940c011b23a87ce9ff81ec8fcdb576dc21eb832e472fe53"
+    },
+    {
+      "name": "mpv-winbuild-cmake",
+      "archive": "mpv-winbuild-cmake-20261210.tar.gz",
+      "url": "https://codeload.github.com/shinchiro/mpv-winbuild-cmake/tar.gz/refs/tags/20261210",
+      "commit": "75033c1e5b207aee88d0c44a5839331ba64dfb5d",
+      "sha256": "55484df7d379ce5766d580adc9bcd0c6e3ebb5721f2e85f459f09cd22e190753"
+    }
+  ],
+  "effectiveLicense": "libmpv-2.dll 组合了 GPL-2.0-or-later 的 mpv 与 GPL-3.0-or-later 的 FFmpeg，随它分发的组合作品按 GPLv3 条款分发；FrameShelf 自身为 GPL-2.0-or-later。",
+  "complianceNotes": [
+    "提供方没有固定全部静态依赖的 commit，未固定项见 third_party/libmpv-dependencies.md。",
+    "sources 的 SHA-256 锁定 codeload 归档字节；权威标识是其中的 commit。若上游归档字节变化导致校验失败，需要人工复核后更新本文件。"
   ]
 }

@@ -26,7 +26,8 @@
   `FRAMESHELF_LIBMPV`）传入；默认尝试 `target/libmpv/libmpv-2.dll`。
   **不把任何 DLL/二进制放进仓库**。本机实验使用临时目录里的预编译包
   `C:\Users\chenf\AppData\Local\Temp\opencode\libmpv\libmpv-2.dll`（shinchiro/mpv-winbuild-cmake
-  `mpv-dev-x86_64-20261210-git-afd386480c.7z`，仅用于 spike，不是发布物）。
+  `mpv-dev-x86_64-20261210-git-afd386480c.7z`，spike 执行时仅用于验证；项目后续已改为固定使用
+  同一份预编译包，见 `third_party/README.md`）。
 - 测试媒体：`scripts/verify.ps1` 用 ffmpeg 在临时目录生成 10 秒带音轨的
   `clip.mp4` / `clip2.mkv` / `clip3.webm`（路径见下）。
 - github.com 不可达时，执行 cargo 前在当前 PowerShell 进程设置镜像变量（不写 git 配置）：

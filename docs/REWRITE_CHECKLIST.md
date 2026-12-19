@@ -379,11 +379,11 @@
 
 ### 5.4 打包、许可与发布
 
-- [ ] P5-13 **一键构建便携目录**：`scripts/build.ps1` 产出 `dist/FrameShelf/`（主程序、`libmpv-2.dll` 及所需 FFmpeg/依赖 DLL、MediaInfo 原生库、`LICENSE`、`licenses/`、`THIRD_PARTY_NOTICES.md`、对应 mpv/FFmpeg 源码包与构建说明/补丁、版本信息）；`scripts/run.ps1` 可运行构建产物；构建脚本原子替换输出目录 — 来源：PLAN §1.3 门禁 6、§2.1、Phase 5；验证：集成测试（脚本冒烟）+ 人工回归（干净环境）；旧实现：无（替换旧 `dotnet publish` 流程图见 `legacy/wpf/README.md:93-107`）
-- [ ] P5-14 **libmpv / FFmpeg 可复现构建与源码归档**：`third_party/versions.lock` 固定 mpv、FFmpeg 及子依赖版本/commit、Meson/FFmpeg configure 参数（含 GPL 选项）、工具链版本、补丁与产物 SHA-256；`scripts/build-libmpv.ps1` 自建产出 `libmpv-2.dll` 及依赖 DLL 并记录哈希；重复构建至少可校验版本/依赖/哈希；`scripts/package-sources.ps1` 归档对应版本源码包与构建说明 — 来源：PLAN Phase 0/Phase 5/风险表；验证：人工回归（构建复核）+ CI；旧实现：无（新增许可合规要求）
+- [ ] P5-13 **一键构建便携目录**：`scripts/build.ps1` 产出 `dist/FrameShelf/`（主程序、`libmpv-2.dll` 及所需 FFmpeg/依赖 DLL、MediaInfo 原生库、`LICENSE`、`licenses/`、`THIRD_PARTY_NOTICES.md`、对应 mpv/FFmpeg 源码包与构建脚本、版本信息）；`scripts/run.ps1` 可运行构建产物；构建脚本原子替换输出目录 — 来源：PLAN §1.3 门禁 6、§2.1、Phase 5；验证：集成测试（脚本冒烟）+ 人工回归（干净环境）；旧实现：无（替换旧 `dotnet publish` 流程图见 `legacy/wpf/README.md:93-107`）
+- [ ] P5-14 **第三方预编译 libmpv 的固定与源码归档**：`third_party/versions.lock` 固定提供方、归档与包内文件 SHA-256、mpv / FFmpeg commit 与构建参数；`scripts/fetch-libmpv.ps1` 下载、校验并暂存 `libmpv-2.dll`；`third_party/libmpv-dependencies.md` 列出静态依赖及未固定项；`scripts/package-sources.ps1` 归档对应 commit 的 mpv / FFmpeg 源码与构建脚本 — 来源：PLAN Phase 0/Phase 5/风险表/§2.4；验证：人工回归（哈希复核）+ CI；旧实现：无（新增许可合规要求）
 - [ ] P5-15 **更新路径验证**：拉取新源码/标签后重新执行构建脚本并运行构建产物；用户资源库（`.frameshelf` 在库文件夹内）与 `%LOCALAPPDATA%\FrameShelf\settings.json` 保持不变、继续可用；不依赖 WebView2 等额外运行时 — 来源：PLAN §1.3 门禁 6、§2.1、Phase 5；验证：人工回归；旧实现：对照 `Services/AppSettingsService.cs:136-140`、`Models/Library.cs:32-38`
 - [ ] P5-16 **干净环境与分发产物**：`dist/FrameShelf/` 在干净 Windows 10 2004+ / Windows 11 x64 可直接运行；MSVC 运行库依赖已处理（静态 CRT 或随附 VC Runtime）；可提供便携 zip；MSIX/安装器为可选，不作为必需项；ffmpeg 缩略图兜底仍由用户 PATH 或 `ffmpegPath` 配置提供 — 来源：PLAN §1.3 门禁 6、Phase 5、README「环境要求」；验证：人工回归；旧实现：`Services/FfmpegThumbnailGenerator.cs:41-49`
-- [ ] P5-17 **许可证合规**：随发布物提供 GPLv2+ 许可证全文、第三方许可声明（`licenses/`、`THIRD_PARTY_NOTICES.md`）、对应版本 mpv/FFmpeg 源码获取方式（源码包或有效书面 offer）与构建说明；关于页包含 mpv/FFmpeg 等署名与源码获取地址；`LICENSE` 为 GPLv2 全文且源码/README 标注“or later”；CI 校验版本与随包 DLL 一致 — 来源：PLAN §1.3 门禁 5、§2.4、§6；验证：人工回归 + CI 检查；旧实现：`legacy/wpf/README.md:169-176`（归档说明；Rust 新发布物按 PLAN 补齐）
+- [ ] P5-17 **许可证合规**：随发布物提供 GPLv2+ 许可证全文、第三方许可声明（`licenses/`、`THIRD_PARTY_NOTICES.md`）、对应版本 mpv/FFmpeg 源码获取方式（源码包或有效书面 offer）与构建脚本；关于页包含 mpv/FFmpeg 等署名与源码获取地址；`LICENSE` 为 GPLv2 全文且源码/README 标注“or later”；确认第三方预编译带来的 GPLv3 组合条款与静态依赖源码提供方式已由维护者认可；CI 校验版本与随包 DLL 一致 — 来源：PLAN §1.3 门禁 5、§2.4、§6；验证：人工回归 + CI 检查；旧实现：`legacy/wpf/README.md:169-176`（归档说明；Rust 新发布物按 PLAN 补齐）
 - [ ] P5-18 **应用图标与版本信息**：主程序图标、版本信息、关于页（含第三方署名/源码地址）、中文界面文案完整 — 来源：PLAN Phase 5；验证：人工回归；旧实现：`legacy/wpf/src/FrameShelf.App/Assets/FrameShelf.ico`、`FrameShelf-icon.png`、`AssemblyInfo.cs`
 
 ### 5.5 Dogfood、退出门禁与架构预留

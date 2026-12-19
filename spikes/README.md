@@ -22,4 +22,4 @@
 | 6b 回收站 | `recycle-bin` | 可行 | `docs/spikes/recycle-bin.md` |
 | 7 Rune headless 测试 | `crates/frameshelf-app/tests/headless_smoke.rs` | 可行（已并入根 workspace） | `docs/RUNE_API_NOTES.md` |
 
-libmpv 自建流水线（`third_party/`、`scripts/build-libmpv.ps1`）已搭好，但本机缺少 MSYS2 MINGW64 工具链，尚未实际构建出 `libmpv-2.dll`；构建步骤见 `third_party/BUILDING.md`。
+libmpv 不再自行编译：项目固定使用第三方预编译包（`third_party/versions.lock`），由 `scripts/fetch-libmpv.ps1` 下载并校验，说明见 `third_party/README.md`。

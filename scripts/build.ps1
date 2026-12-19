@@ -109,7 +109,7 @@ try {
         Write-Warn "Directory target/libmpv/ does not exist."
     }
     if (-not (Test-Path -LiteralPath (Join-Path $outDir 'libmpv-2.dll'))) {
-        $msg = 'libmpv-2.dll is missing from dist/FrameShelf/. Run scripts/build-libmpv.ps1 with a complete MSYS2 MINGW64 toolchain to build it.'
+        $msg = 'libmpv-2.dll is missing from dist/FrameShelf/. Run scripts/fetch-libmpv.ps1 to download and verify the pinned prebuilt libmpv.'
         $missing.Add('libmpv-2.dll')
         Write-Warn $msg
     }

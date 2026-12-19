@@ -1,24 +1,45 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Archive the pinned mpv and FFmpeg sources, build instructions, license
-    texts and patches into dist/sources/ to satisfy GPLv2+ source-provision.
+    Archive the source code that corresponds to the pinned prebuilt libmpv into
+    dist/sources/ (GPL source provision).
 
 .DESCRIPTION
-    Reads third_party/versions.lock (JSON), downloads each component's source
-    archive from the URLs pinned there, verifies the pinned SHA-256, and
-    assembles a self-contained source bundle under dist/sources/.
+    FrameShelf ships a third-party prebuilt libmpv-2.dll (see third_party/README.md).
+    This script assembles the matching source bundle:
 
-    A pre-fetched cache directory can be supplied via -CacheDir (or the
-    FRAMESHELF_SOURCE_CACHE environment variable), e.g. on CI. Cached files are
-    still verified against the pinned SHA-256 before being copied.
+      - mpv source at the commit reported by the binary
+      - FFmpeg source at the commit reported by the binary
+      - mpv-winbuild-cmake build scripts at the release tag
+      - versions.lock, fetch-libmpv.ps1, libmpv-dependencies.md,
+        THIRD_PARTY_NOTICES.md and licenses/
+      - README.md and a SHA256SUMS manifest
+
+    Every source archive is verified against the SHA-256 pinned in
+    third_party/versions.lock before it is accepted.
+
+    The other libraries statically linked into libmpv-2.dll are NOT downloaded
+    here; they are listed with their source addresses in libmpv-dependencies.md.
 
 .PARAMETER OutputDir
     Destination directory. Defaults to <repo>\dist\sources (git-ignored).
+    An existing bundle is replaced; a non-empty directory that does not look
+    like a previous bundle is left untouched and the script fails.
 
 .PARAMETER CacheDir
     Optional directory with previously downloaded archives named as in
-    versions.lock (sourceArchiveName).
+    versions.lock. Cached files are still verified against the pinned SHA-256.
+
+.PARAMETER Mirror
+    Optional prefix used to rewrite https://codeload.github.com/ URLs when
+    GitHub is not directly reachable, e.g. https://gh-proxy.com/.
+    Defaults to the FRAMESHELF_GITHUB_MIRROR environment variable.
+
+.PARAMETER Proxy
+    Optional HTTP(S) proxy for the downloads, e.g. http://127.0.0.1:7897.
+    Defaults to FRAMESHELF_PROXY, then HTTPS_PROXY / https_proxy.
+    curl.exe does not pick up the Windows system proxy on its own; pass it here
+    when downloads are slow.
 
 .PARAMETER Force
     Re-download archives even if valid copies already exist in OutputDir.
@@ -31,12 +52,17 @@
 param(
     [string]$OutputDir = '',
     [string]$CacheDir = $env:FRAMESHELF_SOURCE_CACHE,
+    [string]$Mirror = $env:FRAMESHELF_GITHUB_MIRROR,
+    [string]$Proxy = $env:FRAMESHELF_PROXY,
     [switch]$Force,
     [switch]$VerifyOnly
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($Proxy)) { $Proxy = $env:HTTPS_PROXY }
+if ([string]::IsNullOrWhiteSpace($Proxy)) { $Proxy = $env:https_proxy }
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $LockPath = Join-Path $RepoRoot 'third_party\versions.lock'
@@ -64,14 +90,27 @@ function Get-Sha256Lower([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Get-MirroredUrl([string]$Url, [string]$MirrorPrefix) {
+    if ([string]::IsNullOrWhiteSpace($MirrorPrefix)) { return $Url }
+    if ($Url -notmatch '^https://(github|codeload)\.github\.com/') { return $Url }
+    return ($MirrorPrefix.TrimEnd('/') + '/' + $Url)
+}
+
 if (-not (Test-Path -LiteralPath $LockPath)) {
     Stop-WithError "Missing $LockPath"
 }
 $lock = Get-Content -LiteralPath $LockPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$components = @($lock.components)
-foreach ($requiredName in @('mpv', 'ffmpeg')) {
-    if (-not ($components | Where-Object { $_.name -eq $requiredName })) {
-        Stop-WithError "versions.lock is missing required component '$requiredName'"
+if ([int]$lock.schema -ne 2) {
+    Stop-WithError "Unsupported versions.lock schema '$($lock.schema)'; this script expects schema 2 (prebuilt libmpv)."
+}
+$sources = @($lock.sources)
+if ($sources.Count -eq 0) {
+    Stop-WithError "versions.lock has no 'sources' entries."
+}
+foreach ($source in $sources) {
+    $sha = ([string]$source.sha256).ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace([string]$source.archive) -or [string]::IsNullOrWhiteSpace([string]$source.url) -or $sha -notmatch '^[0-9a-f]{64}$') {
+        Stop-WithError "versions.lock source '$($source.name)' needs an archive, a url and a 64-character lowercase sha256."
     }
 }
 
@@ -85,22 +124,27 @@ if (-not (Test-Path -LiteralPath $OutputDir)) {
         Stop-WithError "Output directory does not exist: $OutputDir (run scripts/package-sources.ps1 first)"
     }
     New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+} elseif (-not $VerifyOnly) {
+    # Only replace a directory that is empty or looks like a previous bundle.
+    $existing = @(Get-ChildItem -LiteralPath $OutputDir -Force)
+    if ($existing.Count -gt 0 -and -not (Test-Path -LiteralPath (Join-Path $OutputDir 'SHA256SUMS'))) {
+        Stop-WithError "$OutputDir is not empty and has no SHA256SUMS; refusing to overwrite it. Pass -OutputDir to use another directory."
+    }
+    Remove-Item -LiteralPath $OutputDir -Recurse -Force
+    New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 }
 
 function Get-VerifiedSourceArchive {
-    param([Parameter(Mandatory = $true)]$Component)
-    $name = [string]$Component.sourceArchiveName
-    $expected = ([string]$Component.sourceSha256).ToLowerInvariant()
-    if ([string]::IsNullOrWhiteSpace($expected) -or $expected -eq 'tbd') {
-        Stop-WithError "versions.lock has no pinned sourceSha256 for $($Component.name)"
-    }
+    param([Parameter(Mandatory = $true)]$Source)
+    $name = [string]$Source.archive
+    $expected = ([string]$Source.sha256).ToLowerInvariant()
     $dest = Join-Path $OutputDir $name
 
     if (Test-Path -LiteralPath $dest) {
         $existingHash = Get-Sha256Lower $dest
         if ($existingHash -eq $expected) {
             Write-Info "$name already present and verified (SHA-256 $existingHash)"
-            return $true
+            return
         }
         if ($VerifyOnly) {
             Stop-WithError "$name SHA-256 mismatch: got $existingHash, expected $expected"
@@ -119,156 +163,120 @@ function Get-VerifiedSourceArchive {
             if ($cachedHash -eq $expected) {
                 Copy-Item -LiteralPath $cached -Destination $dest -Force
                 Write-Info "$name copied from cache and verified (SHA-256 $cachedHash)"
-                return $true
+                return
             }
             Write-Info "Ignoring cached $cached (hash mismatch: $cachedHash)"
         }
     }
 
-    $urls = @($Component.sourceUrls)
-    if ($urls.Count -eq 0) { $urls = @([string]$Component.sourceUrl) }
-    foreach ($url in $urls) {
-        if ([string]::IsNullOrWhiteSpace([string]$url)) { continue }
-        $part = "$dest.part"
-        if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
-        Write-Info "Downloading $name <- $url"
-        # Resumable download: keep a .part file and resume with curl -C - after
-        # timeouts/resets on servers that support HTTP ranges (e.g. ffmpeg.org).
-        $curlExit = -1
-        for ($attempt = 1; $attempt -le 8; $attempt++) {
-            & $curl.Source --http1.1 -fL -sS -C - --connect-timeout 20 --max-time 600 -o $part $url
-            $curlExit = $LASTEXITCODE
-            if ($curlExit -eq 0 -or $curlExit -eq 22 -or $curlExit -eq 33 -or $curlExit -eq 36) { break }
-            if (-not (Test-Path -LiteralPath $part)) { break }
-            Write-Info "Download interrupted (curl exit $curlExit, attempt $attempt/8); resuming..."
-            Start-Sleep -Seconds 2
-        }
-        if (Test-Path -LiteralPath $part) {
-            if ((Get-Item -LiteralPath $part).Length -gt 0) {
-                $actual = Get-Sha256Lower $part
-                if ($actual -eq $expected) {
-                    Move-Item -LiteralPath $part -Destination $dest -Force
-                    Write-Info "Verified $name SHA-256 $actual"
-                    return $true
-                }
-                Write-Info "SHA-256 mismatch for $url (got $actual, expected $expected; curl exit $curlExit); discarding"
-            } else {
-                Write-Info "Download produced an empty file for $url (curl exit $curlExit)"
-            }
+    $url = Get-MirroredUrl ([string]$Source.url) $Mirror
+    $part = "$dest.part"
+    if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
+    Write-Info "Downloading $name <- $url"
+    # Resumable download: keep a .part file and resume with curl -C - after
+    # timeouts/resets on servers that support HTTP ranges.
+    $curlExit = -1
+    $curlArgs = @('--http1.1', '-fL', '-sS', '-C', '-', '--connect-timeout', '20', '--speed-limit', '1024', '--speed-time', '60', '--max-time', '900')
+    if (-not [string]::IsNullOrWhiteSpace($Proxy)) { $curlArgs += @('--proxy', $Proxy) }
+    for ($attempt = 1; $attempt -le 8; $attempt++) {
+        & $curl.Source @curlArgs -o $part $url
+        $curlExit = $LASTEXITCODE
+        if ($curlExit -eq 0 -or $curlExit -eq 22) { break }
+        if (-not (Test-Path -LiteralPath $part)) { break }
+        if ($curlExit -eq 33 -or $curlExit -eq 36) {
+            # The server does not support byte ranges: resuming is impossible, start over.
+            Write-Info "Server does not support resuming; restarting the download (attempt $attempt/8)"
             Remove-Item -LiteralPath $part -Force
         } else {
-            Write-Info "Download failed for $url (curl exit $curlExit)"
+            Write-Info "Download interrupted (curl exit $curlExit, attempt $attempt/8); resuming..."
         }
+        Start-Sleep -Seconds 2
     }
-    Stop-WithError "Unable to obtain a verified copy of $name from any pinned URL (expected SHA-256 $expected)."
+    if (-not (Test-Path -LiteralPath $part) -or (Get-Item -LiteralPath $part).Length -eq 0) {
+        Stop-WithError "Download failed for $url (curl exit $curlExit). If GitHub is not directly reachable, pass -Mirror (for example https://gh-proxy.com/)."
+    }
+    $actual = Get-Sha256Lower $part
+    if ($actual -ne $expected) {
+        Remove-Item -LiteralPath $part -Force
+        Stop-WithError "SHA-256 mismatch for ${url}: got $actual, expected $expected. The commit in versions.lock is authoritative; re-verify and update the lock if the upstream archive changed."
+    }
+    Move-Item -LiteralPath $part -Destination $dest -Force
+    Write-Info "Verified $name SHA-256 $actual"
 }
 
 $archiveResults = @()
-foreach ($component in $components) {
-    if ([string]$component.sourceArchiveName -eq '' -or [string]$component.sourceSha256 -eq '') {
-        Write-Info "Skipping component '$($component.name)' (no sourceArchiveName/sourceSha256 pinned)"
-        continue
-    }
-    $ok = Get-VerifiedSourceArchive $component
-    if ($ok) {
-        $archiveResults += [pscustomobject]@{
-            Name = [string]$component.name
-            Version = [string]$component.version
-            Commit = [string]$component.commit
-            Archive = [string]$component.sourceArchiveName
-            Sha256 = ([string]$component.sourceSha256).ToLowerInvariant()
-        }
-    }
-    # Optional detached signature (FFmpeg .asc); best effort, never fatal.
-    $hasSignatureUrl = ($null -ne $component.PSObject.Properties['sourceSignatureUrl'])
-    if (-not $VerifyOnly -and $hasSignatureUrl -and -not [string]::IsNullOrWhiteSpace([string]$component.sourceSignatureUrl)) {
-        $sigUrl = [string]$component.sourceSignatureUrl
-        $sigDest = (Join-Path $OutputDir ([string]$component.sourceArchiveName)) + '.asc'
-        if (-not (Test-Path -LiteralPath $sigDest) -or $Force) {
-            Write-Info "Downloading detached signature $(Split-Path -Leaf $sigDest) <- $sigUrl"
-            & $curl.Source --http1.1 -fL -sS --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 20 --max-time 60 -o $sigDest $sigUrl
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host "[sources][WARN] Could not download detached signature: $sigUrl" -ForegroundColor Yellow
-                if (Test-Path -LiteralPath $sigDest) { Remove-Item -LiteralPath $sigDest -Force }
-            }
-        }
+foreach ($source in $sources) {
+    Get-VerifiedSourceArchive $source
+    $archiveResults += [pscustomobject]@{
+        Name = [string]$source.name
+        Archive = [string]$source.archive
+        Commit = [string]$source.commit
+        Sha256 = ([string]$source.sha256).ToLowerInvariant()
     }
 }
 
-# Copy build instructions, lock file, patches, license texts, and build script.
+$requiredFiles = @('versions.lock', 'fetch-libmpv.ps1', 'libmpv-dependencies.md', 'THIRD_PARTY_NOTICES.md', 'README.md', 'SHA256SUMS')
+
 if (-not $VerifyOnly) {
+    # Companion files: lock, fetch script, dependency inventory, notices.
     $docCopies = @(
-        @{ Src = (Join-Path $RepoRoot 'third_party\BUILDING.md'); Dst = 'BUILDING.md'; Required = $true },
-        @{ Src = (Join-Path $RepoRoot 'third_party\versions.lock'); Dst = 'versions.lock'; Required = $true },
-        @{ Src = (Join-Path $RepoRoot 'scripts\build-libmpv.ps1'); Dst = 'build-libmpv.ps1'; Required = $true }
+        @{ Src = (Join-Path $RepoRoot 'third_party\versions.lock'); Dst = 'versions.lock' },
+        @{ Src = (Join-Path $RepoRoot 'scripts\fetch-libmpv.ps1'); Dst = 'fetch-libmpv.ps1' },
+        @{ Src = (Join-Path $RepoRoot 'third_party\libmpv-dependencies.md'); Dst = 'libmpv-dependencies.md' },
+        @{ Src = (Join-Path $RepoRoot 'THIRD_PARTY_NOTICES.md'); Dst = 'THIRD_PARTY_NOTICES.md' }
     )
     foreach ($item in $docCopies) {
         if (-not (Test-Path -LiteralPath $item.Src)) {
-            if ($item.Required) { Stop-WithError "Required file missing: $($item.Src)" }
-            continue
+            Stop-WithError "Required file missing: $($item.Src)"
         }
         Copy-Item -LiteralPath $item.Src -Destination (Join-Path $OutputDir $item.Dst) -Force
         Write-Info "Copied $($item.Dst)"
     }
 
     $licensesSrc = Join-Path $RepoRoot 'licenses'
-    if (Test-Path -LiteralPath $licensesSrc) {
-        $licensesDst = Join-Path $OutputDir 'licenses'
-        if (Test-Path -LiteralPath $licensesDst) { Remove-Item -LiteralPath $licensesDst -Recurse -Force }
-        Copy-Item -LiteralPath $licensesSrc -Destination $licensesDst -Recurse -Force
-        Get-ChildItem -LiteralPath $licensesDst -Recurse -File -Filter '.gitkeep' -ErrorAction SilentlyContinue | Remove-Item -Force
-        Write-Info "Copied licenses/"
-    } else {
+    if (-not (Test-Path -LiteralPath $licensesSrc)) {
         Stop-WithError "licenses/ directory is missing from repository root"
     }
-
-    $patchesSrc = Join-Path $RepoRoot 'third_party\patches'
-    $patchesDst = Join-Path $OutputDir 'patches'
-    if (Test-Path -LiteralPath $patchesDst) { Remove-Item -LiteralPath $patchesDst -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $patchesDst | Out-Null
-    if (Test-Path -LiteralPath $patchesSrc) {
-        $patchItems = @(Get-ChildItem -LiteralPath $patchesSrc -Recurse -File | Where-Object { $_.Name -ne '.gitkeep' })
-        foreach ($item in $patchItems) {
-            $rel = $item.FullName.Substring($patchesSrc.Length).TrimStart('\')
-            $target = Join-Path $patchesDst $rel
-            $parent = Split-Path -Parent $target
-            if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-            Copy-Item -LiteralPath $item.FullName -Destination $target -Force
-        }
-        $patchFiles = @($patchItems | Where-Object { $_.Extension -in @('.patch', '.diff') })
-        Write-Info "Archived patches/: $($patchFiles.Count) patch file(s) + README"
-    }
+    $licensesDst = Join-Path $OutputDir 'licenses'
+    Copy-Item -LiteralPath $licensesSrc -Destination $licensesDst -Recurse -Force
+    Get-ChildItem -LiteralPath $licensesDst -Recurse -File -Filter '.gitkeep' -ErrorAction SilentlyContinue | Remove-Item -Force
+    Write-Info "Copied licenses/"
 
     $readmeLines = @(
         '# FrameShelf corresponding source archive',
         '',
         "Generated (UTC): $([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))",
         '',
-        'This directory contains the corresponding source code for the mpv / FFmpeg',
-        'native components distributed with FrameShelf, as required by GPL-2.0-or-later.',
-        'Versions, commits, build options and expected hashes are pinned in versions.lock.',
+        'This directory contains the source code that corresponds to the prebuilt',
+        'libmpv-2.dll distributed with FrameShelf (see versions.lock for the pinned',
+        'archive and its SHA-256). FrameShelf does not build mpv / FFmpeg itself.',
         '',
         '## Source archives',
         ''
     )
     foreach ($entry in $archiveResults) {
-        $readmeLines += "- ``$($entry.Archive)``: $($entry.Name) $($entry.Version), commit ``$($entry.Commit)``"
+        $readmeLines += "- ``$($entry.Archive)``: $($entry.Name), commit ``$($entry.Commit)``"
         $readmeLines += "  - SHA-256: ``$($entry.Sha256)``"
     }
     $readmeLines += @(
         '',
-        '## Build instructions and patches',
+        '## Companion files',
         '',
-        '- BUILDING.md: how to reproduce the libmpv/FFmpeg build on Windows (MSYS2 MINGW64).',
-        '- build-libmpv.ps1: build script used to produce libmpv-2.dll and its DLL dependencies.',
-        '- versions.lock: pinned versions, commits, source URLs, build options and toolchain requirements.',
-        '- patches/: patches applied during the build (see patches/README.md). If only README.md is present, no patches were applied.',
-        '- licenses/: upstream license texts for mpv and FFmpeg.',
+        '- versions.lock: pinned prebuilt archive, file hashes, mpv / FFmpeg commits and build options.',
+        '- fetch-libmpv.ps1: script that downloads and verifies the prebuilt archive.',
+        '- libmpv-dependencies.md: libraries statically linked into libmpv-2.dll, with source addresses.',
+        '- THIRD_PARTY_NOTICES.md: third-party components and licenses.',
+        '- licenses/: upstream license texts.',
+        '',
+        '## Scope',
+        '',
+        'The libraries listed in libmpv-dependencies.md are statically linked into',
+        'libmpv-2.dll but are not included in this bundle; their source is obtained',
+        'from the addresses listed there.',
         '',
         '## Integrity',
         '',
         'SHA256SUMS lists SHA-256 hashes for every file in this directory except itself.',
-        'Upstream detached signatures (when available, e.g. ffmpeg-*.tar.xz.asc) are kept next to the archives.',
         ''
     )
     Write-Utf8NoBom (Join-Path $OutputDir 'README.md') ($readmeLines -join "`n")
@@ -284,9 +292,10 @@ if (-not $VerifyOnly) {
     }
     Write-Utf8NoBom $manifestPath ((@($manifestLines) -join "`n") + "`n")
     Write-Info "Wrote SHA256SUMS ($($manifestLines.Count) files)"
+    Write-Info "Source bundle ready at $OutputDir"
 } else {
     # VerifyOnly: required companion files and manifest.
-    foreach ($req in @('BUILDING.md', 'versions.lock', 'build-libmpv.ps1', 'README.md', 'SHA256SUMS', 'patches\README.md')) {
+    foreach ($req in $requiredFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $OutputDir $req))) {
             Stop-WithError "Missing required file in $OutputDir`: $req"
         }
@@ -313,9 +322,5 @@ if (-not $VerifyOnly) {
         Stop-WithError "Verification failed: $bad manifest/archive problem(s)."
     }
     Write-Info "Verification OK: archives, companion files and SHA256SUMS are consistent."
-}
-
-if (-not $VerifyOnly) {
-    Write-Info "Source bundle ready at $OutputDir"
 }
 exit 0

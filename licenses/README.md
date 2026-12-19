@@ -1,27 +1,27 @@
 # 第三方许可证原文
 
-本目录保存随 FrameShelf 分发的第三方许可证原文。所有文件均从上游对应版本/提交的
+本目录保存随 FrameShelf 分发的第三方许可证原文。所有文件均从上游对应提交的
 源码归档或官方仓库原样复制，未做改写、删减或翻译。
 
-## mpv v0.42.0
+## mpv v0.42.0-269-gafd386480
 
-- 上游：https://github.com/mpv-player/mpv/tree/v0.42.0
-- 固定提交：`b0841e8c4d156b8403dc1876c4cbd9011eb583f3`（tag `v0.42.0`）
-- 来源：GitHub tag 源码归档 `mpv-v0.42.0.tar.gz`（SHA-256
-  `bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd`）
-  中的原文件；`LICENSE.GPL` 与 `LICENSE.LGPL` 亦与官方仓库同提交原文核对一致。
+- 上游：https://github.com/mpv-player/mpv/tree/afd386480c27e8556e9fdef503a9ca82ab754d4f
+- 固定提交：`afd386480c27e8556e9fdef503a9ca82ab754d4f`（随包预编译 libmpv 自报版本 `v0.42.0-269-gafd386480`）
+- 来源：上述提交的源码归档 `mpv-afd386480c27e8556e9fdef503a9ca82ab754d4f.tar.gz`
+  （SHA-256 `9800478bc34bc075f986cbac1578ed494c28c26ef4608907f60469d3d33302ef`）
+  中的原文件；已与本目录现有副本逐字节比对一致。
 - 文件：
   - `mpv/LICENSE.GPL` — GNU GPL v2 全文（mpv 项目整体按 GPL-2.0-or-later 授权）
   - `mpv/LICENSE.LGPL` — GNU LGPL v2.1 全文（mpv 上游的 LGPL 构建选项）
   - `mpv/Copyright` — mpv 版权与文件归属说明
 
-## FFmpeg n9.1
+## FFmpeg N-129782-ga08586ab6
 
-- 上游：https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz ；
-  https://github.com/FFmpeg/FFmpeg/tree/n9.1
-- 固定提交：`74e4393595cf2b5857f0da925c4e0dd74ea306e5`（tag `n9.1`）
-- 来源：官方 GitHub 仓库在 `n9.1` / 上述提交下的原文
-  （`raw.githubusercontent.com/FFmpeg/FFmpeg/74e4393595cf2b5857f0da925c4e0dd74ea306e5/...`）。
+- 上游：https://github.com/FFmpeg/FFmpeg/tree/a08586ab61540afbf523538f6896af8969a22483
+- 固定提交：`a08586ab61540afbf523538f6896af8969a22483`（随包预编译 libmpv 自报版本 `N-129782-ga08586ab6`）
+- 来源：上述提交的源码归档 `ffmpeg-a08586ab61540afbf523538f6896af8969a22483.tar.gz`
+  （SHA-256 `521849f1aebd1ef21940c011b23a87ce9ff81ec8fcdb576dc21eb832e472fe53`）
+  中的原文件；已与本目录现有副本逐字节比对一致。
 - 文件：
   - `ffmpeg/COPYING.GPLv2` — GNU GPL v2 全文
   - `ffmpeg/COPYING.GPLv3` — GNU GPL v3 全文
@@ -39,10 +39,12 @@
 - 文件：
   - `rune/LICENSE` — MIT License，Copyright (c) 2026 Anomaly
 
-> 本项目的 FFmpeg 以 `--enable-gpl`、未启用 `--enable-version3` 构建，产物按
-> GPL-2.0-or-later 分发；仍同时保留上游全部 COPYING 文本以便核对各组件条款。
-> 其余第三方组件（Skia、rusqlite、MediaInfo、windows crate 等）的许可证
-> 原文待相应依赖接入/版本固定后补充，见根目录 `THIRD_PARTY_NOTICES.md`。
+> 随包分发的 `libmpv-2.dll` 是第三方预编译构建：mpv 按 GPL-2.0-or-later，其 FFmpeg
+> 以 `--enable-gpl --enable-version3` 构建（GPL-3.0-or-later），因此 `COPYING.GPLv3`
+> 是随包必需文本；其余 COPYING 文本一并保留以便核对各组件条款。
+> 其余第三方组件（Skia、rusqlite、MediaInfo、windows crate，以及 libmpv 静态链接的
+> 其他依赖）的许可证原文待相应依赖接入/版本固定后补充，见根目录
+> `THIRD_PARTY_NOTICES.md` 与 `third_party/libmpv-dependencies.md`。
 
 ## 文件 SHA-256
 

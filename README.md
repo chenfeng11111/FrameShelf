@@ -18,8 +18,8 @@ FrameShelf/
 ├─ tests/
 │  ├─ fixtures/                   # 旧版资源库与 settings.json 兼容性夹具
 │  └─ ui/                         # Rune headless 界面测试
-├─ scripts/                       # 构建、运行与 GPL 源码归档脚本
-├─ third_party/                   # mpv / FFmpeg 版本锁定与补丁
+├─ scripts/                       # 构建、运行、预编译 libmpv 获取与源码归档脚本
+├─ third_party/                   # 第三方预编译 libmpv 的版本锁定与依赖清单
 ├─ licenses/                      # 随包分发的第三方许可证文本
 ├─ docs/                          # 架构、环境、路线图与 Rust 重写计划
 └─ legacy/wpf/                    # 归档的 C# / WPF 参考实现
