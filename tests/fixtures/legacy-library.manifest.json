@@ -1,0 +1,368 @@
+{
+  "generator": "legacy/wpf/tests/FrameShelf.FixtureGen",
+  "manifest_version": 1,
+  "library": {
+    "format_version": 1,
+    "name": "夹具资源库",
+    "created_at": "2026-12-19T07:24:26.9563717+00:00",
+    "schema_version": 1,
+    "library_info": {
+      "folder_sort_mode": "name",
+      "schema_version": "1"
+    },
+    "folder_sort_mode": "name",
+    "folder_order": [],
+    "row_counts": {
+      "library_info": 2,
+      "media": 8,
+      "media_metadata": 8,
+      "tag_groups": 3,
+      "tags": 5,
+      "media_tags": 10,
+      "media_markers": 3,
+      "folder_order": 0
+    },
+    "physical_folders": [
+      "10月",
+      "2月",
+      "2月\\2024",
+      "2月\\2024\\春游",
+      "external",
+      "待整理",
+      "视频"
+    ]
+  },
+  "media": [
+    {
+      "id": 1,
+      "location_kind": 0,
+      "stored_path": "root.jpg",
+      "folder": "",
+      "file_name": "root.jpg",
+      "kind": 0,
+      "size_bytes": 1553,
+      "modified_at": "2026-12-19T07:24:26.7143566+00:00",
+      "imported_at": "2026-12-19T07:24:29.6353883+00:00",
+      "rating": 5,
+      "metadata": {
+        "width": 160,
+        "height": 120,
+        "duration_ms": null,
+        "video_codec": null,
+        "audio_codec": null,
+        "bitrate": null,
+        "frame_rate": null,
+        "extracted_at": "2026-12-19T07:24:30.9465477+00:00"
+      }
+    },
+    {
+      "id": 2,
+      "location_kind": 0,
+      "stored_path": "2月\\2024\\春游\\IMG_0001.jpg",
+      "folder": "2月\\2024\\春游",
+      "file_name": "IMG_0001.jpg",
+      "kind": 0,
+      "size_bytes": 2039,
+      "modified_at": "2026-12-19T07:24:26.7173996+00:00",
+      "imported_at": "2026-12-19T07:24:29.6497499+00:00",
+      "rating": 3,
+      "metadata": {
+        "width": 240,
+        "height": 160,
+        "duration_ms": null,
+        "video_codec": null,
+        "audio_codec": null,
+        "bitrate": null,
+        "frame_rate": null,
+        "extracted_at": "2026-12-19T07:24:30.9266791+00:00"
+      }
+    },
+    {
+      "id": 3,
+      "location_kind": 0,
+      "stored_path": "2月\\2024\\春游\\IMG_0003.jpg",
+      "folder": "2月\\2024\\春游",
+      "file_name": "IMG_0003.jpg",
+      "kind": 0,
+      "size_bytes": 2971,
+      "modified_at": "2026-12-19T07:24:26.7173996+00:00",
+      "imported_at": "2026-12-19T07:24:29.6539962+00:00",
+      "rating": 1,
+      "metadata": {
+        "width": 320,
+        "height": 240,
+        "duration_ms": null,
+        "video_codec": null,
+        "audio_codec": null,
+        "bitrate": null,
+        "frame_rate": null,
+        "extracted_at": "2026-12-19T07:24:30.9380841+00:00"
+      }
+    },
+    {
+      "id": 4,
+      "location_kind": 0,
+      "stored_path": "10月\\IMG_0002.png",
+      "folder": "10月",
+      "file_name": "IMG_0002.png",
+      "kind": 0,
+      "size_bytes": 1639,
+      "modified_at": "2026-12-19T07:24:26.7209042+00:00",
+      "imported_at": "2026-12-19T07:24:29.6594648+00:00",
+      "rating": 0,
+      "metadata": {
+        "width": 200,
+        "height": 150,
+        "duration_ms": null,
+        "video_codec": null,
+        "audio_codec": null,
+        "bitrate": null,
+        "frame_rate": null,
+        "extracted_at": "2026-12-19T07:24:30.9336454+00:00"
+      }
+    },
+    {
+      "id": 5,
+      "location_kind": 0,
+      "stored_path": "视频\\clip.mp4",
+      "folder": "视频",
+      "file_name": "clip.mp4",
+      "kind": 1,
+      "size_bytes": 5965,
+      "modified_at": "2026-12-19T07:24:26.7961959+00:00",
+      "imported_at": "2026-12-19T07:24:29.6635658+00:00",
+      "rating": 4,
+      "metadata": {
+        "width": 160,
+        "height": 120,
+        "duration_ms": 2000,
+        "video_codec": "AVC",
+        "audio_codec": "AAC",
+        "bitrate": 23860,
+        "frame_rate": 10,
+        "extracted_at": "2026-12-19T07:24:31.0494745+00:00"
+      }
+    },
+    {
+      "id": 6,
+      "location_kind": 0,
+      "stored_path": "视频\\clip_short.mp4",
+      "folder": "视频",
+      "file_name": "clip_short.mp4",
+      "kind": 1,
+      "size_bytes": 3860,
+      "modified_at": "2026-12-19T07:24:26.8563718+00:00",
+      "imported_at": "2026-12-19T07:24:29.6681576+00:00",
+      "rating": 2,
+      "metadata": {
+        "width": 128,
+        "height": 96,
+        "duration_ms": 1000,
+        "video_codec": "AVC",
+        "audio_codec": "AAC",
+        "bitrate": 30880,
+        "frame_rate": 10,
+        "extracted_at": "2026-12-19T07:24:31.0802345+00:00"
+      }
+    },
+    {
+      "id": 7,
+      "location_kind": 0,
+      "stored_path": "视频\\broken.mp4",
+      "folder": "视频",
+      "file_name": "broken.mp4",
+      "kind": 1,
+      "size_bytes": 91,
+      "modified_at": "2026-12-19T07:24:26.8597157+00:00",
+      "imported_at": "2026-12-19T07:24:29.6717900+00:00",
+      "rating": 0,
+      "metadata": {
+        "width": null,
+        "height": null,
+        "duration_ms": null,
+        "video_codec": null,
+        "audio_codec": null,
+        "bitrate": null,
+        "frame_rate": null,
+        "extracted_at": "2026-12-19T07:24:31.1012750+00:00"
+      }
+    },
+    {
+      "id": 8,
+      "location_kind": 1,
+      "stored_path": "D:\\project\\FrameShelf\\tests\\fixtures\\legacy-library\\external\\ref.jpg",
+      "folder": "D:\\project\\FrameShelf\\tests\\fixtures\\legacy-library\\external",
+      "file_name": "ref.jpg",
+      "kind": 0,
+      "size_bytes": 1280,
+      "modified_at": "2026-12-19T07:24:26.8597157+00:00",
+      "imported_at": "2026-12-19T07:24:29.6748616+00:00",
+      "rating": 0,
+      "metadata": {
+        "width": 120,
+        "height": 90,
+        "duration_ms": null,
+        "video_codec": null,
+        "audio_codec": null,
+        "bitrate": null,
+        "frame_rate": null,
+        "extracted_at": "2026-12-19T07:24:30.9419823+00:00"
+      }
+    }
+  ],
+  "tag_groups": [
+    {
+      "id": 2,
+      "name": "状态"
+    },
+    {
+      "id": 3,
+      "name": "空分组"
+    },
+    {
+      "id": 1,
+      "name": "题材"
+    }
+  ],
+  "tags": [
+    {
+      "id": 2,
+      "name": "人物",
+      "group_id": 1,
+      "media_count": 1
+    },
+    {
+      "id": 5,
+      "name": "待整理",
+      "group_id": null,
+      "media_count": 3
+    },
+    {
+      "id": 3,
+      "name": "精选",
+      "group_id": 2,
+      "media_count": 2
+    },
+    {
+      "id": 4,
+      "name": "草稿",
+      "group_id": 2,
+      "media_count": 2
+    },
+    {
+      "id": 1,
+      "name": "风景",
+      "group_id": 1,
+      "media_count": 2
+    }
+  ],
+  "media_tags": [
+    {
+      "media_id": 1,
+      "tag_id": 1
+    },
+    {
+      "media_id": 1,
+      "tag_id": 3
+    },
+    {
+      "media_id": 2,
+      "tag_id": 1
+    },
+    {
+      "media_id": 2,
+      "tag_id": 2
+    },
+    {
+      "media_id": 3,
+      "tag_id": 4
+    },
+    {
+      "media_id": 4,
+      "tag_id": 5
+    },
+    {
+      "media_id": 5,
+      "tag_id": 3
+    },
+    {
+      "media_id": 6,
+      "tag_id": 5
+    },
+    {
+      "media_id": 7,
+      "tag_id": 4
+    },
+    {
+      "media_id": 8,
+      "tag_id": 5
+    }
+  ],
+  "markers": [
+    {
+      "id": 1,
+      "media_id": 5,
+      "position_ms": 500,
+      "note": "开场",
+      "created_at": "2026-12-19T07:24:29.7622136+00:00"
+    },
+    {
+      "id": 2,
+      "media_id": 5,
+      "position_ms": 1000,
+      "note": "转场",
+      "created_at": "2026-12-19T07:24:29.7653683+00:00"
+    },
+    {
+      "id": 3,
+      "media_id": 5,
+      "position_ms": 1500,
+      "note": "",
+      "created_at": "2026-12-19T07:24:29.7687714+00:00"
+    }
+  ],
+  "thumbnails": [
+    {
+      "media_id": 1,
+      "file_name": "1.jpg",
+      "size_bytes": 2270,
+      "sha256": "2dd1412bf53d1f131dbbdd04dae59bc5dd2379fe69f9ff76de9a21cc2ed6681d",
+      "is_jpeg": true
+    },
+    {
+      "media_id": 2,
+      "file_name": "2.jpg",
+      "size_bytes": 3038,
+      "sha256": "92a7ca11ba2c9a5536973f35a2dc7e9dd486c4c3750cba1eb5e2e354136768f3",
+      "is_jpeg": true
+    },
+    {
+      "media_id": 3,
+      "file_name": "3.jpg",
+      "size_bytes": 4486,
+      "sha256": "4fe9184f94bd5c3760ac0b339e6f8c68615e2011f06eb96e766cb863d652983e",
+      "is_jpeg": true
+    },
+    {
+      "media_id": 5,
+      "file_name": "5.jpg",
+      "size_bytes": 5270,
+      "sha256": "6d2f7f4367cf4410b725f01380f8e9427fc079c8bf3191a6b64e6b51dc6d41bf",
+      "is_jpeg": true
+    },
+    {
+      "media_id": 6,
+      "file_name": "6.jpg",
+      "size_bytes": 3244,
+      "sha256": "4fa7f3afcbae3fadeaee5431d4793c705dee32294ed7df557227354a687bc4fb",
+      "is_jpeg": true
+    },
+    {
+      "media_id": 8,
+      "file_name": "8.jpg",
+      "size_bytes": 1844,
+      "sha256": "0b26d1e4d9e578ea42f03f2ea4a74f91ec71bf4e2c0d312d5eecf9216cbc8404",
+      "is_jpeg": true
+    }
+  ]
+}

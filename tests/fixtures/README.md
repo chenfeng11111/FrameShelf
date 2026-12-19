@@ -8,7 +8,12 @@
 | 路径 | 状态 | 说明 |
 | --- | --- | --- |
 | `tests/fixtures/legacy-settings.json` | 已提交 | 一份符合旧版 `settings.json` 格式（camelCase、无注释）的代表性配置，含旧字段 `leftColumnWidth` / `rightColumnWidth` |
-| `tests/fixtures/legacy-library/` | **待生成** | 必须由归档的 WPF 版本（`legacy/wpf`）实际运行生成后整体加入；**禁止手写或伪造 `library.db`**，也不要用脚本直接 `INSERT` 拼一个假库 |
+| `tests/fixtures/legacy-library/` | 已提交（由 `FrameShelf.FixtureGen` 生成） | 由归档的 WPF 版本（`legacy/wpf`）实际运行生成；`folder_sort_mode = 'name'`、`folder_order` 为空。**禁止手写或伪造 `library.db`**，也不要用脚本直接 `INSERT` 拼一个假库 |
+| `tests/fixtures/legacy-library-manual/` | 已提交（由 `FrameShelf.FixtureGen` 生成） | 同一生成器生成的第二份夹具，覆盖 `folder_sort_mode = 'manual'` 与顶层文件夹置顶（`folder_order` 4 行） |
+| `tests/fixtures/legacy-library.manifest.json` | 已提交 | `legacy-library` 的生成清单：库信息、每张表的读回值、行数、缩略图 SHA-256 |
+| `tests/fixtures/legacy-library-manual.manifest.json` | 已提交 | `legacy-library-manual` 的生成清单，格式同上 |
+
+> 说明：§1.1 原先要求主夹具同时体现「置顶 / 手动排序」；为同时覆盖 `folder_sort_mode` 的 `name` 与 `manual` 两种取值，现在拆成两份夹具：`legacy-library` 为 `name`，`legacy-library-manual` 为 `manual` 且带置顶顺序。其余内容两份夹具一致。自动生成方式见 §4。
 
 > 生成夹具时不要把个人真实资源库、个人 `settings.json` 或大体积媒体提交进来；夹具只包含可公开的小样本。
 
@@ -196,3 +201,154 @@ dotnet test FrameShelf.sln -c Release --filter "FullyQualifiedName~FixtureGenera
   - 中间栏比例 = `1 - left - right`，不落盘。
 - 重新保存后断言：输出 JSON **不包含** `leftColumnWidth` / `rightColumnWidth` 两个键，但包含 `leftColumnRatio` / `rightColumnRatio` 及其它全部字段；其余字段往返后与上表期望一致。
 - 该文件是**合法配置**测试样本；损坏文件（`settings.json.bad` 路径）、越界值、未知字段、非法 dialogSizes 等负向用例由 Rust 单元测试用内联 JSON 构造（参考旧测试 `legacy/wpf/tests/FrameShelf.App.Tests/AppSettingsServiceTests.cs`），不必再往本目录堆多个小文件。
+
+---
+
+## 4. 自动生成器 `FrameShelf.FixtureGen`（已提交夹具的实际生成方式）
+
+`tests/fixtures/legacy-library/` 与 `tests/fixtures/legacy-library-manual/` 由仓库内的 .NET 10 控制台项目
+`legacy/wpf/tests/FrameShelf.FixtureGen/` 生成。该项目引用 `legacy/wpf/src/FrameShelf.App/FrameShelf.App.csproj`，
+**不加入 `FrameShelf.sln`**，也不修改旧应用源码或既有测试项目；构建输出位于项目下的 `bin/`、`obj/`
+（已被 `legacy/wpf/.gitignore` 忽略）。
+
+### 4.1 运行命令
+
+在仓库根目录执行（PowerShell）：
+
+```powershell
+dotnet --version
+# 主夹具：folder_sort_mode = 'name'（由目录名不含 manual 推断）
+dotnet run --project legacy/wpf/tests/FrameShelf.FixtureGen -- tests/fixtures/legacy-library
+
+# 手动排序夹具：folder_sort_mode = 'manual' + 顶层文件夹置顶顺序
+dotnet run --project legacy/wpf/tests/FrameShelf.FixtureGen -- tests/fixtures/legacy-library-manual
+```
+
+- 参数只有一个：`<输出目录>`（资源库根目录）。若目录名包含 `manual`（不区分大小写）则生成手动排序夹具，
+  否则生成名称排序夹具；也可以用可选的 `--manual` / `--name` 显式覆盖。
+- 清单写到与输出目录同级的文件夹名加 `.manifest.json`，例如
+  `tests/fixtures/legacy-library.manifest.json`。
+- 生成器只会清理并重建命令行指定的输出目录及对应清单，其余操作都发生在系统临时目录
+  （`%TEMP%\FrameShelf.FixtureGen\<guid>`），不会读取或修改用户真实资源库与 `%LOCALAPPDATA%\FrameShelf\settings.json`。
+- 退出码：成功为 `0`；参数错误为 `2`；生成或自检失败为 `1`。
+
+### 4.2 生成内容摘要（两份夹具相同，按清单实际值）
+
+| 项目 | 内容 |
+| --- | --- |
+| `library.json` | `formatVersion = 1`，`name = "夹具资源库"`，`createdAt` 为真实生成时刻（UTF-8；旧版默认 `System.Text.Json` 会把中文按 `\uXXXX` 转义写出，这是旧版原样） |
+| `library_info` | `schema_version = "1"`；`folder_sort_mode = "name"`（`legacy-library`）或 `"manual"`（`legacy-library-manual`） |
+| 媒体（8 条） | 7 条库内文件 + 1 条外部引用（`location_kind = 1`，绝对路径指向各夹具目录内的 `external\ref.jpg`） |
+| 图片（5 条） | `root.jpg`（根目录，`folder = ""`）、`2月\2024\春游\IMG_0001.jpg`、`2月\2024\春游\IMG_0003.jpg`、`10月\IMG_0002.png`（导入后从磁盘删除 → 丢失文件）、`external\ref.jpg`（外部引用） |
+| 视频（3 条） | `视频\clip.mp4`（2 秒）、`视频\clip_short.mp4`（1 秒）、`视频\broken.mp4`（不可识别内容的占位视频，用于空元数据行语义） |
+| 文件夹 | 三层文件夹 `2月\2024\春游`；数字名称顶层文件夹 `2月`、`10月`；空文件夹 `待整理`；根目录 `root.jpg`；`external/` 存放外部引用源文件 |
+| 评分 | 覆盖 `0`（未评分）与 `1,2,3,4,5`：`root.jpg=5`、`IMG_0001.jpg=3`、`IMG_0003.jpg=1`、`IMG_0002.png=0`、`clip.mp4=4`、`clip_short.mp4=2`、`broken.mp4=0`、`external\ref.jpg=0` |
+| 标签分组（3 个） | `题材`（标签 `风景`、`人物`）、`状态`（标签 `精选`、`草稿`）、`空分组`（无标签） |
+| 标签（5 个） | `风景`、`人物`、`精选`、`草稿`（分属上述两个分组）+ 未分组标签 `待整理` |
+| 媒体—标签关联 | 10 行：同一标签可关联多个媒体（如 `风景` → `root.jpg`、`IMG_0001.jpg`），同一媒体可有多个标签（如 `IMG_0001.jpg` 同时有 `风景`、`人物`） |
+| 进度标记 | 3 行，均在 `clip.mp4`：`500ms` 备注“开场”、`1000ms` 备注“转场”、`1500ms` 空备注 |
+| `folder_order` | `legacy-library` 为空（0 行）；`legacy-library-manual` 为 4 行：`视频`(0)、`2月`(1)、`10月`(2)、`待整理`(3) |
+| 元数据 | 5 条图片记录均有宽高；`clip.mp4` / `clip_short.mp4` 有分辨率、时长、视频编码 `AVC`、音频编码 `AAC`、码率、帧率；`broken.mp4` 有 1 条空元数据行（除 `extracted_at` 外全部 NULL，对应 `docs/DATA_COMPATIBILITY.md` §3.2.3 / `VideoDurationReader`） |
+| 缩略图 | 6 张（走旧版 `ThumbnailService`：媒体 id `1.jpg`、`2.jpg`、`3.jpg`、`5.jpg`、`6.jpg`、`8.jpg`），均为 JPEG（文件头 `FF D8 FF`）；`IMG_0002.png` 已删除、`broken.mp4` 无法解码，因此这两条没有缩略图（生成器会打印提示并跳过） |
+| 各表行数 | `library_info=2`、`media=8`、`media_metadata=8`、`tag_groups=3`、`tags=5`、`media_tags=10`、`media_markers=3`、`folder_order=0`（name）或 `4`（manual） |
+| 体积 | 每份夹具约 124 KB（含 `.frameshelf/library.db` 86 KB），远小于 2 MB 上限 |
+
+生成器现场生成媒体源：图片由 SkiaSharp 绘制（160×120 / 240×160 / 320×240 / 200×150 PNG），视频由 PATH 中的
+`ffmpeg` 生成 1–2 秒 H.264 + AAC MP4（本次环境使用 `ffmpeg 9.1-full_build`）；若执行环境没有可用的 ffmpeg，
+生成器会输出警告并改用内嵌的 1 秒 64×64 H.264 + AAC MP4 样本（来自归档测试 `legacy/wpf/tests/FrameShelf.App.Tests/MediaInfoMetadataServiceTests.cs` 的 `TinyMp4Base64` 相同样本），
+因此视频仍具有真实时长/编码元数据。`broken.mp4` 是故意写入的不可解析文本，用来覆盖空元数据行。
+
+### 4.3 实现方式与与手工流程的偏差
+
+- 创建/打开资源库：`LibraryService.CreateAsync` / `OpenAsync` / `OpenStoreAsync`；文件夹：
+  `LibraryOrganizer.CreateFolderAsync`；导入：`ImportService.ImportAsync`（库内文件用 `ImportMode.Copy`，
+  外部引用用 `ImportMode.Reference`）；评分/标签/分组/关联/标记/元数据/文件夹顺序/缩略图：
+  `SqliteLibraryStore` 公开方法、`MediaInfoMetadataService`、`MetadataIndexer`（内部走 `VideoDurationReader`）、
+  `ThumbnailService.GetThumbnailAsync`。全部写入都经由旧版公开 API，未手写或伪造任何数据库行。
+- **控制台偏差**：旧版 `AppSettingsService` 的“指定路径”构造函数是 `internal`（只有测试程序集可见），
+  因此生成器不调用它，也不读写用户 `%LOCALAPPDATA%\FrameShelf\settings.json`；生成器自己实现只读的
+  `IAppSettingsService`（`ThumbnailCacheLimitBytes = 0` 表示不限制缓存、`FfmpegPath = null` 表示使用 PATH 中的
+  ffmpeg）传给旧版 `ThumbnailService`。旧版 `ThumbnailService` 内部仍按原逻辑使用 Shell → ffmpeg（视频）/
+  SkiaSharp（图片）。
+- 未依赖 WPF `Application` / `Dispatcher`；`ThumbnailService` 的 Shell 生成器自带 STA 工作线程，可直接在控制台进程运行。
+- **外部引用导入方式**：为了满足“绝对路径指向夹具目录内的文件”且仍走 `ImportService`，生成器先在系统临时目录
+  建立暂存资源库并导入媒体，再把外部引用文件放在最终输出目录的 `external\ref.jpg`，在暂存库上以
+  `ImportMode.Reference` 导入，使数据库记录最终目录的绝对路径；随后把暂存库内容复制到输出目录。
+  该绝对路径与机器/仓库路径相关（本次为 `D:\project\FrameShelf\tests\fixtures\legacy-library\external\ref.jpg`
+  与对应的 `legacy-library-manual` 路径），Rust 测试只应校验字段与 `Path.IsPathRooted`，不要断言换机器后仍存在；
+  由于 `external\ref.jpg` 位于资源库根目录内，旧版 `LibraryOrganizer.GetFolders` 会把 `external` 列为无媒体的物理文件夹，
+  清单的 `physical_folders` 也如实记录了它。
+- 丢失文件：`10月\IMG_0002.png` 导入并提取元数据后由 `File.Delete` 从磁盘删除，数据库记录与元数据行保留；
+  与旧版一致，丢失状态不落盘（`docs/DATA_COMPATIBILITY.md` §5.4）。
+- 缩略图跳过：旧版 `ThumbnailService` 对已删除文件直接返回 `null`；`broken.mp4` 的 Shell/ffmpeg 生成器均失败后
+  返回 `null`，所以夹具只有 6 张有效缩略图，这是旧版真实行为，不是缺少步骤。
+- WAL：写入完成后在暂存库上执行 `PRAGMA wal_checkpoint(TRUNCATE)`，再复制 `.frameshelf` 内容，输出目录不遗留
+  `library.db-wal` / `library.db-shm` 或 `.tmp` 文件。自检结束也会对最终副本做同样收尾。
+
+### 4.4 清单文件结构（Rust 测试断言依据）
+
+清单由旧版 `LibraryService` 重新打开夹具后读回生成，snake_case、2 空格缩进、UTF-8（不转义中文）：
+
+```json
+{
+  "generator": "legacy/wpf/tests/FrameShelf.FixtureGen",
+  "manifest_version": 1,
+  "library": {
+    "format_version": 1,
+    "name": "夹具资源库",
+    "created_at": "ISO 8601（library.json 原值）",
+    "schema_version": 1,
+    "library_info": { "folder_sort_mode": "name", "schema_version": "1" },
+    "folder_sort_mode": "name",
+    "folder_order": [],
+    "row_counts": { "library_info": 2, "media": 8, "media_metadata": 8, "tag_groups": 3, "tags": 5, "media_tags": 10, "media_markers": 3, "folder_order": 0 },
+    "physical_folders": ["10月", "2月", "2月\\2024", "2月\\2024\\春游", "external", "待整理", "视频"]
+  },
+  "media": [
+    {
+      "id": 1,
+      "location_kind": 0,
+      "stored_path": "root.jpg",
+      "folder": "",
+      "file_name": "root.jpg",
+      "kind": 0,
+      "size_bytes": 1553,
+      "modified_at": "ISO 8601（UTC，O 格式）",
+      "imported_at": "ISO 8601（UTC，O 格式）",
+      "rating": 5,
+      "metadata": {
+        "width": 160, "height": 120, "duration_ms": null,
+        "video_codec": null, "audio_codec": null, "bitrate": null, "frame_rate": null,
+        "extracted_at": "ISO 8601（UTC，O 格式）"
+      }
+    }
+  ],
+  "tag_groups": [ { "id": 1, "name": "题材" } ],
+  "tags": [ { "id": 1, "name": "风景", "group_id": 1, "media_count": 2 } ],
+  "media_tags": [ { "media_id": 1, "tag_id": 1 } ],
+  "markers": [ { "id": 1, "media_id": 5, "position_ms": 500, "note": "开场", "created_at": "ISO 8601" } ],
+  "thumbnails": [ { "media_id": 1, "file_name": "1.jpg", "size_bytes": 2270, "sha256": "…", "is_jpeg": true } ]
+}
+```
+
+- 清单中的时间戳均由旧版读回后按 `"O"`（UTC、7 位小数、`+00:00`）格式化，与 `library.db` 中保存的字符串一致；
+  `library.created_at` 为 `library.json` 中的原始字符串。
+- 媒体按 `id` 升序；`tag_groups`/`tags` 按旧版 `GetTagGroupsAsync`/`GetTagsAsync` 的 `name` 排序；
+  `media_tags` 按 `(media_id, tag_id)` 排序；`markers` 按 `(media_id, position_ms, id)` 排序；
+  `folder_order` 按 `position` 升序；`thumbnails` 按 `media_id` 升序。
+- 图片/视频 `kind`：`0 = 图片`、`1 = 视频`；`location_kind`：`0 = 库内文件`、`1 = 外部引用`。
+  `metadata` 为 `null` 表示 `media_metadata` 无行；对象中字段全为 `null` 但 `extracted_at` 非空表示“读过但无信息”的空行
+  （当前夹具中 `broken.mp4` 即此情况）。
+
+### 4.5 生成后自检与重新生成步骤
+
+1. 运行上述两条 `dotnet run` 命令（或只重生成其中一份）。
+2. 生成器自动执行自检：用旧版 `LibraryService.OpenAsync` 重新打开输出目录、`OpenStoreAsync` 读回
+   `media` / `media_metadata` / `tag_groups` / `tags` / `media_tags` / `media_markers` / `folder_order` /
+   `library_info` 与缩略图，校验数量、评分 0–5 覆盖、多层与数字文件夹、空文件夹、根目录文件、丢失文件、
+   绝对路径外部引用、标签分组/空分组/未分组、标记不同进度与空备注、完整元数据与空元数据行、缩略图 JPEG 魔数、
+   体积 ≤ 2 MB 且无 `.tmp` 残留；并把第二次打开读回的结果与磁盘上的 `.manifest.json` 做 `JsonNode.DeepEquals`
+   逐项比对。任何不一致都会以非零退出码失败。
+3. 自检通过后，直接检查工作区新增/变更的文件并提交夹具与清单即可（不需要也不应该手工编辑 `library.db` 或清单）。
+4. 重新生成会刷新 `library.json.createdAt`、`imported_at`、`extracted_at`、标记 `created_at`、外部引用的绝对路径、
+   媒体/缩略图字节与清单中的 SHA-256；如不需要刷新时间戳，请勿重复生成。

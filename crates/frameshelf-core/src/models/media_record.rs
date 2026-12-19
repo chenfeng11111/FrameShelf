@@ -1,0 +1,122 @@
+//! 资源库中登记的媒体项（对应旧版 `Models/MediaRecord.cs`）。
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::media_kind::MediaKind;
+use super::media_location_kind::MediaLocationKind;
+
+/// 在资源库中登记的媒体项（媒体表中的一行）。
+///
+/// 时间戳字段（`last_write_time`、`imported_at`）旧版为 UTC ISO 8601 `"O"` 格式的
+/// `DateTimeOffset`；Rust 侧保留原始 RFC 3339 文本，便于逐字节往返。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaRecord {
+    /// 稳定标识（自增主键）。
+    pub id: i64,
+    /// 库内文件或外部引用。
+    pub location_kind: MediaLocationKind,
+    /// 旧版属性名 `StoredPath`（数据库列 `path`）：
+    /// `Library` 时相对于资源库根目录，`Referenced` 时为绝对路径。
+    pub stored_path: String,
+    /// `stored_path` 的目录部分；位于资源库根目录时为空字符串。
+    pub folder: String,
+    /// 文件名（含扩展名）。
+    pub file_name: String,
+    /// 图片或视频。
+    pub kind: MediaKind,
+    /// 文件大小（字节）。
+    pub size_bytes: i64,
+    /// 文件最后修改时间（保留旧版写入的 RFC 3339 文本）。
+    pub last_write_time: String,
+    /// 导入时间（保留旧版写入的 RFC 3339 文本；旧版在插入时若为默认值则写 `UtcNow`）。
+    pub imported_at: String,
+    /// 0 表示未评分，否则为 1–5。
+    pub rating: i32,
+}
+
+impl MediaRecord {
+    /// 解析媒体记录对应的实际文件路径。
+    ///
+    /// - `Library`：`Path.Combine(libraryRoot, StoredPath)`（资源库整体移动后仍有效）；
+    /// - `Referenced`：直接返回绝对路径 `StoredPath`。
+    pub fn resolve_path(&self, library_root: impl AsRef<Path>) -> PathBuf {
+        if self.location_kind == MediaLocationKind::Library {
+            library_root.as_ref().join(&self.stored_path)
+        } else {
+            PathBuf::from(&self.stored_path)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample_record() -> MediaRecord {
+        MediaRecord {
+            id: 42,
+            location_kind: MediaLocationKind::Library,
+            stored_path: r"旅行\2024\a.jpg".to_string(),
+            folder: r"旅行\2024".to_string(),
+            file_name: "a.jpg".to_string(),
+            kind: MediaKind::Image,
+            size_bytes: 2048,
+            last_write_time: "2026-12-19T08:30:00.0000000+00:00".to_string(),
+            imported_at: "2026-12-19T08:31:00.0000000+00:00".to_string(),
+            rating: 3,
+        }
+    }
+
+    #[test]
+    fn serialize_json_uses_camel_case_and_enum_text() {
+        let record = sample_record();
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "id": 42,
+                "locationKind": "library",
+                "storedPath": r"旅行\2024\a.jpg",
+                "folder": r"旅行\2024",
+                "fileName": "a.jpg",
+                "kind": "image",
+                "sizeBytes": 2048,
+                "lastWriteTime": "2026-12-19T08:30:00.0000000+00:00",
+                "importedAt": "2026-12-19T08:31:00.0000000+00:00",
+                "rating": 3
+            })
+        );
+        let back: MediaRecord = serde_json::from_value(value).unwrap();
+        assert_eq!(back, record);
+    }
+
+    #[test]
+    fn resolve_path_joins_library_relative_path() {
+        let record = sample_record();
+        let root = Path::new(r"D:\Media\Library");
+        assert_eq!(record.resolve_path(root), root.join(r"旅行\2024\a.jpg"));
+        assert_eq!(
+            record.resolve_path(r"D:\Media\Library"),
+            PathBuf::from(r"D:\Media\Library\旅行\2024\a.jpg")
+        );
+    }
+
+    #[test]
+    fn resolve_path_returns_stored_absolute_path_for_referenced() {
+        let mut record = sample_record();
+        record.location_kind = MediaLocationKind::Referenced;
+        record.stored_path = r"D:\外部素材\clip.mp4".to_string();
+        record.folder = r"D:\外部素材".to_string();
+        record.file_name = "clip.mp4".to_string();
+        record.kind = MediaKind::Video;
+
+        assert_eq!(
+            record.resolve_path(r"D:\Media\Library"),
+            PathBuf::from(r"D:\外部素材\clip.mp4")
+        );
+    }
+}

@@ -22,3 +22,9 @@ Cargo.lock text eol=lf
 *.ico binary
 *.ttf binary
 *.woff2 binary
+
+# 旧库夹具里的媒体与数据库文件
+*.mp4 binary
+*.mkv binary
+*.webm binary
+*.db binary

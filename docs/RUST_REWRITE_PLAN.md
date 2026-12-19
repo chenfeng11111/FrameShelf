@@ -265,6 +265,8 @@ FrameShelf/
 
 **退出门禁**：旧版资源库夹具可完整读取且字段一致；规则与存储测试全绿。
 
+> **进度（2026-12-19）**：Phase 1 完成，退出门禁满足。`frameshelf-core` 已包含领域模型（`src/models/` 19 个模块）、纯规则（`src/rules/` 16 个模块）、SQLite 存储层（`src/store/` 与 `traits::LibraryBackend`）、设置服务、资源库服务与文件夹扫描（`src/services/`）；388 个单元测试与 2 个旧库夹具兼容性测试（`crates/frameshelf-core/tests/legacy_library_compat.rs`，两份夹具逐表逐字段与清单一致）全绿，clippy 与 fmt 通过。旧库夹具由 `legacy/wpf/tests/FrameShelf.FixtureGen/` 生成。已知偏差：自然排序与标签排序的 Windows 正式实现待 `frameshelf-platform-win` 注入；`.frameshelf` 隐藏属性由平台层设置；`library.json` 与 `settings.json` 的中文按 UTF-8 原样写入（旧版转义为 `\uXXXX`，JSON 语义相同）；`open` 只校验清单，数据库在 `open_store` 时打开并迁移。
+
 ### Phase 2 — 业务服务移植（4–5 周，可与 Phase 3 界面并行）
 
 对应旧代码：`ImportService`、`LibraryOrganizer`、`ThumbnailService/Cache/Loader`、`ShellThumbnailGenerator`、`FfmpegThumbnailGenerator`、`SkiaImageThumbnailGenerator`、`MediaInfoMetadataService`、`MetadataIndexer`、`VideoDurationReader`、`DuplicateScanService`、`MediaPlaybackCoordinator`。
