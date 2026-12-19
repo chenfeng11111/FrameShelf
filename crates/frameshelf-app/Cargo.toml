@@ -18,3 +18,6 @@ frameshelf-media.workspace = true
 frameshelf-platform-win.workspace = true
 frameshelf-ui.workspace = true
 rune.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

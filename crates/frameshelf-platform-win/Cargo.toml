@@ -10,3 +10,21 @@ workspace = true
 
 [dependencies]
 frameshelf-core.workspace = true
+# `#[windows::core::implement(...)]` 宏展开需要直接依赖 windows-core。
+windows-core = "=0.101.0"
+windows = { version = "=0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# Shell 缩略图读回 RGBA 后需要编码成 JPEG（与旧版 JpegBitmapEncoder 质量 85 对应）。
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

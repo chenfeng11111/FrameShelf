@@ -280,6 +280,8 @@ FrameShelf/
 
 **退出门禁**：核心服务层可在无 UI 情况下通过 Rust 测试完整跑通导入 → 浏览查询 → 重命名 → 查重 → 移出流程。
 
+> **进度（2026-12-19）**：Phase 2 完成，退出门禁满足。`frameshelf-core`：平台能力抽象（`traits` 中的 `RecycleBin`、`ThumbnailGenerator`、`ThumbnailProvider`、`MetadataReader`、`ThumbnailFingerprinter`）、`CancelToken`、播放占用协调器、导入、整理、缩略图服务与缓存、后台时长索引、查重服务（含手动分组规则），585 个单元测试通过；`frameshelf-platform-win`：回收站、Shell 缩略图、自然排序、默认程序打开与定位，22 个测试通过；`frameshelf-media`：MediaInfo 读取、Skia 图片缩略图、ffmpeg 截帧、画面指纹，25 个测试通过。端到端流程（导入 → 浏览查询 → 重命名 → 查重 → 移出）有两组测试：`crates/frameshelf-core/tests/phase2_flow.rs`（平台能力用假实现）与 `crates/frameshelf-app/tests/phase2_real_flow.rs`（真实 Shell / Skia / ffmpeg / MediaInfo / 回收站，缺 ffmpeg 或 MediaInfo DLL 时跳过），均通过。已知限制：Skia 预编译库不含 WebP 解码器；自然排序与标签排序的 Windows 正式实现由平台 crate 提供；真实流程测试会把临时文件送入本机回收站。
+
 ### Phase 3 — Rune 界面与交互（5–6 周）
 
 - `frameshelf-app`：`AppSpec`、主窗口与次窗口注册、`on_ready` 启动流程（最近资源库）、后台任务接线、`--library` 命令行参数、单实例/窗口激活、退出时释放播放器。

@@ -10,3 +10,10 @@ workspace = true
 
 [dependencies]
 frameshelf-core.workspace = true
+# MediaInfo C API 的动态加载。
+libloading = "=0.9.1"
+# 静态图 / 动图解码、缩放、EXIF 方向与 JPEG 编码。
+skia-safe = "=0.159.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

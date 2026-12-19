@@ -6,11 +6,13 @@
 //! [`crate::error::Result`]，不暴露任何 SQLite 类型。
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
+use crate::cancel::CancelToken;
 use crate::error::Result;
 use crate::models::{
-    FolderEntry, FolderOrderState, Library, MediaMarker, MediaMetadata, MediaQuery, MediaRecord,
-    Tag, TagGroup, VideoDurationEntry,
+    FolderEntry, FolderOrderState, Library, MediaKind, MediaMarker, MediaMetadata, MediaQuery,
+    MediaRecord, Tag, TagGroup, VideoDurationEntry,
 };
 
 /// 一个已打开资源库的数据访问后端。
@@ -152,4 +154,69 @@ pub trait LibraryBackend: Send + Sync {
 
     /// 删除单个进度标记。
     fn remove_marker(&self, marker_id: i64) -> Result<()>;
+}
+
+/// 把文件或目录送入回收站。
+///
+/// 旧版通过 VB `FileSystem.DeleteFile/DeleteDirectory(..., SendToRecycleBin)` 完成；
+/// Windows 实现由 `frameshelf-platform-win` 用 `IFileOperation` 提供。
+pub trait RecycleBin: Send + Sync {
+    /// 把 `path`（文件或目录）送入回收站。调用方保证路径存在。
+    ///
+    /// 目标被占用、无权限等失败返回 `Err`，由调用方决定记为失败还是中止；取消时返回
+    /// [`crate::Error::Cancelled`]。
+    fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<()>;
+}
+
+/// 缩略图生成管线中单个步骤的输入（对应旧版 `ThumbnailRequest`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThumbnailRequest {
+    /// 生成缩略图所用媒体文件的绝对路径。
+    pub source_path: PathBuf,
+    /// 生成器需要写入的 JPEG 文件的绝对路径。
+    pub destination_path: PathBuf,
+    /// 媒体文件的类型。
+    pub kind: MediaKind,
+    /// 配置的 ffmpeg 可执行文件；为 `None` 时从 `PATH` 中查找。
+    pub ffmpeg_path: Option<String>,
+}
+
+/// 缩略图生成管线中的一个步骤：生成器把一个 JPEG 文件写入目标路径，并报告是否成功；
+/// 由服务决定接下来运行哪个生成器（对应旧版 `IThumbnailGenerator`）。
+pub trait ThumbnailGenerator: Send + Sync {
+    /// 生成器名称，用于日志与测试断言。
+    fn name(&self) -> &'static str;
+
+    /// 为 `request.source_path` 创建缩略图并写入 `request.destination_path`。
+    ///
+    /// 无法生成缩略图时返回 `Ok(false)`；取消时返回 [`crate::Error::Cancelled`]。
+    fn try_generate(&self, request: &ThumbnailRequest, cancel: &CancelToken) -> Result<bool>;
+}
+
+/// 为媒体记录提供缩略图文件路径，必要时生成（对应旧版 `IThumbnailService.GetThumbnailAsync`）。
+pub trait ThumbnailProvider: Send + Sync {
+    /// 返回该记录的缩略图路径；无法生成时返回 `None`。
+    fn thumbnail_path(
+        &self,
+        library: &Library,
+        record: &MediaRecord,
+        cancel: &CancelToken,
+    ) -> Option<PathBuf>;
+}
+
+/// 从媒体文件中读取技术元数据（对应旧版 `IMetadataService`）。
+pub trait MetadataReader: Send + Sync {
+    /// 读取文件的元数据；无法读取时返回 `Ok(None)`。取消时返回 [`crate::Error::Cancelled`]。
+    fn extract(
+        &self,
+        file_path: &Path,
+        kind: MediaKind,
+        cancel: &CancelToken,
+    ) -> Result<Option<MediaMetadata>>;
+}
+
+/// 读取缩略图文件并计算画面指纹（查重的画面比对）。
+pub trait ThumbnailFingerprinter: Send + Sync {
+    /// 解码缩略图并计算 dHash；文件不存在或无法解码时返回 `None`。
+    fn fingerprint(&self, thumbnail_path: &Path) -> Option<u64>;
 }
