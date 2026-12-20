@@ -391,4 +391,4 @@
 ### 5.5 Dogfood、退出门禁与架构预留
 
 - [ ] P5-19 **Dogfood 与切换**：在副本资源库上 dogfood 一段时间并修复回归，确认后切换默认版本、归档 WPF 代码；本清单 100% 勾选或每个遗留项有明确说明与处置结论（含 P0/P1 遗留为 0） — 来源：PLAN Phase 5/退出门禁、§7 待确认 2 建议标准；验证：人工回归 + 清单核对；旧实现：无
-- [ ] P5-20 **Phase 6 架构预留（只做预留不实现）**：`frameshelf-core` 不依赖 Windows/Rune 平台 API；平台能力经 trait + 平台 crate 隔离；浏览/预览/查重经 `LibraryBackend`/`MediaSource` 抽象；核心模型与查询/结果结构可 `serde` 序列化；UI 保持响应式布局意识；本期不写网络代码、不引入服务端依赖、不纳入验收 — 来源：PLAN §2.5/§1.2；验证：代码审查 + 集成测试（无平台依赖检查）；旧实现：无（新架构约束）
+- [x] P5-20 **Phase 6 架构预留（只做预留不实现）**：`frameshelf-core` 不依赖 Windows/Rune 平台 API；平台能力经 trait + 平台 crate 隔离；浏览/预览/查重经 `LibraryBackend`/`MediaSource` 抽象；核心模型与查询/结果结构可 `serde` 序列化；UI 保持响应式布局意识；本期不写网络代码、不引入服务端依赖、不纳入验收 — 来源：PLAN §2.5/§1.2；验证：代码审查 + 集成测试（无平台依赖检查）；旧实现：无（新架构约束）。**结果（2026-12-20）**：`traits.rs` 新增 `MediaLocation`（本地/远程可序列化）与 `MediaSource`/`LocalMediaSource` 抽象；新增 `crates/frameshelf-core/tests/architecture_boundaries.rs` 检查核心 Cargo.toml/源码不引入 Windows/Rune/网络依赖，并验证媒体源解析与序列化往返

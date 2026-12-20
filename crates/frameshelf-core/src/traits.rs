@@ -8,12 +8,42 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::cancel::CancelToken;
 use crate::error::Result;
 use crate::models::{
     FolderEntry, FolderOrderState, Library, MediaKind, MediaMarker, MediaMetadata, MediaQuery,
     MediaRecord, Tag, TagGroup, VideoDurationEntry,
 };
+
+/// 媒体文件的可定位来源（Phase 6 预留）：本地文件路径或后续局域网/远程 URL。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "value")]
+pub enum MediaLocation {
+    /// 本地文件路径。
+    Local(PathBuf),
+    /// 远程 URL（后续 Android/局域网阶段使用）。
+    Remote(String),
+}
+
+/// 把媒体记录解析为可访问来源的抽象（Phase 6 预留）。
+///
+/// 当前 Windows 本地实现为 [`LocalMediaSource`]；后续远端资源库可实现为返回
+/// `http(s)` URL 的媒体源，浏览、预览与查重代码无需感知本地/远程差异。
+pub trait MediaSource: Send + Sync {
+    fn resolve(&self, library: &Library, record: &MediaRecord) -> MediaLocation;
+}
+
+/// 本地文件系统媒体源：复用 [`MediaRecord::resolve_path`] 语义。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LocalMediaSource;
+
+impl MediaSource for LocalMediaSource {
+    fn resolve(&self, library: &Library, record: &MediaRecord) -> MediaLocation {
+        MediaLocation::Local(record.resolve_path(library.root_path()))
+    }
+}
 
 /// 一个已打开资源库的数据访问后端。
 ///
