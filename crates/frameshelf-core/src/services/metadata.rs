@@ -12,7 +12,7 @@
 
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
-use crate::models::{Library, MediaKind, MediaMetadata, MediaRecord};
+use crate::models::{Library, MediaMetadata, MediaRecord};
 use crate::services::library::format_utc_now;
 use crate::services::playback::MediaPlaybackCoordinator;
 use crate::traits::{LibraryBackend, MetadataReader};
@@ -43,7 +43,7 @@ pub fn ensure_video_metadata(
         return Ok(false);
     }
 
-    let extracted = match reader.extract(&path, MediaKind::Video, cancel) {
+    let extracted = match reader.extract(&path, record.kind, cancel) {
         Ok(value) => value,
         Err(Error::Cancelled) => return Err(Error::Cancelled),
         Err(_) => None,
@@ -79,7 +79,7 @@ pub fn ensure_video_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{MediaLocationKind, MediaQuery};
+    use crate::models::{MediaKind, MediaLocationKind, MediaQuery};
     use crate::services::library::{create, open_store};
     use crate::store::SqliteLibraryStore;
     use std::path::{Path, PathBuf};

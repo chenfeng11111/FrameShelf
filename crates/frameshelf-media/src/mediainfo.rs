@@ -287,7 +287,8 @@ impl MediaInfoReader {
 
     /// 按应用运行时的查找顺序定位并加载 `libmediainfo.dll`：
     /// 环境变量 [`MEDIAINFO_DLL_ENV`]、可执行文件所在目录、工作目录与可执行文件祖先目录下的
-    /// `target/mediainfo`（开发构建），最后是 `target/native`。
+    /// `target/mediainfo`（开发构建），`target/native`，最后是本机 NuGet 包缓存
+    /// （`mediainfo.core.native`，方便直接运行 `cargo run` / `target` 下的可执行文件）。
     ///
     /// 打包后的应用把 DLL 放在可执行文件同目录；开发时 `scripts/dev-env.ps1` 会设置环境变量，
     /// 或由 `scripts/fetch-mediainfo.ps1` 下载到 `target/mediainfo`。
@@ -314,6 +315,16 @@ impl MediaInfoReader {
                 candidates.push(
                     current
                         .join("target")
+                        .join("mediainfo-cache")
+                        .join("extracted")
+                        .join("runtimes")
+                        .join("win-x64")
+                        .join("native")
+                        .join("libmediainfo.dll"),
+                );
+                candidates.push(
+                    current
+                        .join("target")
                         .join("native")
                         .join("libmediainfo.dll"),
                 );
@@ -327,15 +338,27 @@ impl MediaInfoReader {
         );
         candidates.push(
             PathBuf::from("target")
+                .join("mediainfo-cache")
+                .join("extracted")
+                .join("runtimes")
+                .join("win-x64")
                 .join("native")
                 .join("libmediainfo.dll"),
         );
+        candidates.push(
+            PathBuf::from("target")
+                .join("native")
+                .join("libmediainfo.dll"),
+        );
+        candidates.extend(nuget_mediainfo_candidates());
 
         let mut errors = Vec::new();
+        let mut seen: Vec<PathBuf> = Vec::new();
         for candidate in candidates {
-            if !candidate.is_file() {
+            if !candidate.is_file() || seen.contains(&candidate) {
                 continue;
             }
+            seen.push(candidate.clone());
             match Self::new(&candidate) {
                 Ok(reader) => return Ok(reader),
                 Err(error) => errors.push(format!("{}: {error}", candidate.display())),
@@ -349,6 +372,56 @@ impl MediaInfoReader {
             Error::Other(errors.join("; "))
         })
     }
+}
+
+/// 本机 NuGet 包缓存中的 `libmediainfo.dll` 候选路径（新版本优先）。
+///
+/// 旧的开发流程有时只恢复了 NuGet 缓存而没有运行 `scripts/fetch-mediainfo.ps1`，
+/// 直接启动 `target` 下的可执行文件时仍应能找到同版本的本地原生库。
+fn nuget_mediainfo_candidates() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(value) = std::env::var_os("NUGET_PACKAGES")
+        && !value.is_empty()
+    {
+        roots.push(PathBuf::from(value));
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE")
+        && !profile.is_empty()
+    {
+        let default_root = PathBuf::from(profile)
+            .join(".nuget")
+            .join("packages");
+        if !roots.contains(&default_root) {
+            roots.push(default_root);
+        }
+    }
+    nuget_mediainfo_candidates_in(&roots)
+}
+
+fn nuget_mediainfo_candidates_in(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for root in roots {
+        let package_dir = root.join("mediainfo.core.native");
+        let Ok(entries) = std::fs::read_dir(&package_dir) else {
+            continue;
+        };
+        let mut versions: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.is_dir())
+            .collect();
+        versions.sort();
+        for version_dir in versions.into_iter().rev() {
+            let candidate = version_dir
+                .join("runtimes")
+                .join("win-x64")
+                .join("native")
+                .join("libmediainfo.dll");
+            if candidate.is_file() {
+                candidates.push(candidate);
+            }
+        }
+    }
+    candidates
 }
 
 impl MetadataReader for MediaInfoReader {
@@ -622,6 +695,31 @@ mod tests {
         let workspace = tempdir().unwrap();
         let result = MediaInfoReader::new(workspace.path().join("missing-mediainfo.dll"));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn nuget_candidates_prefer_newest_version_and_skip_incomplete_packages() {
+        let workspace = tempdir().unwrap();
+        let root = workspace.path().join("packages");
+        let make = |version: &str| {
+            let dir = root
+                .join("mediainfo.core.native")
+                .join(version)
+                .join("runtimes")
+                .join("win-x64")
+                .join("native");
+            std::fs::create_dir_all(&dir).unwrap();
+            let dll = dir.join("libmediainfo.dll");
+            std::fs::write(&dll, b"dll").unwrap();
+            dll
+        };
+        let old = make("26.10.0");
+        let new = make("27.1.0");
+        // 没有原生 DLL 的包目录应被忽略。
+        std::fs::create_dir_all(root.join("mediainfo.core.native").join("99.0.0")).unwrap();
+
+        let candidates = nuget_mediainfo_candidates_in(&[root]);
+        assert_eq!(candidates, vec![new, old]);
     }
 
     #[test]

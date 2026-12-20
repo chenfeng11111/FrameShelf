@@ -208,6 +208,24 @@ pub(super) fn poll_preview_animation(
     changed
 }
 
+fn metadata_is_empty(metadata: &MediaMetadata) -> bool {
+    metadata.width.is_none()
+        && metadata.height.is_none()
+        && metadata.duration_ms.is_none()
+        && metadata.video_codec.is_none()
+        && metadata.audio_codec.is_none()
+        && metadata.bitrate.is_none()
+        && metadata.frame_rate.is_none()
+}
+
+fn metadata_unavailable_message(kind: MediaKind) -> String {
+    if kind == MediaKind::Video {
+        "无法读取此视频的信息（文件可能损坏、格式不受支持，或无访问权限）。".to_string()
+    } else {
+        "无法读取此图片的信息（文件可能损坏、格式不受支持，或无访问权限）。".to_string()
+    }
+}
+
 impl AppState {
     // ── Preview identity / loading ───────────────────────────────────────────
 
@@ -378,53 +396,77 @@ impl AppState {
     }
 
     pub fn schedule_primary_metadata(&mut self) {
+        self.browse.metadata_error = None;
         let Some(primary_id) = self.browse.selection.primary else {
             self.browse.metadata_loading = None;
             return;
         };
         let Some(item) = self.item_by_id(primary_id).cloned() else {
+            self.browse.metadata_loading = None;
             return;
         };
-        if item.metadata.is_some() {
-            if let Some(metadata) = &item.metadata
-                && item.record.kind == MediaKind::Video
-            {
+        if let Some(metadata) = &item.metadata {
+            if item.record.kind == MediaKind::Video {
                 self.preview.duration_ms = metadata.duration_ms.unwrap_or(0);
                 self.preview.sync_time_text();
             }
             self.browse.metadata_loading = None;
+            if metadata_is_empty(metadata) {
+                let message = metadata_unavailable_message(item.record.kind);
+                self.browse.metadata_error = Some((primary_id, message));
+            }
             return;
         }
         let Some(services) = self.services() else {
+            self.browse.metadata_loading = None;
+            return;
+        };
+        let Some(reader) = services.metadata_reader.clone() else {
+            self.browse.metadata_loading = None;
+            let reason = services
+                .metadata_reader_error
+                .clone()
+                .unwrap_or_else(|| "未找到 libmediainfo.dll".to_string());
+            self.browse.metadata_error =
+                Some((primary_id, format!("无法读取媒体信息：{reason}")));
             return;
         };
         let backend = services.backend.clone();
-        let reader = services.metadata_reader.clone();
         let library = services.library.clone();
         let playback = services.playback.clone();
+        let kind = item.record.kind;
         self.browse.metadata_generation = self.browse.metadata_generation.wrapping_add(1);
         let token = self.browse.metadata_generation;
         self.browse.metadata_loading = Some(primary_id);
         let tx = self.make_poster();
         self.spawn_task("frameshelf-detail-metadata", move || {
             let existing = backend.get_metadata(primary_id).ok().flatten();
-            let metadata = match existing {
-                Some(metadata) => Some(metadata),
-                None => {
-                    if let Some(reader) = reader {
-                        let cancel = CancelToken::new();
-                        let _ = frameshelf_core::services::metadata::ensure_video_metadata(
-                            &item.record,
-                            &library,
-                            backend.as_ref(),
-                            reader.as_ref(),
-                            &cancel,
-                            Some(playback.as_ref()),
-                        );
-                        backend.get_metadata(primary_id).ok().flatten()
-                    } else {
+            let (metadata, error_text) = match existing {
+                Some(metadata) if !metadata_is_empty(&metadata) => (Some(metadata), None),
+                _ => {
+                    // 缺失或之前分析失败留下的空行：用户主动选中时重新读取一次。
+                    let cancel = CancelToken::new();
+                    let result = frameshelf_core::services::metadata::ensure_video_metadata(
+                        &item.record,
+                        &library,
+                        backend.as_ref(),
+                        reader.as_ref(),
+                        &cancel,
+                        Some(playback.as_ref()),
+                    );
+                    let metadata = backend.get_metadata(primary_id).ok().flatten();
+                    let error_text = if metadata
+                        .as_ref()
+                        .is_some_and(|metadata| !metadata_is_empty(metadata))
+                    {
                         None
-                    }
+                    } else {
+                        Some(match result {
+                            Err(error) => format!("无法读取媒体信息：{error}"),
+                            Ok(_) => metadata_unavailable_message(kind),
+                        })
+                    };
+                    (metadata, error_text)
                 }
             };
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
@@ -432,9 +474,12 @@ impl AppState {
                     return;
                 }
                 s.browse.metadata_loading = None;
-                if let Some(metadata) = metadata {
+                if let Some(metadata) = metadata
+                    && !metadata_is_empty(&metadata)
+                {
                     s.apply_metadata_to_item(primary_id, metadata, backend.as_ref());
                 }
+                s.browse.metadata_error = error_text.map(|text| (primary_id, text));
             })));
         });
     }

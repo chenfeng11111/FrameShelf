@@ -283,7 +283,12 @@ impl LibraryFactory for AppLibraryFactory {
             settings.thumbnail_cache_limit_bytes,
         ));
         let thumbnails: Arc<dyn ThumbnailProvider> = thumbnail_service.clone();
-        let metadata_reader = MediaInfoReader::load_default()
+        let metadata_reader_result = MediaInfoReader::load_default();
+        let metadata_reader_error = metadata_reader_result
+            .as_ref()
+            .err()
+            .map(|error| error.to_string());
+        let metadata_reader = metadata_reader_result
             .ok()
             .map(|reader| Arc::new(reader) as Arc<dyn frameshelf_core::traits::MetadataReader>);
         let fingerprinter: Arc<dyn frameshelf_core::traits::ThumbnailFingerprinter> =
@@ -296,6 +301,7 @@ impl LibraryFactory for AppLibraryFactory {
                 backend: store,
                 thumbnails: Some(thumbnails),
                 metadata_reader,
+                metadata_reader_error,
                 fingerprinter: Some(fingerprinter),
                 recycle_bin: Some(recycle_bin),
                 thumbnail_loader: Some(Arc::new(AppThumbnailLoader)),

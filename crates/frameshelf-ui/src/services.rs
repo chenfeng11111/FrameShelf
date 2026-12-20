@@ -108,6 +108,8 @@ pub struct LibraryServices {
     pub backend: Arc<dyn LibraryBackend>,
     pub thumbnails: Option<Arc<dyn ThumbnailProvider>>,
     pub metadata_reader: Option<Arc<dyn MetadataReader>>,
+    /// 创建元数据读取器失败时的原因（用于详情面板给出明确提示）。
+    pub metadata_reader_error: Option<String>,
     pub fingerprinter: Option<Arc<dyn ThumbnailFingerprinter>>,
     pub recycle_bin: Option<Arc<dyn RecycleBin>>,
     pub thumbnail_loader: Option<Arc<dyn ThumbnailBitmapLoader>>,
@@ -123,6 +125,7 @@ impl LibraryServices {
             backend,
             thumbnails: None,
             metadata_reader: None,
+            metadata_reader_error: None,
             fingerprinter: None,
             recycle_bin: None,
             thumbnail_loader: None,

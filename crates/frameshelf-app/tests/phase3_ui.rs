@@ -140,6 +140,7 @@ fn fake_services(
         backend,
         thumbnails: Some(Arc::new(FakeThumbProvider)),
         metadata_reader: Some(Arc::new(FakeMetadataReader)),
+        metadata_reader_error: None,
         fingerprinter: Some(Arc::new(FakeFingerprinter)),
         recycle_bin: Some(Arc::new(FakeRecycleBin)),
         thumbnail_loader: Some(Arc::new(FakeThumbLoader)),

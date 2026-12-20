@@ -296,6 +296,8 @@ pub struct BrowseState {
     pub metadata_due: Option<f64>,
     pub metadata_generation: u64,
     pub metadata_loading: Option<i64>,
+    /// 当前详情面板读取媒体信息失败时的提示（媒体 id 与文本）。
+    pub metadata_error: Option<(i64, String)>,
     /// Accumulated precise (trackpad) wheel delta for one-row-per-notch scrolling.
     pub wheel_accum: f32,
 }
@@ -331,6 +333,7 @@ impl Default for BrowseState {
             metadata_due: None,
             metadata_generation: 0,
             metadata_loading: None,
+            metadata_error: None,
             wheel_accum: 0.0,
         }
     }

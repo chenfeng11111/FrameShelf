@@ -804,6 +804,12 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
     let multi = selected_count > 1;
     let metadata_loading = s.browse.metadata_loading == Some(record.id);
     let metadata = item.metadata.clone();
+    let metadata_error = s
+        .browse
+        .metadata_error
+        .as_ref()
+        .filter(|(media_id, _)| *media_id == record.id)
+        .map(|(_, text)| text.clone());
 
     let mut content = col().key("detail-content").w_full().gap(2.0);
 
@@ -979,11 +985,20 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                 ));
             }
         }
-        let media_col = col()
+        let mut media_col = col()
             .key("detail-media-col")
             .w_full()
             .gap(0.0)
             .child(media_grid);
+        if let Some(error) = metadata_error {
+            media_col = media_col.child(
+                text(error)
+                    .key("detail-media-error")
+                    .font(crate::theme::MICRO)
+                    .color(crate::theme::danger(dark))
+                    .wrap(),
+            );
+        }
         content = content
             .child(
                 row()
