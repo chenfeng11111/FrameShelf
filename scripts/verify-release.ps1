@@ -191,6 +191,12 @@ try {
             }
         } else {
             Write-Info "Package MediaInfo native DLL present: $($mediaInfoDlls[0].Name)"
+            $cryptoDll = Join-Path $DistDir 'libcrypto-4-x64.dll'
+            if (-not (Test-Path -LiteralPath $cryptoDll -PathType Leaf)) {
+                Add-Error 'Package libmediainfo.dll dependency libcrypto-4-x64.dll is missing.'
+            } else {
+                Write-Info 'Package MediaInfo dependency libcrypto-4-x64.dll present'
+            }
         }
 
         $sourcesDir = Join-Path $RepoRoot 'dist\sources'

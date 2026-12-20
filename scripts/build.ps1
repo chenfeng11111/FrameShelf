@@ -121,31 +121,41 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($MediaInfoDir)) { $searchDirs.Add($MediaInfoDir) }
     $searchDirs.Add((Join-Path $RepoRoot 'target\mediainfo'))
     $searchDirs.Add((Join-Path $RepoRoot 'target\native'))
-    $mediainfoFiles = New-Object System.Collections.Generic.List[System.IO.FileInfo]
-    $seenMediaInfo = @{}
+    $mediaInfoDirs = New-Object System.Collections.Generic.List[string]
+    $seenMediaInfoDir = @{}
     foreach ($dir in $searchDirs) {
         if ([string]::IsNullOrWhiteSpace($dir)) { continue }
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         $found = @(Get-ChildItem -LiteralPath $dir -Filter '*mediainfo*.dll' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName)
         foreach ($file in $found) {
-            $key = $file.FullName.ToLowerInvariant()
-            if (-not $seenMediaInfo.ContainsKey($key)) {
-                $seenMediaInfo[$key] = $true
-                $mediainfoFiles.Add($file)
+            $dirKey = $file.DirectoryName.ToLowerInvariant()
+            if (-not $seenMediaInfoDir.ContainsKey($dirKey)) {
+                $seenMediaInfoDir[$dirKey] = $true
+                $mediaInfoDirs.Add($file.DirectoryName)
             }
         }
     }
-    if ($mediainfoFiles.Count -gt 0) {
-        foreach ($file in $mediainfoFiles) {
-            if (Test-Path -LiteralPath (Join-Path $outDir $file.Name)) {
-                Write-Warn "MediaInfo DLL name collision for $($file.Name); keeping first copy."
-                continue
+    $copiedMediaInfo = $false
+    $seenCopiedName = @{}
+    foreach ($dir in $mediaInfoDirs) {
+        # Copy libmediainfo.dll together with its sibling runtime DLLs
+        # (e.g. libcrypto-4-x64.dll, brotli*.dll, libcurl/libssl/libssh2).
+        $dlls = @(Get-ChildItem -LiteralPath $dir -Filter '*.dll' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+        foreach ($dll in $dlls) {
+            $key = $dll.Name.ToLowerInvariant()
+            if ($seenCopiedName.ContainsKey($key)) { continue }
+            $seenCopiedName[$key] = $true
+            Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $outDir $dll.Name) -Force
+            $copied.Add($dll.Name)
+            if ($dll.Name -match 'mediainfo') {
+                $copiedMediaInfo = $true
+                Write-Info "Copied MediaInfo native library $($dll.Name) from $dir"
+            } else {
+                Write-Info "Copied MediaInfo dependency DLL $($dll.Name) from $dir"
             }
-            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $outDir $file.Name) -Force
-            $copied.Add($file.Name)
-            Write-Info "Copied MediaInfo native library $($file.Name) from $($file.DirectoryName)"
         }
-    } else {
+    }
+    if (-not $copiedMediaInfo) {
         $searched = (@($searchDirs | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) -join ', ')
         if ([string]::IsNullOrWhiteSpace($searched)) { $searched = 'target\mediainfo, target\native (none exist)' }
         $missing.Add('MediaInfo native library')
