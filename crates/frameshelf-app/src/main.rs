@@ -531,7 +531,12 @@ fn main() {
             state.save_layout_snapshot();
         })
         .maximized(settings.window_maximized)
-        .color_scheme(frameshelf_ui::theme::color_scheme(settings.theme));
+        .color_scheme(frameshelf_ui::theme::color_scheme(settings.theme))
+        // 规避 Rune 的 Win32 分层 tooltip 丢字问题（anomalyco/rune#10712）：
+        // 默认的 WindfoilChromium 会在 GPU 侧填充字形图集，弹层再用 CPU 绘制 tooltip 时，
+        // 已由 GPU 填充的字形在 CPU 图集副本中为空。DirectWrite 的掩码始终写回 CPU 图集，
+        // 不会出现空洞；待 Rune 修复该问题后可移除此设置恢复默认观感。
+        .font_smoothing(rune::FontSmoothing::DirectWrite);
     if let (Some(left), Some(top)) = (settings.window_left, settings.window_top) {
         app = app.logical_position((left, top));
     }
