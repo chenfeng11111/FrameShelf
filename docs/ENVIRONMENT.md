@@ -3,6 +3,8 @@
 检测日期：2026-12-11  
 检测目录：`D:\Project\FrameShelf`
 
+> 注：本文记录 WPF 归档阶段的环境与构建验证；原 C# / WPF 源码（含 `legacy/wpf/FrameShelf.sln`）现保存在 `archive/wpf` 存档分支，`main` 为 Rust 实现。
+
 ## 1. 环境状态
 
 | 项目 | 状态 | 版本 / 说明 |

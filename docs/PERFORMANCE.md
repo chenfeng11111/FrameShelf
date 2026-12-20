@@ -11,11 +11,9 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\benchmark-10k.ps1 `
   -Count 10000 -Runs 3 -OutputJson docs\PERFORMANCE_BASELINE_RUST.json
 
-# WPF 归档版本同数据集对照（引用 legacy/wpf 项目，直接测业务/存储层）
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\benchmark-wpf-10k.ps1 `
-  -Count 10000 -Runs 3
-
-# ±20% 门禁对比（WPF 脚本结束时自动执行，也可单独运行）
+# WPF 对照与 ±20% 门禁结果已存档在 docs/PERFORMANCE_BASELINE_WPF.json 与
+# docs/PERFORMANCE_COMPARISON.json；原 WPF 基准脚本与 legacy/wpf 已随 C# 代码从 main 移除，
+# 可单独运行比较脚本复核已有 JSON：
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\compare-performance.ps1 `
   -RustJson docs\PERFORMANCE_BASELINE_RUST.json `
   -WpfJson docs\PERFORMANCE_BASELINE_WPF.json `
@@ -28,7 +26,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\benchmark-ui-10k.ps1
 
 - 数据规模：10,000 条媒体（约 80% 图片、20% 视频带时长/分辨率元数据，200 组重复时长），分布在 50 个二级文件夹；
 - 每项指标取 3 次运行的中位数；峰值内存通过轮询进程 `WorkingSet64` 采样；临时资源库运行后自动删除；
-- WPF 对照脚本在 `target/wpf-bench/` 生成临时控制台工程引用归档的 `legacy/wpf/src/FrameShelf.App`，不修改归档源码；它测量业务/存储层耗时，不包含 WPF 渲染管线（界面层由 Rune 无头基准单独衡量）；
+- WPF 对照在重写验收期通过临时控制台工程引用归档的 WPF 项目完成，测量业务/存储层耗时，不包含 WPF 渲染管线（界面层由 Rune 无头基准单独衡量）；原 WPF 源码与基准脚本已归档到 `archive/wpf` 分支/从 `main` 移除，结果保留在本仓库；
 - 门禁口径：所有指标越低越好，要求 `Rust <= WPF * 1.20`（允许 Rust 比 WPF 慢 20% 以内），数据条数与查重组数必须完全一致。
 
 ## 2. Rust 核心层基准（2026-12-20，3 次中位数）
