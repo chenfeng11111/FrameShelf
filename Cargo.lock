@@ -322,7 +322,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "frameshelf-app"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "frameshelf-core",
  "frameshelf-media",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "frameshelf-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "frameshelf-media"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "frameshelf-core",
  "libloading 0.9.1",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "frameshelf-platform-win"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "frameshelf-core",
  "image",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "frameshelf-release-signer"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ed25519-dalek",
  "windows-sys",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "frameshelf-ui"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "frameshelf-core",
  "rune",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "frameshelf-update"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ed25519-dalek",
  "frameshelf-core",
