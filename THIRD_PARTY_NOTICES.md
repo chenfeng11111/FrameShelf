@@ -38,11 +38,15 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 
 | 组件 | 版本 | 许可证 | 源码获取地址 | 用途 | 核验状态 / 备注 |
 | --- | --- | --- | --- | --- | --- |
-| **Rune** | 0.0.1（git revision `60cc4d6173295bc40ed772d48fe60587ee4b1669`） | MIT | https://github.com/anomalyco/rune/tree/60cc4d6173295bc40ed772d48fe60587ee4b1669 | Rust 原生 GPU 渲染 UI 框架（窗口、控件、事件、`El::native_view` 宿主） | 版本/revision 已通过 `.rune-pin.json`、`Cargo.lock` 与上游 `Cargo.toml` 核实；许可证原文已归档：`licenses/rune/LICENSE`（MIT，Copyright (c) 2026 Anomaly）。Rune 的传递依赖许可证待发布前统一补录。 |
-| **Skia**（经 `skia-safe` / Rune `rune-image`） | 待核实（当前 `Cargo.lock` 未包含） | BSD-3-Clause | https://skia.org/ ；https://github.com/rust-skia/rust-skia | 图片解码、动图逐帧合成、缩放与 dHash 计算 | 待核实：具体 `skia-safe` / Skia 版本与随附许可证文本待依赖接入后登记。 |
-| **rusqlite**（bundled SQLite） | 待核实（当前 `Cargo.lock` 未包含） | MIT（rusqlite）；内嵌 SQLite 为 Public Domain | https://github.com/rusqlite/rusqlite | 资源库 SQLite 持久化（WAL 模式） | 待核实：版本待依赖接入后从 `Cargo.lock` 回填；rusqlite 与 SQLite 的许可证/来源说明待补齐。 |
-| **MediaInfo** | 待核实（原生库/FFI 尚未接入；本机 CLI 26.10 仅用于参考，不代表可分发版本） | BSD-2-Clause | https://mediaarea.net/MediaInfo ；https://github.com/MediaArea/MediaInfo | 媒体元数据读取（时长、编码、分辨率等） | 待核实：将随 FFI 接入固定原生库版本并补齐许可证文本；当前 `licenses/` 尚未包含 MediaInfo 文本，`scripts/build.ps1` 在缺少 MediaInfo 原生库时会发出警告。 |
-| **windows** crate（windows-rs） | 待核实（当前 `Cargo.lock` 未包含） | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | Win32 API 绑定（窗口、Shell/COM、回收站、文件对话框、剪贴板等） | 待核实：版本待依赖接入后从 `Cargo.lock` 回填；许可证文本待补。 |
+| **Rune** | 0.0.1（git revision `60cc4d6173295bc40ed772d48fe60587ee4b1669`） | MIT | https://github.com/anomalyco/rune/tree/60cc4d6173295bc40ed772d48fe60587ee4b1669 | Rust 原生 GPU 渲染 UI 框架（窗口、控件、事件、`El::native_view` 宿主） | 版本/revision 已通过 `.rune-pin.json`、`Cargo.lock` 与上游 `Cargo.toml` 核实；许可证原文已归档：`licenses/rune/LICENSE`。Rune 的传递依赖（Cargo.lock 中全部 crate）仍待发布前统一补录 |
+| **skia-safe / skia-bindings**（含 Skia） | `skia-safe` / `skia-bindings` 0.159.0（`Cargo.lock`） | wrapper MIT；Skia BSD-3-Clause | https://github.com/rust-skia/rust-skia ；https://skia.org/ | 图片解码、动图逐帧合成、缩放与 dHash 计算 | 版本已通过 `Cargo.lock` 核实；Skia 许可证原文见 `licenses/skia/LICENSE` |
+| **rusqlite / libsqlite3-sys（bundled SQLite）** | `rusqlite` 0.44.0、`libsqlite3-sys` 0.41.0（`Cargo.lock`） | MIT；内嵌 SQLite 为 Public Domain | https://github.com/rusqlite/rusqlite | 资源库 SQLite 持久化（WAL 模式） | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/rusqlite/LICENSE`、`LICENSE-libsqlite3-sys` |
+| **MediaInfo** | 26.10.0.0（`target/mediainfo/libmediainfo.dll` 文件版本；CLI 版本一致） | BSD-2-Clause | https://mediaarea.net/MediaInfo ；https://github.com/MediaArea/MediaInfo | 媒体元数据读取（时长、编码、分辨率等） | 版本与版权已通过 DLL VersionInfo 核实；许可证原文见 `licenses/mediainfo/LICENSE`；原生库及其依赖 DLL 由 `scripts/build.ps1` 一并复制 |
+| **windows / windows-core**（windows-rs） | 0.101.0（`Cargo.lock`） | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | Win32 API 绑定（窗口、Shell/COM、回收站、文件对话框等） | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/windows-rs/license-mit`、`license-apache-2.0` |
+| **image** | 0.25.10（`Cargo.lock`） | MIT OR Apache-2.0 | https://github.com/image-rs/image | Shell 缩略图 JPEG 编码 | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/image/LICENSE-MIT`、`LICENSE-APACHE` |
+| **serde / serde_json** | `serde` 1.0.230、`serde_json` 1.0.157（`Cargo.lock`） | MIT OR Apache-2.0 | https://github.com/serde-rs/serde ；https://github.com/serde-rs/json | 配置/清单/模型序列化 | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/serde/`、`licenses/serde_json/` |
+| **thiserror** | 2.0.21（`Cargo.lock`） | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror | 核心层错误类型派生 | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/thiserror/` |
+| **libloading** | 0.9.1（`Cargo.lock`） | ISC | https://github.com/nagisa/rust_libloading | 动态加载 `libmpv-2.dll` / `libmediainfo.dll` | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/libloading/LICENSE` |
 
 缩略图兜底使用的 `ffmpeg` / `ffprobe` 由用户自行安装（PATH 或设置中的 `ffmpegPath`），不随 FrameShelf 分发。
 
@@ -53,6 +57,13 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 - `licenses/mpv/Copyright` — mpv 版权与归属说明
 - `licenses/ffmpeg/COPYING.GPLv2`、`COPYING.GPLv3`、`COPYING.LGPLv2.1`、`COPYING.LGPLv3`、`LICENSE.md` — FFmpeg 上游许可证文本（预编译包内的 FFmpeg 以 GPLv3 条款分发，`COPYING.GPLv3` 是随包必需文本）
 - `licenses/rune/LICENSE` — Rune revision `60cc4d6173295bc40ed772d48fe60587ee4b1669` 的 MIT 许可证全文
+- `licenses/skia/LICENSE` — Skia BSD-3-Clause 许可证文本
+- `licenses/mediainfo/LICENSE` — MediaInfo BSD-2-Clause 许可证文本
+- `licenses/rusqlite/LICENSE`、`LICENSE-libsqlite3-sys` — rusqlite / libsqlite3-sys MIT 许可证文本
+- `licenses/windows-rs/license-mit`、`license-apache-2.0` — windows-rs 双许可证文本
+- `licenses/image/LICENSE-MIT`、`LICENSE-APACHE` — image crate 双许可证文本
+- `licenses/serde/`、`licenses/serde_json/`、`licenses/thiserror/` — 对应 crate 的 MIT / Apache-2.0 许可证文本
+- `licenses/libloading/LICENSE` — libloading ISC 许可证文本
 
 以上文件均从上游对应 commit 的源码/仓库原文复制，未作改写；来源与 SHA-256 见
 `licenses/README.md`。

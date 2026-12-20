@@ -111,7 +111,22 @@ try {
         'licenses/ffmpeg/COPYING.LGPLv2.1',
         'licenses/ffmpeg/COPYING.LGPLv3',
         'licenses/ffmpeg/LICENSE.md',
-        'licenses/rune/LICENSE'
+        'licenses/rune/LICENSE',
+        'licenses/skia/LICENSE',
+        'licenses/mediainfo/LICENSE',
+        'licenses/rusqlite/LICENSE',
+        'licenses/rusqlite/LICENSE-libsqlite3-sys',
+        'licenses/windows-rs/license-mit',
+        'licenses/windows-rs/license-apache-2.0',
+        'licenses/image/LICENSE-MIT',
+        'licenses/image/LICENSE-APACHE',
+        'licenses/serde/LICENSE-MIT',
+        'licenses/serde/LICENSE-APACHE',
+        'licenses/serde_json/LICENSE-MIT',
+        'licenses/serde_json/LICENSE-APACHE',
+        'licenses/thiserror/LICENSE-MIT',
+        'licenses/thiserror/LICENSE-APACHE',
+        'licenses/libloading/LICENSE'
     )
     foreach ($rel in $requiredLicenseFiles) {
         Require-File (Join-Path $RepoRoot $rel) "License file $rel" | Out-Null
