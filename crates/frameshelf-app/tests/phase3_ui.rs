@@ -452,6 +452,7 @@ fn rating_tag_picker_and_rating_note_flow() {
         factory: state.app_services.factory.clone(),
         playback_backend: None,
         window_activator: None,
+        update_backend: None,
     };
     let mut rt = runtime_with(state);
     rt.click(&format!("card-{a_id}"));
@@ -561,7 +562,7 @@ fn about_dialog_shows_version_license_and_third_party_links() {
     );
     let body = elem_text(&rt, "dialog-message-body").unwrap_or_default();
     for needle in [
-        "0.1.0",
+        "1.0",
         "GPL-2.0-or-later",
         "mpv",
         "FFmpeg",
@@ -1247,6 +1248,7 @@ fn settings_and_folders_order_persist_and_recent_libraries_update() {
         factory: state.app_services.factory.clone(),
         playback_backend: None,
         window_activator: None,
+        update_backend: None,
     };
     // Sort top-level folders manually and pin B to top.
     state.pin_folder_to_top(&FolderKey::library("B"));

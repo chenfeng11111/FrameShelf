@@ -79,10 +79,13 @@ crates/
 ## 6. 构建与发布
 
 - `scripts/build.ps1`：构建 release 版 `frameshelf`，汇总原生 DLL、许可证、第三方声明、对应源码归档与版本信息，原子输出到 `dist/FrameShelf/`；支持 `-Zip` 生成便携压缩包。
-- `scripts/fetch-libmpv.ps1`：下载并校验预编译 `libmpv-2.dll`。
+- `scripts/fetch-libmpv.ps1` / `scripts/fetch-mediainfo.ps1`：下载并校验预编译 `libmpv-2.dll` 与固定版本 MediaInfo x64 DLL 包。
 - `scripts/package-sources.ps1`：归档对应版本的 mpv / FFmpeg 源码与构建说明。
+- `scripts/package-release.ps1` / `scripts/installer.iss`：生成自动更新包、`latest.json`、Ed25519 签名、按用户安装包与源码归档；配合 `.github/workflows/release.yml` 在 `v<major>.<minor>` tag 上发布 GitHub Release。
 - `scripts/verify-release.ps1` / `verify-clean-package.ps1` / `smoke-package.ps1`：校验发布物、许可证材料与干净环境启动。
 - `scripts/benchmark-10k.ps1` 与 `scripts/benchmark-ui-10k.ps1`：10k 媒体库核心层与无头界面性能基准。
+
+应用内更新系统见 `docs/UPDATES.md`：版本号采用两位式 `major.minor`（如 `1.0`、`1.10`）；`frameshelf-update` 通过 WinHTTP 检查 GitHub Release 的 `latest.json`（Ed25519 签名）并在应用内下载、校验、退出后由更新助手替换安装目录并重启。
 
 ## 7. 测试分层
 

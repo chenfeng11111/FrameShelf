@@ -1,0 +1,20 @@
+[package]
+name = "frameshelf-release-signer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "frameshelf-release-signer"
+path = "src/main.rs"
+
+[dependencies]
+ed25519-dalek = "=2.2.0"
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+] }

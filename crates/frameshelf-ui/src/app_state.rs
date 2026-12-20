@@ -34,6 +34,9 @@ pub mod folders_tags;
 pub mod library;
 pub mod preview_detail;
 pub mod thumbs;
+pub mod update;
+
+pub use update::{UpdateDialogState, UpdateInfoState, UpdateUiState};
 
 /// A closure applied on the UI thread after background work completes.
 pub type UiAction = Box<dyn FnOnce(&mut AppState) + Send>;
@@ -917,12 +920,19 @@ pub enum MessageKind {
     Info,
 }
 
+/// 普通消息弹窗上的附加操作按钮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageExtraAction {
+    CheckUpdate,
+}
+
 pub struct MessageState {
     pub kind: MessageKind,
     pub title: String,
     pub message: String,
     pub confirm_label: String,
     pub action: MessageAction,
+    pub extra_action: Option<MessageExtraAction>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -933,6 +943,7 @@ pub enum DialogState {
     TagPicker(TagPickerDialogState),
     TextPrompt(TextPromptDialogState),
     RatingNote(RatingNoteDialogState),
+    Update(UpdateDialogState),
 }
 
 impl DialogState {
@@ -944,6 +955,7 @@ impl DialogState {
             Self::TagPicker(_) => "dialog-tag-picker",
             Self::TextPrompt(_) => "dialog-text-prompt",
             Self::RatingNote(_) => "dialog-rating-note",
+            Self::Update(_) => "dialog-update",
         }
     }
 
@@ -955,12 +967,14 @@ impl DialogState {
             Self::TagPicker(_) => "添加标签",
             Self::TextPrompt(state) => &state.title,
             Self::RatingNote(_) => "评分备注",
+            Self::Update(_) => "检查更新",
         }
     }
 
     pub fn allows_close(&self) -> bool {
         match self {
             Self::Import(state) => !state.is_running,
+            Self::Update(state) => state.allows_close(),
             _ => true,
         }
     }
@@ -1034,6 +1048,7 @@ pub struct AppState {
     pub work_area: (f32, f32),
     pub duplicate_counters: DuplicateCounters,
     pub last_window_title: String,
+    pub update: UpdateUiState,
 }
 
 #[derive(Default)]
@@ -1080,6 +1095,7 @@ impl AppState {
             work_area: (1280.0, 800.0),
             duplicate_counters: DuplicateCounters::default(),
             last_window_title: "FrameShelf".to_string(),
+            update: UpdateUiState::default(),
         }
     }
 
@@ -1116,6 +1132,7 @@ impl AppState {
             message: message.into(),
             confirm_label: "确定".to_string(),
             action: MessageAction::None,
+            extra_action: None,
         });
     }
 
@@ -1127,12 +1144,31 @@ impl AppState {
             message: message.into(),
             confirm_label: "确定".to_string(),
             action: MessageAction::None,
+            extra_action: None,
         });
     }
 
-    /// 显示「关于 FrameShelf」对话框：版本、许可证与第三方署名/源码地址。
+    /// 显示「关于 FrameShelf」对话框：版本、许可证、第三方署名与“检查更新”入口。
     pub fn open_about(&mut self) {
-        self.show_info("关于 FrameShelf", about_text());
+        self.message = Some(MessageState {
+            kind: MessageKind::Info,
+            title: "关于 FrameShelf".to_string(),
+            message: about_text(),
+            confirm_label: "确定".to_string(),
+            action: MessageAction::None,
+            extra_action: Some(MessageExtraAction::CheckUpdate),
+        });
+    }
+
+    /// 响应消息弹窗上的附加按钮。
+    pub fn message_extra_action(&mut self) {
+        let Some(message) = self.message.take() else {
+            return;
+        };
+        match message.extra_action {
+            Some(MessageExtraAction::CheckUpdate) => self.check_for_update(true),
+            None => self.message = Some(message),
+        }
     }
 
     pub fn confirm(
@@ -1148,6 +1184,7 @@ impl AppState {
             message: message.into(),
             confirm_label: confirm_label.into(),
             action,
+            extra_action: None,
         });
     }
 
@@ -1362,6 +1399,19 @@ impl AppState {
             _ => *next_wake = Some(due),
         };
 
+        // Delayed background update check after startup.
+        if !self.update.auto_check_done {
+            let deadline = *self.update.auto_check_deadline.get_or_insert(now + 3.0);
+            consider(deadline, &mut next_wake);
+            if now >= deadline {
+                self.update.auto_check_done = true;
+                changed = true;
+                if self.settings.auto_check_update && self.app_services.update_backend.is_some() {
+                    self.check_for_update(false);
+                }
+            }
+        }
+
         // Search debounce.
         if let Some(due) = self.browse.search_due {
             consider(due, &mut next_wake);
@@ -1434,7 +1484,7 @@ pub fn about_text() -> String {
 · windows-rs（MIT OR Apache-2.0） https://github.com/microsoft/windows-rs\n\
 \n\
 随发布物提供 THIRD_PARTY_NOTICES.md、licenses/ 与 sources/（mpv/FFmpeg 对应源码包与构建说明）。",
-        version = env!("CARGO_PKG_VERSION"),
+        version = frameshelf_core::version::current_version_text(),
     )
 }
 

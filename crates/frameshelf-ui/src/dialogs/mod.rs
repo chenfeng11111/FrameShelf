@@ -9,7 +9,10 @@ use rune::{
     col, el, row, text, text_input,
 };
 
-use crate::app_state::{AppState, DialogState, FolderKey, ImportDialogState, MessageKind};
+use crate::app_state::{
+    AppState, DialogState, FolderKey, ImportDialogState, MessageKind, UpdateDialogState,
+    UpdateInfoState,
+};
 use crate::components;
 use crate::layout;
 use crate::theme;
@@ -48,6 +51,20 @@ pub fn build_overlay(
             MessageKind::Error | MessageKind::Info => "确定".to_string(),
         };
         let mut buttons = row().gap(8.0).items_center();
+        if message.extra_action.is_some() {
+            buttons = buttons.child(
+                components::button(
+                    "dialog-message-extra",
+                    "检查更新",
+                    "检查更新",
+                    false,
+                    true,
+                    t,
+                    accent,
+                )
+                .on_press(|s: &mut AppState, _tx: &mut Tx| s.message_extra_action()),
+            );
+        }
         if message.kind == MessageKind::Confirm {
             buttons = buttons.child(
                 components::button(
@@ -150,6 +167,20 @@ fn message_layer_child(
         MessageKind::Error | MessageKind::Info => "确定".to_string(),
     };
     let mut buttons = row().gap(8.0).items_center();
+    if message.extra_action.is_some() {
+        buttons = buttons.child(
+            components::button(
+                "dialog-message-extra",
+                "检查更新",
+                "检查更新",
+                false,
+                true,
+                t,
+                accent,
+            )
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.message_extra_action()),
+        );
+    }
     if message.kind == MessageKind::Confirm {
         buttons = buttons.child(
             components::button(
@@ -249,6 +280,7 @@ fn build_dialog(
         DialogState::TagPicker(state) => build_tag_picker(s, state, t, accent, dark, win_w, win_h),
         DialogState::TextPrompt(state) => build_text_prompt(state, t, accent, dark),
         DialogState::RatingNote(state) => build_rating_note(state, t, accent, dark),
+        DialogState::Update(state) => build_update(state, t, accent, dark),
     }
 }
 
@@ -997,7 +1029,11 @@ fn mode_radio(
         } else {
             t.hover
         })
-        .press(if disabled { Color::TRANSPARENT } else { t.press })
+        .press(if disabled {
+            Color::TRANSPARENT
+        } else {
+            t.press
+        })
         .disabled(disabled)
         .on_press(move |s: &mut AppState, tx: &mut Tx| handler(s, tx))
         .child(
@@ -1601,6 +1637,311 @@ fn build_rating_note(
         500.0,
         None,
         "rating-note-button",
+        t,
+        body,
+        footer(buttons, t),
+    )
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn update_info_block(info: &UpdateInfoState, t: Theme, dark: bool) -> El {
+    let mut block = col().w_full().gap(6.0).child(
+        text(format!(
+            "发现新版本 v{}（当前版本 {}，安装包 {}）",
+            info.version,
+            frameshelf_core::version::current_version_text(),
+            format_size(info.size)
+        ))
+        .key("update-version")
+        .font(type_::BODY)
+        .color(t.text)
+        .wrap(),
+    );
+    if !info.pub_date.trim().is_empty() {
+        block = block.child(
+            text(format!("发布时间：{}", info.pub_date))
+                .key("update-pub-date")
+                .font(crate::theme::CAPTION)
+                .color(crate::theme::muted(dark)),
+        );
+    }
+    let notes = info.notes.trim();
+    if !notes.is_empty() {
+        block = block.child(
+            col()
+                .key("update-notes-scroll")
+                .w_full()
+                .max_h(180.0)
+                .padding(8.0)
+                .radius(radius::SM)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    text(notes.to_string())
+                        .key("update-notes")
+                        .font(crate::theme::CAPTION)
+                        .color(t.text)
+                        .wrap(),
+                ),
+        );
+    }
+    block
+}
+
+fn build_update(state: &UpdateDialogState, t: Theme, accent: Color, dark: bool) -> El {
+    let current = frameshelf_core::version::current_version_text();
+    let mut body = col().w_full().gap(10.0);
+    let mut buttons = row().gap(8.0).items_center();
+
+    match state {
+        UpdateDialogState::Checking => {
+            body = body.child(
+                text("正在检查更新…")
+                    .key("update-status")
+                    .font(type_::BODY)
+                    .color(t.text)
+                    .wrap(),
+            );
+            buttons = buttons.child(
+                components::button("update-busy", "检查中", "检查中…", true, false, t, accent)
+                    .w(110.0),
+            );
+        }
+        UpdateDialogState::UpToDate { latest } => {
+            body = body.child(
+                text(format!(
+                    "当前版本 {current} 已是最新版本（最新版本 {latest}）。"
+                ))
+                .key("update-status")
+                .font(type_::BODY)
+                .color(t.text)
+                .wrap(),
+            );
+            buttons = buttons.child(
+                components::button("update-close", "关闭", "确定", true, true, t, accent)
+                    .w(84.0)
+                    .default_button()
+                    .autofocus()
+                    .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_update_dialog()),
+            );
+        }
+        UpdateDialogState::Available { info } => {
+            body = body.child(update_info_block(info, t, dark));
+            buttons = buttons
+                .child(
+                    components::button(
+                        "update-skip",
+                        "跳过此版本",
+                        "跳过此版本",
+                        false,
+                        true,
+                        t,
+                        accent,
+                    )
+                    .on_press(|s: &mut AppState, _tx: &mut Tx| s.skip_update_version()),
+                )
+                .child(
+                    components::button("update-later", "稍后", "稍后", false, true, t, accent)
+                        .w(84.0)
+                        .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_update_dialog()),
+                )
+                .child(
+                    components::button("update-now", "立即更新", "立即更新", true, true, t, accent)
+                        .w(96.0)
+                        .default_button()
+                        .autofocus()
+                        .on_press(|s: &mut AppState, _tx: &mut Tx| s.start_update_download()),
+                );
+        }
+        UpdateDialogState::Downloading {
+            info,
+            downloaded,
+            total,
+        } => {
+            let total = (*total).max(info.size).max(1);
+            let percent = ((*downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0);
+            let preparing = total > 1 && *downloaded >= total;
+            body = body
+                .child(
+                    text(format!(
+                        "{} v{}（{}）",
+                        if preparing {
+                            "正在校验并准备更新"
+                        } else {
+                            "正在下载更新"
+                        },
+                        info.version,
+                        format_size(info.size)
+                    ))
+                    .key("update-status")
+                    .font(type_::BODY)
+                    .color(t.text)
+                    .wrap(),
+                )
+                .child(
+                    el().key("update-progress")
+                        .role("progressbar")
+                        .label("更新下载进度")
+                        .range_value(percent, 0.0, 100.0)
+                        .w_full()
+                        .h(8.0)
+                        .radius(4.0)
+                        .fill(t.control_track)
+                        .child(
+                            el().w_full()
+                                .h(8.0)
+                                .radius(4.0)
+                                .fill(accent)
+                                .origin(0.0, 0.5)
+                                .w_frac((percent / 100.0) as f32),
+                        ),
+                )
+                .child(
+                    text(format!(
+                        "{} / {}（{:.0}%）",
+                        format_size(*downloaded),
+                        format_size(info.size),
+                        percent
+                    ))
+                    .key("update-progress-text")
+                    .font(crate::theme::CAPTION)
+                    .color(crate::theme::muted(dark)),
+                );
+            buttons = buttons.child(
+                components::button(
+                    "update-cancel",
+                    "取消下载",
+                    "取消下载",
+                    false,
+                    true,
+                    t,
+                    accent,
+                )
+                .on_press(|s: &mut AppState, _tx: &mut Tx| s.cancel_update_download()),
+            );
+        }
+        UpdateDialogState::Ready { info } => {
+            body = body
+                .child(
+                    text(format!(
+                        "更新 v{} 已下载并校验完成。",
+                        info.version
+                    ))
+                    .key("update-status")
+                    .font(type_::BODY)
+                    .color(t.text)
+                    .wrap(),
+                )
+                .child(
+                    text("点击“重启并安装”后，FrameShelf 将退出并由更新助手替换安装目录，然后自动重新启动。资源库与设置不会被修改。")
+                        .key("update-ready-hint")
+                        .font(crate::theme::CAPTION)
+                        .color(crate::theme::muted(dark))
+                        .wrap(),
+                );
+            buttons = buttons
+                .child(
+                    components::button("update-later", "稍后", "稍后", false, true, t, accent)
+                        .w(84.0)
+                        .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_update_dialog()),
+                )
+                .child(
+                    components::button(
+                        "update-install",
+                        "重启并安装",
+                        "重启并安装",
+                        true,
+                        true,
+                        t,
+                        accent,
+                    )
+                    .w(110.0)
+                    .default_button()
+                    .autofocus()
+                    .on_press(|s: &mut AppState, _tx: &mut Tx| s.install_update_now()),
+                );
+        }
+        UpdateDialogState::Installing { info } => {
+            body = body.child(
+                text(format!("正在准备安装 v{} 并重启…", info.version))
+                    .key("update-status")
+                    .font(type_::BODY)
+                    .color(t.text)
+                    .wrap(),
+            );
+            buttons = buttons.child(
+                components::button("update-busy", "安装中", "安装中…", true, false, t, accent)
+                    .w(110.0),
+            );
+        }
+        UpdateDialogState::Error { info, message } => {
+            if let Some(info) = info {
+                body = body.child(update_info_block(info, t, dark));
+            }
+            body = body.child(
+                text(message.clone())
+                    .key("update-error")
+                    .font(type_::BODY)
+                    .color(theme::danger(dark))
+                    .wrap(),
+            );
+            buttons = buttons.child(
+                components::button("update-close", "关闭", "关闭", false, true, t, accent)
+                    .w(84.0)
+                    .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_update_dialog()),
+            );
+            if info.is_some() {
+                buttons = buttons.child(
+                    components::button(
+                        "update-retry-download",
+                        "重试下载",
+                        "重试下载",
+                        true,
+                        true,
+                        t,
+                        accent,
+                    )
+                    .w(100.0)
+                    .default_button()
+                    .on_press(|s: &mut AppState, _tx: &mut Tx| s.start_update_download()),
+                );
+            } else {
+                buttons = buttons.child(
+                    components::button(
+                        "update-retry-check",
+                        "重试检查",
+                        "重试检查",
+                        true,
+                        true,
+                        t,
+                        accent,
+                    )
+                    .w(100.0)
+                    .default_button()
+                    .on_press(|s: &mut AppState, _tx: &mut Tx| s.check_for_update(true)),
+                );
+            }
+        }
+    }
+
+    shell(
+        "dialog-update",
+        "检查更新",
+        480.0,
+        None,
+        "toolbar-about",
         t,
         body,
         footer(buttons, t),

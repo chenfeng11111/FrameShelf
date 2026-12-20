@@ -319,6 +319,11 @@ pub fn sanitize(settings: &mut AppSettings) {
     settings.recent_libraries =
         sanitize_recent_libraries(std::mem::take(&mut settings.recent_libraries));
     settings.dialog_sizes = sanitize_dialog_sizes(std::mem::take(&mut settings.dialog_sizes));
+    settings.skipped_version = settings
+        .skipped_version
+        .take()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
 }
 
 /// 把旧版像素栏宽换算为比例并清空像素字段。
@@ -1262,8 +1267,9 @@ mod tests {
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let object = saved.as_object().unwrap();
         assert!(!object.contains_key("unknownFutureField"));
-        assert_eq!(object.len(), 18);
+        assert_eq!(object.len(), 19);
         assert_eq!(saved["duplicatePreviewRatio"].as_f64(), Some(0.4));
+        assert_eq!(saved["autoCheckUpdate"], json!(true));
         assert_eq!(saved["theme"], json!("dark"));
 
         assert_eq!(service.load(), loaded);
@@ -1383,7 +1389,7 @@ mod tests {
 
         let saved: Value = serde_json::from_str(&saved_text).unwrap();
         let object = saved.as_object().unwrap();
-        assert_eq!(object.len(), 18);
+        assert_eq!(object.len(), 19);
         assert!(!object.contains_key("leftColumnWidth"));
         assert!(!object.contains_key("rightColumnWidth"));
         assert!(!object.contains_key("ffmpegPath"));

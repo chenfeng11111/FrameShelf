@@ -8,22 +8,34 @@
 取自上游 rust-skia（`licenses/skia/LICENSE-rust-skia`）；Skia 自身 BSD-3-Clause 见
 `licenses/skia/LICENSE`。
 
-共 **140** 个 crate。机器可读清单：manifest.json。
+共 **167** 个 crate。机器可读清单：manifest.json。
 
 | crate | 版本 | 许可证（Cargo.toml） | 源码仓库 | 许可证文件 |
 | --- | --- | --- | --- | --- |
 | `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | https://github.com/oyvindln/adler2 | adler2-2.0.1/LICENSE-0BSD<br>adler2-2.0.1/LICENSE-APACHE<br>adler2-2.0.1/LICENSE-MIT |
 | `aho-corasick` | 1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick | aho-corasick-1.1.5/COPYING<br>aho-corasick-1.1.5/LICENSE-MIT<br>aho-corasick-1.1.5/UNLICENSE |
 | `autocfg` | 1.5.2 | Apache-2.0 OR MIT | https://github.com/cuviper/autocfg | autocfg-1.5.2/LICENSE-APACHE<br>autocfg-1.5.2/LICENSE-MIT |
+| `base64ct` | 1.8.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats | base64ct-1.8.3/LICENSE-APACHE<br>base64ct-1.8.3/LICENSE-MIT |
 | `bindgen` | 0.73.2 | BSD-3-Clause | https://github.com/rust-lang/rust-bindgen | bindgen-0.73.2/LICENSE |
 | `bitflags` | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags | bitflags-2.13.2/LICENSE-APACHE<br>bitflags-2.13.2/LICENSE-MIT |
+| `block-buffer` | 0.10.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils | block-buffer-0.10.4/LICENSE-APACHE<br>block-buffer-0.10.4/LICENSE-MIT |
+| `bumpalo` | 3.20.4 | MIT OR Apache-2.0 | https://github.com/fitzgen/bumpalo | bumpalo-3.20.4/LICENSE-APACHE<br>bumpalo-3.20.4/LICENSE-MIT |
 | `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/bytemuck | bytemuck-1.25.2/LICENSE-APACHE<br>bytemuck-1.25.2/LICENSE-MIT<br>bytemuck-1.25.2/LICENSE-ZLIB |
 | `byteorder-lite` | 0.1.0 | Unlicense OR MIT | https://github.com/image-rs/byteorder-lite | byteorder-lite-0.1.0/LICENSE-MIT<br>byteorder-lite-0.1.0/UNLICENSE |
 | `cc` | 1.15.0 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs | cc-1.15.0/LICENSE-APACHE<br>cc-1.15.0/LICENSE-MIT |
 | `cexpr` | 0.6.0 | Apache-2.0/MIT | https://github.com/jethrogb/rust-cexpr | cexpr-0.6.0/LICENSE-APACHE<br>cexpr-0.6.0/LICENSE-MIT |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/cfg-if | cfg-if-1.0.5/LICENSE-APACHE<br>cfg-if-1.0.5/LICENSE-MIT |
 | `clang-sys` | 1.9.1 | Apache-2.0 | https://github.com/KyleMayes/clang-sys | clang-sys-1.9.1/LICENSE.txt |
+| `const-oid` | 0.9.6 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats/tree/master/const-oid | const-oid-0.9.6/LICENSE-APACHE<br>const-oid-0.9.6/LICENSE-MIT |
+| `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils | cpufeatures-0.2.17/LICENSE-APACHE<br>cpufeatures-0.2.17/LICENSE-MIT |
 | `crc32fast` | 1.5.6 | MIT OR Apache-2.0 | https://github.com/srijs/rust-crc32fast | crc32fast-1.5.6/LICENSE-APACHE<br>crc32fast-1.5.6/LICENSE-MIT |
+| `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits | crypto-common-0.1.7/LICENSE-APACHE<br>crypto-common-0.1.7/LICENSE-MIT |
+| `curve25519-dalek` | 4.1.3 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek | curve25519-dalek-4.1.3/LICENSE |
+| `curve25519-dalek-derive` | 0.1.1 | MIT/Apache-2.0 | https://github.com/dalek-cryptography/curve25519-dalek | curve25519-dalek-derive-0.1.1/LICENSE-APACHE<br>curve25519-dalek-derive-0.1.1/LICENSE-MIT |
+| `der` | 0.7.10 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats/tree/master/der | der-0.7.10/LICENSE-APACHE<br>der-0.7.10/LICENSE-MIT |
+| `digest` | 0.10.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits | digest-0.10.7/LICENSE-APACHE<br>digest-0.10.7/LICENSE-MIT |
+| `ed25519` | 2.2.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/signatures/tree/master/ed25519 | ed25519-2.2.3/LICENSE-APACHE<br>ed25519-2.2.3/LICENSE-MIT |
+| `ed25519-dalek` | 2.2.0 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek | ed25519-dalek-2.2.0/LICENSE |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/equivalent | equivalent-1.0.3/LICENSE-APACHE<br>equivalent-1.0.3/LICENSE-MIT |
 | `fallible-iterator` | 0.3.0 | MIT/Apache-2.0 | https://github.com/sfackler/rust-fallible-iterator | fallible-iterator-0.3.0/LICENSE-APACHE<br>fallible-iterator-0.3.0/LICENSE-MIT |
 | `fallible-streaming-iterator` | 0.1.9 | MIT/Apache-2.0 | https://github.com/sfackler/fallible-streaming-iterator | fallible-streaming-iterator-0.1.9/LICENSE-APACHE<br>fallible-streaming-iterator-0.1.9/LICENSE-MIT |
@@ -32,6 +44,8 @@
 | `find-msvc-tools` | 0.1.18 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs | find-msvc-tools-0.1.18/LICENSE-APACHE<br>find-msvc-tools-0.1.18/LICENSE-MIT |
 | `flate2` | 1.1.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs | flate2-1.1.11/LICENSE-APACHE<br>flate2-1.1.11/LICENSE-MIT |
 | `foldhash` | 0.2.0 | Zlib | https://github.com/orlp/foldhash | foldhash-0.2.0/LICENSE |
+| `generic-array` | 0.14.7 | MIT | https://github.com/fizyk20/generic-array.git | generic-array-0.14.7/LICENSE |
+| `getrandom` | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom | getrandom-0.2.17/LICENSE-APACHE<br>getrandom-0.2.17/LICENSE-MIT |
 | `getrandom` | 0.4.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom | getrandom-0.4.4/LICENSE-APACHE<br>getrandom-0.4.4/LICENSE-MIT |
 | `glob` | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-lang/glob | glob-0.3.4/LICENSE-APACHE<br>glob-0.3.4/LICENSE-MIT |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown | hashbrown-0.17.2/LICENSE-APACHE<br>hashbrown-0.17.2/LICENSE-MIT |
@@ -52,11 +66,13 @@
 | `nom` | 7.1.3 | MIT | https://github.com/Geal/nom | nom-7.1.3/LICENSE |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits | num-traits-0.2.19/LICENSE-APACHE<br>num-traits-0.2.19/LICENSE-MIT |
 | `once_cell` | 1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell | once_cell-1.21.4/LICENSE-APACHE<br>once_cell-1.21.4/LICENSE-MIT |
+| `pkcs8` | 0.10.2 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats/tree/master/pkcs8 | pkcs8-0.10.2/LICENSE-APACHE<br>pkcs8-0.10.2/LICENSE-MIT |
 | `pkg-config` | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/pkg-config-rs | pkg-config-0.3.34/LICENSE-APACHE<br>pkg-config-0.3.34/LICENSE-MIT |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2 | proc-macro2-1.0.107/LICENSE-APACHE<br>proc-macro2-1.0.107/LICENSE-MIT |
 | `procwatch` | 0.1.0 | MIT | — | procwatch-0.1.0/LICENSE |
 | `pxfm` | 0.2.2 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/pxfm | pxfm-0.2.2/LICENSE.md<br>pxfm-0.2.2/LICENSE-APACHE.md |
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote | quote-1.0.47/LICENSE-APACHE<br>quote-1.0.47/LICENSE-MIT |
+| `rand_core` | 0.6.4 | MIT OR Apache-2.0 | https://github.com/rust-random/rand | rand_core-0.6.4/COPYRIGHT<br>rand_core-0.6.4/LICENSE-APACHE<br>rand_core-0.6.4/LICENSE-MIT |
 | `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | https://github.com/rust-windowing/raw-window-handle | raw-window-handle-0.6.2/LICENSE-APACHE.md<br>raw-window-handle-0.6.2/LICENSE-MIT.md<br>raw-window-handle-0.6.2/LICENSE-ZLIB.md |
 | `regex` | 1.13.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex | regex-1.13.2/LICENSE-APACHE<br>regex-1.13.2/LICENSE-MIT |
 | `regex-automata` | 0.4.19 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex | regex-automata-0.4.19/LICENSE-APACHE<br>regex-automata-0.4.19/LICENSE-MIT |
@@ -109,17 +125,23 @@
 | `rune-win-com` | 0.0.1 | MIT | — | rune-win-com-0.0.1/LICENSE |
 | `rune-window` | 0.0.1 | MIT | — | rune-window-0.0.1/LICENSE |
 | `rusqlite` | 0.44.0 | MIT | https://github.com/rusqlite/rusqlite | rusqlite-0.44.0/LICENSE |
+| `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | https://github.com/djc/rustc-version-rs | rustc_version-0.4.1/LICENSE-APACHE<br>rustc_version-0.4.1/LICENSE-MIT |
 | `rustc-hash` | 2.1.5 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash | rustc-hash-2.1.5/LICENSE-APACHE<br>rustc-hash-2.1.5/LICENSE-MIT |
+| `semver` | 1.0.28 | MIT OR Apache-2.0 | https://github.com/dtolnay/semver | semver-1.0.28/LICENSE-APACHE<br>semver-1.0.28/LICENSE-MIT |
 | `serde` | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | serde-1.0.230/LICENSE-APACHE<br>serde-1.0.230/LICENSE-MIT |
 | `serde_core` | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | serde_core-1.0.230/LICENSE-APACHE<br>serde_core-1.0.230/LICENSE-MIT |
 | `serde_derive` | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | serde_derive-1.0.230/LICENSE-APACHE<br>serde_derive-1.0.230/LICENSE-MIT |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json | serde_json-1.0.157/LICENSE-APACHE<br>serde_json-1.0.157/LICENSE-MIT |
 | `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml | serde_spanned-1.1.3/LICENSE-APACHE<br>serde_spanned-1.1.3/LICENSE-MIT |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes | sha2-0.10.9/LICENSE-APACHE<br>sha2-0.10.9/LICENSE-MIT |
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 | https://github.com/comex/rust-shlex | shlex-2.0.1/LICENSE-APACHE<br>shlex-2.0.1/LICENSE-MIT |
+| `signature` | 2.2.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/traits/tree/master/signature | signature-2.2.0/LICENSE-APACHE<br>signature-2.2.0/LICENSE-MIT |
 | `simd-adler32` | 0.3.10 | MIT | https://github.com/mcountryman/simd-adler32 | simd-adler32-0.3.10/LICENSE.md |
 | `skia-bindings` | 0.159.0 | MIT | https://github.com/rust-skia/rust-skia | skia-bindings-0.159.0/LICENSE-rust-skia |
 | `skia-safe` | 0.159.0 | MIT | https://github.com/rust-skia/rust-skia | skia-safe-0.159.0/LICENSE-rust-skia |
 | `smallvec` | 1.16.6 | MIT OR Apache-2.0 | https://github.com/smallvec/smallvec | smallvec-1.16.6/LICENSE-APACHE<br>smallvec-1.16.6/LICENSE-MIT |
+| `spki` | 0.7.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats/tree/master/spki | spki-0.7.3/LICENSE-APACHE<br>spki-0.7.3/LICENSE-MIT |
+| `subtle` | 2.6.1 | BSD-3-Clause | https://github.com/dalek-cryptography/subtle | subtle-2.6.1/LICENSE |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn | syn-2.0.119/LICENSE-APACHE<br>syn-2.0.119/LICENSE-MIT |
 | `syn` | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn | syn-3.0.10/LICENSE-APACHE<br>syn-3.0.10/LICENSE-MIT |
 | `tar` | 0.4.47 | MIT OR Apache-2.0 | https://github.com/composefs/tar-rs | tar-0.4.47/LICENSE-APACHE<br>tar-0.4.47/LICENSE-MIT |
@@ -130,8 +152,10 @@
 | `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml | toml_datetime-1.1.3+spec-1.1.0/LICENSE-APACHE<br>toml_datetime-1.1.3+spec-1.1.0/LICENSE-MIT |
 | `toml_parser` | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml | toml_parser-1.1.7+spec-1.1.0/LICENSE-APACHE<br>toml_parser-1.1.7+spec-1.1.0/LICENSE-MIT |
 | `toml_writer` | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml | toml_writer-1.2.0+spec-1.1.0/LICENSE-APACHE<br>toml_writer-1.2.0+spec-1.1.0/LICENSE-MIT |
+| `typenum` | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum | typenum-1.20.1/LICENSE<br>typenum-1.20.1/LICENSE-APACHE<br>typenum-1.20.1/LICENSE-MIT |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident | unicode-ident-1.0.27/LICENSE-APACHE<br>unicode-ident-1.0.27/LICENSE-MIT<br>unicode-ident-1.0.27/LICENSE-UNICODE |
 | `vcpkg` | 0.2.15 | MIT/Apache-2.0 | https://github.com/mcgoo/vcpkg-rs | vcpkg-0.2.15/LICENSE-APACHE<br>vcpkg-0.2.15/LICENSE-MIT |
+| `version_check` | 0.9.5 | MIT/Apache-2.0 | https://github.com/SergioBenitez/version_check | version_check-0.9.5/LICENSE-APACHE<br>version_check-0.9.5/LICENSE-MIT |
 | `windows` | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | windows-0.101.0/license-apache-2.0<br>windows-0.101.0/license-mit |
 | `windows-collections` | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | windows-collections-0.101.0/license-apache-2.0<br>windows-collections-0.101.0/license-mit |
 | `windows-core` | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | windows-core-0.101.0/license-apache-2.0<br>windows-core-0.101.0/license-mit |
@@ -148,8 +172,11 @@
 | `windows-threading` | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | windows-threading-0.101.0/license-apache-2.0<br>windows-threading-0.101.0/license-mit |
 | `windows-time` | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | windows-time-0.101.0/license-apache-2.0<br>windows-time-0.101.0/license-mit |
 | `winnow` | 1.0.5 | MIT | https://github.com/winnow-rs/winnow | winnow-1.0.5/LICENSE-MIT |
+| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils | zeroize-1.9.2/LICENSE-APACHE<br>zeroize-1.9.2/LICENSE-MIT |
+| `zip` | 2.6.1 | MIT | https://github.com/zip-rs/zip2.git | zip-2.6.1/LICENSE |
 | `zlib-rs` | 0.6.10 | Zlib | https://github.com/trifectatechfoundation/zlib-rs | zlib-rs-0.6.10/LICENSE |
 | `zmij` | 1.0.23 | MIT | https://github.com/dtolnay/zmij | zmij-1.0.23/LICENSE-MIT |
+| `zopfli` | 0.8.4 | Apache-2.0 | https://github.com/zopfli-rs/zopfli | zopfli-0.8.4/COPYING |
 | `zune-core` | 0.5.5 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image | zune-core-0.5.5/LICENSE-APACHE<br>zune-core-0.5.5/LICENSE-MIT<br>zune-core-0.5.5/LICENSE-ZLIB |
 | `zune-jpeg` | 0.5.17 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg | zune-jpeg-0.5.17/LICENSE-APACHE<br>zune-jpeg-0.5.17/LICENSE-MIT<br>zune-jpeg-0.5.17/LICENSE-ZLIB |
 

@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate version and tag
+        shell: pwsh
+        run: |
+          $cargoToml = Get-Content -LiteralPath Cargo.toml -Raw -Encoding UTF8
+          $match = [regex]::Match($cargoToml, '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"')
+          if (-not $match.Success) { throw 'Unable to read workspace version from Cargo.toml.' }
+          if ($match.Groups[3].Value -ne '0') { throw 'Workspace version must use patch 0 (e.g. 1.0.0 for release 1.0).' }
+          $display = "$($match.Groups[1].Value).$($match.Groups[2].Value)"
+          $expectedTag = "v$display"
+          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+            throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $display (expected $expectedTag)."
+          }
+          Write-Host "Release version: $display ($expectedTag)"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Fetch pinned libmpv
+        shell: pwsh
+        env:
+          FRAMESHELF_GITHUB_MIRROR: ${{ vars.FRAMESHELF_GITHUB_MIRROR }}
+          FRAMESHELF_PROXY: ${{ vars.FRAMESHELF_PROXY }}
+        run: ./scripts/fetch-libmpv.ps1
+
+      - name: Fetch pinned MediaInfo
+        shell: pwsh
+        run: ./scripts/fetch-mediainfo.ps1
+
+      - name: Build portable package
+        shell: pwsh
+        run: ./scripts/build.ps1 -Zip
+
+      - name: Verify release materials
+        shell: pwsh
+        run: ./scripts/verify-release.ps1
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Package release artifacts
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: ./scripts/package-release.ps1
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.TrimStart('v')
+          $assets = @(Get-ChildItem -LiteralPath publish -File | ForEach-Object { $_.FullName })
+          if ($assets.Count -eq 0) { throw 'No release assets found in publish/.' }
+          $notesFile = "docs/releases/v$version.md"
+          $ghArgs = @('release', 'create', $tag) + $assets + @('--title', "FrameShelf $version")
+          if (Test-Path -LiteralPath $notesFile -PathType Leaf) {
+            $ghArgs += @('--notes-file', $notesFile)
+          } else {
+            $ghArgs += '--generate-notes'
+          }
+          & gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE." }

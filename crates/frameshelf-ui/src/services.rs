@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use frameshelf_core::models::Library;
 use frameshelf_core::rules::natural_sort::{NameComparer, PortableNaturalComparer};
@@ -183,6 +184,33 @@ impl LibraryFactory for CoreLibraryFactory {
     }
 }
 
+/// Result of checking for application updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateCheck {
+    UpToDate {
+        latest: String,
+    },
+    Available {
+        version: String,
+        notes: String,
+        pub_date: String,
+        size: u64,
+    },
+}
+
+/// Application self-update backend injected by the composition root.
+pub trait UpdateBackend: Send + Sync {
+    fn current_version(&self) -> String;
+    fn check(&self) -> Result<UpdateCheck, String>;
+    fn download_and_stage(
+        &self,
+        version: &str,
+        progress: &(dyn Fn(u64, u64) + Send + Sync),
+        cancel: &AtomicBool,
+    ) -> Result<(), String>;
+    fn launch_apply(&self, version: &str) -> Result<(), String>;
+}
+
 /// Application-level services that outlive a single library.
 #[derive(Clone)]
 pub struct AppServices {
@@ -191,6 +219,7 @@ pub struct AppServices {
     pub factory: Option<Arc<dyn LibraryFactory>>,
     pub playback_backend: Option<Arc<dyn PlaybackBackend>>,
     pub window_activator: Option<Arc<dyn WindowActivator>>,
+    pub update_backend: Option<Arc<dyn UpdateBackend>>,
 }
 
 impl Default for AppServices {
@@ -201,6 +230,7 @@ impl Default for AppServices {
             factory: Some(Arc::new(CoreLibraryFactory)),
             playback_backend: None,
             window_activator: None,
+            update_backend: None,
         }
     }
 }

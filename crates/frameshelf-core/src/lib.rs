@@ -4,6 +4,8 @@
 
 pub mod cancel;
 pub mod error;
+pub mod version;
+
 pub mod models;
 pub mod rules;
 pub mod services;

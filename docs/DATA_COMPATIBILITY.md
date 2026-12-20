@@ -245,6 +245,10 @@
 - 保存（`Save`）：创建目录 → 序列化 `_current` → 写入同目录临时文件 `.<文件名>.<Guid:N>.tmp` → `File.Move(temp, settings.json, overwrite: true)` 原子替换 → `finally` 清理残余临时文件（`App/Services/AppSettingsService.cs:68-99`）。
 - 旧字段写回规则：`leftColumnWidth`、`rightColumnWidth` 标记 `[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]`，读取时被换算并清空（§4.3），因此**保存时不再写入**这两个字段（`App/Models/AppSettings.cs:38-47`；`App/Services/AppSettingsService.cs:285-286`；测试 `legacy/wpf/tests/FrameShelf.App.Tests/AppSettingsServiceTests.cs:183-212`）。
 - 可空字段 `windowLeft`、`windowTop`、`ffmpegPath` 没有 `WhenWritingNull`，为 `null` 时仍会写出 `null`。
+- **Rust 版新增字段**（旧版设置缺少时按默认值读取，不影响上述旧字段契约）：
+  - `theme`（`light` / `dark`，默认 `dark`）：界面主题。
+  - `autoCheckUpdate`（bool，默认 `true`）：启动后自动检查更新。
+  - `skippedVersion`（string，可选）：用户跳过的两位式版本号（如 `1.1`）；为空/空白时清洗为 `null` 且不写出。
 
 ### 4.2 字段清单（共 20 个顶层字段）
 

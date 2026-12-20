@@ -6,7 +6,10 @@
 
 #![forbid(unsafe_code)]
 
+mod update_backend;
+
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use frameshelf_core::models::AppSettings;
@@ -33,6 +36,7 @@ use frameshelf_ui::services::{
 };
 use frameshelf_ui::thumbs::RgbaBitmap;
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use update_backend::AppUpdateBackend;
 
 struct AppPlaybackBackend {
     api: Result<Arc<MpvApi>, String>,
@@ -322,7 +326,104 @@ fn on_placement(
     false
 }
 
+fn flag_value(args: &[String], flag: &str) -> Option<String> {
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg.eq_ignore_ascii_case(flag) {
+            return args.get(index + 1).cloned();
+        }
+        if let Some((name, value)) = arg.split_once('=')
+            && name.eq_ignore_ascii_case(flag)
+        {
+            return Some(value.to_string());
+        }
+        index += 1;
+    }
+    None
+}
+
+fn run_auto_update(
+    manifest_override: Option<String>,
+    restart_args: &[String],
+) -> Result<(), String> {
+    let config = frameshelf_update::UpdateConfig::from_environment(manifest_override);
+    let current = frameshelf_update::current_version();
+    println!(
+        "[update] current={} manifest={}",
+        current, config.manifest_source
+    );
+    match frameshelf_update::check_for_update(&config, current)? {
+        frameshelf_update::CheckOutcome::UpToDate { latest } => {
+            println!("[update] up-to-date latest={latest}");
+            Ok(())
+        }
+        frameshelf_update::CheckOutcome::Available(info) => {
+            println!(
+                "[update] available version={} size={} urls={}",
+                info.version,
+                info.size,
+                info.urls.len()
+            );
+            let cancel = AtomicBool::new(false);
+            let last_printed = Mutex::new(0u64);
+            let staged = frameshelf_update::download_and_stage(
+                &info,
+                &frameshelf_update::apply::updates_root(),
+                &|downloaded, total| {
+                    let percent = if total > 0 {
+                        downloaded.saturating_mul(100) / total
+                    } else {
+                        0
+                    };
+                    if let Ok(mut guard) = last_printed.lock()
+                        && (*guard != percent || percent == 100)
+                    {
+                        *guard = percent;
+                        println!("[update] downloading {percent}% ({downloaded}/{total})");
+                    }
+                },
+                &cancel,
+            )?;
+            println!("[update] staged={}", staged.root_dir.display());
+            frameshelf_update::launch_apply_helper(&staged, restart_args)?;
+            println!("[update] helper launched");
+            Ok(())
+        }
+    }
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+
+    // Early CLI modes that must run before UI/single-instance initialization.
+    if args
+        .iter()
+        .any(|arg| arg.eq_ignore_ascii_case("--version") || arg == "-V")
+    {
+        println!("FrameShelf {}", frameshelf_update::current_version_text());
+        return;
+    }
+    if let Some(apply_args) = frameshelf_update::apply::parse_apply_args(&args) {
+        if let Err(error) = frameshelf_update::apply::run_apply_update(&apply_args) {
+            eprintln!("FrameShelf 更新安装失败：{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let update_manifest_override = flag_value(&args, "--update-manifest");
+    if args
+        .iter()
+        .any(|arg| arg.eq_ignore_ascii_case("--update-auto"))
+    {
+        let restart_args = frameshelf_update::filter_restart_args(&args);
+        if let Err(error) = run_auto_update(update_manifest_override.clone(), &restart_args) {
+            eprintln!("[update] {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // Single instance: activate the existing window and exit if already running.
     let _single_instance =
         match frameshelf_platform_win::single_instance::acquire("Local\\FrameShelf.SingleInstance")
@@ -337,7 +438,14 @@ fn main() {
                 None
             }
         };
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(install_dir) = exe.parent()
+    {
+        frameshelf_update::apply::cleanup_stale_artifacts(
+            install_dir,
+            &frameshelf_update::current_version_text(),
+        );
+    }
     let settings_service = AppSettingsService::default_path()
         .and_then(|path| AppSettingsService::new(path).ok())
         .map(Arc::new);
@@ -352,6 +460,8 @@ fn main() {
     }
     let factory_mpv_api = mpv_api.as_ref().ok().cloned();
     let main_hwnd = Arc::new(Mutex::new(None::<isize>));
+    let update_config =
+        frameshelf_update::UpdateConfig::from_environment(update_manifest_override.clone());
     let services = AppServices {
         settings_store: settings_service,
         name_comparer: Arc::new(WindowsNameComparer),
@@ -362,6 +472,10 @@ fn main() {
         window_activator: Some(Arc::new(AppWindowActivator {
             hwnd: Arc::clone(&main_hwnd),
         })),
+        update_backend: Some(Arc::new(AppUpdateBackend::new(
+            update_config,
+            frameshelf_update::filter_restart_args(&args),
+        ))),
     };
     let mut state = AppState::new(settings.clone(), services);
     if let Some(notice) = settings_notice {

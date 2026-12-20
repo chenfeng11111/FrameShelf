@@ -134,6 +134,11 @@ pub struct AppSettings {
     pub dialog_sizes: BTreeMap<String, WindowSize>,
     /// 界面配色主题（`light` / `dark`）；旧版设置缺少该字段时默认为暗色。
     pub theme: AppTheme,
+    /// 启动后是否在后台自动检查更新（旧版设置缺少该字段时默认开启）。
+    pub auto_check_update: bool,
+    /// 用户选择“跳过此版本”的两位式版本号（例如 `1.1`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped_version: Option<String>,
 }
 
 impl AppSettings {
@@ -238,6 +243,8 @@ impl Default for AppSettings {
             recent_libraries: Vec::new(),
             dialog_sizes: BTreeMap::new(),
             theme: AppTheme::Dark,
+            auto_check_update: true,
+            skipped_version: None,
         }
     }
 }
@@ -304,6 +311,8 @@ mod tests {
         assert!(settings.recent_libraries.is_empty());
         assert!(settings.dialog_sizes.is_empty());
         assert_eq!(settings.theme, AppTheme::Dark);
+        assert!(settings.auto_check_update);
+        assert_eq!(settings.skipped_version, None);
         assert_eq!(
             AppSettings::DEFAULT_THUMBNAIL_CACHE_LIMIT_BYTES,
             1_073_741_824
@@ -318,8 +327,8 @@ mod tests {
         let value = serde_json::to_value(&settings).unwrap();
 
         let object = value.as_object().unwrap();
-        // 20 个顶层字段中 leftColumnWidth / rightColumnWidth 为 None，不写出。
-        assert_eq!(object.len(), 18);
+        // 22 个顶层字段中 leftColumnWidth / rightColumnWidth / skippedVersion 为 None，不写出。
+        assert_eq!(object.len(), 19);
         assert_eq!(object["windowWidth"], json!(1320.0));
         assert_eq!(object["windowHeight"], json!(840.0));
         assert!(object.contains_key("windowLeft"));
@@ -343,6 +352,8 @@ mod tests {
         assert_eq!(object["recentLibraries"], json!([]));
         assert_eq!(object["dialogSizes"], json!({}));
         assert_eq!(object["theme"], json!("dark"));
+        assert_eq!(object["autoCheckUpdate"], json!(true));
+        assert!(!object.contains_key("skippedVersion"));
     }
 
     #[test]

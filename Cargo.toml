@@ -4,12 +4,15 @@ members = [
     "crates/frameshelf-core",
     "crates/frameshelf-media",
     "crates/frameshelf-platform-win",
+    "crates/frameshelf-update",
     "crates/frameshelf-ui",
     "crates/frameshelf-app",
+    "crates/frameshelf-release-signer",
 ]
 
 [workspace.package]
-version = "0.1.0"
+# SemVer 内部表示；面向用户/标签/更新清单使用两段式版本（major.minor，如 1.0）。
+version = "1.0.0"
 edition = "2024"
 license = "GPL-2.0-or-later"
 
@@ -17,6 +20,7 @@ license = "GPL-2.0-or-later"
 frameshelf-core = { path = "crates/frameshelf-core" }
 frameshelf-media = { path = "crates/frameshelf-media" }
 frameshelf-platform-win = { path = "crates/frameshelf-platform-win" }
+frameshelf-update = { path = "crates/frameshelf-update" }
 frameshelf-ui = { path = "crates/frameshelf-ui" }
 # native-file-dialog：Tx::open_file / open_folder 需要（Phase 0 drag-drop spike 验证），默认 features 不含。
 rune = { git = "https://github.com/anomalyco/rune", rev = "60cc4d6173295bc40ed772d48fe60587ee4b1669", features = ["native-file-dialog"] }
