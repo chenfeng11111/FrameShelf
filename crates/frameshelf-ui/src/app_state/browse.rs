@@ -373,7 +373,17 @@ impl AppState {
         self.reload_browse_async(true);
     }
 
+    pub fn toggle_sort_popup(&mut self) {
+        self.browse.tag_filter_open = false;
+        self.browse.sort_popup_open = !self.browse.sort_popup_open;
+    }
+
+    pub fn close_sort_popup(&mut self) {
+        self.browse.sort_popup_open = false;
+    }
+
     pub fn toggle_tag_filter_popup(&mut self) {
+        self.browse.sort_popup_open = false;
         self.browse.tag_filter_open = !self.browse.tag_filter_open;
     }
 
@@ -397,6 +407,7 @@ impl AppState {
     }
 
     pub fn clear_filters(&mut self) {
+        self.browse.sort_popup_open = false;
         self.browse.tag_filter_open = false;
         self.browse.search_edit = TextEdit::default();
         self.browse.search_query.clear();

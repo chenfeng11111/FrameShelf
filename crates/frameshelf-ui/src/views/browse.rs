@@ -273,28 +273,16 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         "排序方式",
         format!("排序：{sort_label}"),
         true,
-        false,
+        s.browse.sort_popup_open,
         t,
         accent,
     )
     .w(176.0)
-    .help("排序方式（含升序/降序）；选择“随机”会重新打乱顺序")
-    .on_press(move |s: &mut AppState, tx: &mut Tx| {
-        let entries = sort_entries();
-        let selected = sort_choice_id(s.browse.sort_field, s.browse.sort_descending);
-        tx.popup_menu(
-            PopupMenu::picker(entries, &selected),
-            "browse-sort",
-            |s: &mut AppState, picked, tx| {
-                if let Some(id) = picked
-                    && let Some((field, descending)) = parse_sort_choice(&id)
-                {
-                    s.set_sort(field, descending);
-                    tx.focus("pane-center", false);
-                }
-            },
-        );
-    });
+    .help("排序方式（字段与升序/降序分开选择）；选择“随机”会重新打乱顺序")
+    .on_layout(|s: &mut AppState, rect: [f32; 4]| {
+        s.layout_probe.sort_rect.set(rect);
+    })
+    .on_press(|s: &mut AppState, _tx: &mut Tx| s.toggle_sort_popup());
 
     let rating_filter = RatingFilter::OPTIONS[s.browse.rating_filter.index()];
     let rating_combo = components::dropdown_trigger(
@@ -431,81 +419,189 @@ fn sort_display_label(field: MediaSortField, descending: bool) -> String {
     }
 }
 
-fn sort_choice_id(field: MediaSortField, descending: bool) -> String {
-    if field == MediaSortField::Random {
-        "random".to_string()
-    } else {
-        format!(
-            "{}:{}",
-            field.as_str(),
-            if descending { "desc" } else { "asc" }
-        )
-    }
-}
-
-fn parse_sort_choice(id: &str) -> Option<(MediaSortField, bool)> {
-    if id == "random" {
-        return Some((MediaSortField::Random, false));
-    }
-    let (field, direction) = id.split_once(':')?;
-    let field = field.parse::<MediaSortField>().ok()?;
-    match direction {
-        "asc" => Some((field, false)),
-        "desc" => Some((field, true)),
-        _ => None,
-    }
-}
-
-fn sort_entries() -> Vec<(String, String)> {
-    let mut entries = Vec::new();
-    for (field, label) in sort_options() {
-        if field == MediaSortField::Random {
-            entries.push(("random".to_string(), "随机".to_string()));
-        } else {
-            entries.push((sort_choice_id(field, false), format!("{label}（升序）")));
-            entries.push((sort_choice_id(field, true), format!("{label}（降序）")));
-        }
-    }
-    entries
-}
-
-fn tag_match_option(
-    key: &'static str,
-    label: &'static str,
+fn radio_option(
+    key: impl Into<String>,
+    label: impl Into<String>,
     caption: &str,
     checked: bool,
+    enabled: bool,
     t: Theme,
     accent: Color,
     handler: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    el().key(key)
+    let selected = checked && enabled;
+    let foreground = if enabled { t.text } else { t.text_secondary };
+    let mut option = el()
+        .key(key.into())
         .role("radio")
-        .label(label)
-        .checked(checked)
-        .focusable(true)
+        .label(label.into())
+        .checked(selected)
+        .focusable(enabled)
         .press_on_return()
-        .cursor(Cursor::Pointer)
+        .cursor(if enabled {
+            Cursor::Pointer
+        } else {
+            Cursor::Default
+        })
         .w_full()
         .h(24.0)
         .px(2.0)
         .gap(6.0)
         .items_center()
-        .radius(radius::SM)
-        .hover(t.hover)
-        .on_press(move |s: &mut AppState, tx: &mut Tx| handler(s, tx))
+        .radius(radius::SM);
+    if enabled {
+        option = option
+            .hover(t.hover)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| handler(s, tx));
+    } else {
+        // Swallow clicks on disabled options so they do not reach the popup backdrop.
+        option = option.on_press(|_s: &mut AppState, _tx: &mut Tx| {});
+    }
+    option
         .child(
             el().size(14.0, 14.0)
                 .radius(7.0)
-                .border(1.0, if checked { accent } else { t.separator })
+                .border(1.0, if selected { accent } else { t.separator })
                 .fill(t.card)
                 .center()
-                .child(if checked {
+                .child(if selected {
                     el().size(7.0, 7.0).radius(3.5).fill(accent)
                 } else {
                     el().size(0.0, 0.0)
                 }),
         )
-        .child(text(caption.to_string()).font(type_::LABEL).color(t.text))
+        .child(
+            text(caption.to_string())
+                .font(type_::LABEL)
+                .color(foreground),
+        )
+}
+
+/// Dropdown panel for sorting: sort field list plus a separate ascending/descending section.
+/// The direction choices are disabled while the random sort field is selected.
+pub fn build_sort_popup(
+    s: &AppState,
+    win_w: f32,
+    win_h: f32,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+) -> Option<El> {
+    if !s.browse.sort_popup_open || !s.has_library() {
+        return None;
+    }
+    let rect = s.layout_probe.sort_rect.get();
+    let popup_w = 220.0_f32;
+    let popup_h = 360.0_f32;
+    let x = rect[0].min((win_w - popup_w - 8.0).max(8.0)).max(8.0);
+    let below = rect[1] + rect[3] + 4.0;
+    let y = if below + popup_h + 8.0 <= win_h {
+        below
+    } else {
+        (rect[1] - popup_h - 4.0).max(8.0)
+    };
+
+    let backdrop = el()
+        .key("sort-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(t.bg.alpha(0.001))
+        .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_sort_popup());
+
+    let mut list = col().key("sort-field-list").w_full().gap(1.0);
+    for (field, label) in sort_options() {
+        list = list.child(radio_option(
+            format!("sort-field-{}", field.as_str()),
+            format!("按{label}排序"),
+            label,
+            s.browse.sort_field == field,
+            true,
+            t,
+            accent,
+            move |s: &mut AppState, _tx: &mut Tx| {
+                let descending = if field == MediaSortField::Random {
+                    false
+                } else {
+                    s.browse.sort_descending
+                };
+                s.set_sort(field, descending);
+            },
+        ));
+    }
+
+    let direction_enabled = s.browse.sort_field != MediaSortField::Random;
+    let (direction_badge, direction_color) = if !direction_enabled {
+        ("不生效", crate::theme::muted(dark))
+    } else if s.browse.sort_descending {
+        ("降序", accent)
+    } else {
+        ("升序", accent)
+    };
+
+    let mut panel = col()
+        .key("sort-popup")
+        .role("dialog")
+        .label("排序方式")
+        .pin(Some(x), Some(y), None, None)
+        .w(popup_w)
+        .padding(10.0)
+        .gap(6.0)
+        .radius(radius::MD)
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .shadow(8.0, 24.0, t.shadow)
+        .child(components::section_heading("排序字段", t))
+        .child(list)
+        .child(components::divider(t))
+        .child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .items_center()
+                .mb(2.0)
+                .child(components::section_heading("排序方向", t).grow(1.0))
+                .child(
+                    text(direction_badge)
+                        .font(crate::theme::CAPTION_MEDIUM)
+                        .color(direction_color),
+                ),
+        );
+    if !direction_enabled {
+        panel = panel.child(
+            text("随机排序不区分升序/降序")
+                .font(crate::theme::CAPTION)
+                .color(crate::theme::muted(dark))
+                .wrap(),
+        );
+    }
+    panel = panel
+        .child(radio_option(
+            "sort-direction-asc",
+            "升序",
+            "升序",
+            direction_enabled && !s.browse.sort_descending,
+            direction_enabled,
+            t,
+            accent,
+            |s: &mut AppState, _tx: &mut Tx| s.set_sort_descending(false),
+        ))
+        .child(radio_option(
+            "sort-direction-desc",
+            "降序",
+            "降序",
+            direction_enabled && s.browse.sort_descending,
+            direction_enabled,
+            t,
+            accent,
+            |s: &mut AppState, _tx: &mut Tx| s.set_sort_descending(true),
+        ));
+
+    Some(
+        col()
+            .key("sort-layer")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .child(backdrop)
+            .child(panel),
+    )
 }
 
 /// Dropdown panel for tag filtering: multi-select tag list plus AND / OR matching mode.
@@ -608,20 +704,22 @@ pub fn build_tag_filter_popup(
                     .color(accent),
                 ),
         )
-        .child(tag_match_option(
+        .child(radio_option(
             "browse-tag-match-all",
             "同时满足所选标签（且）",
             "同时满足所选标签（且）",
             s.browse.tag_match == TagMatchMode::All,
+            true,
             t,
             accent,
             |s: &mut AppState, _tx: &mut Tx| s.set_tag_match(TagMatchMode::All),
         ))
-        .child(tag_match_option(
+        .child(radio_option(
             "browse-tag-match-any",
             "满足任一标签（或）",
             "满足任一标签（或）",
             s.browse.tag_match == TagMatchMode::Any,
+            true,
             t,
             accent,
             |s: &mut AppState, _tx: &mut Tx| s.set_tag_match(TagMatchMode::Any),

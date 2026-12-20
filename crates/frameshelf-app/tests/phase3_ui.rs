@@ -386,14 +386,24 @@ fn open_library_browse_folder_filter_search_sort_zoom_selection_and_thumbs() {
     rt.click("browse-clear-filters");
     wait_until(&mut rt, "clear filters", |s| s.browse.items.len() == 3);
 
-    // Sort combo picker: field and direction are chosen in the same dropdown.
+    // Sort popup: field list and ascending/descending are selected in separate sections.
     rt.click("browse-sort");
     frame(&mut rt);
-    rt.resolve_popup(Some("size:desc")).unwrap();
+    assert!(rt.find("sort-popup").is_some());
+    rt.click("sort-field-size");
+    wait_until(&mut rt, "sort size field", |s| {
+        s.browse.sort_field == frameshelf_core::models::MediaSortField::Size
+    });
+    frame(&mut rt);
+    assert!(rt.find("sort-popup").is_some());
+    rt.click("sort-direction-desc");
     wait_until(&mut rt, "sort size descending", |s| {
         s.browse.sort_field == frameshelf_core::models::MediaSortField::Size
             && s.browse.sort_descending
     });
+    rt.frame(0.0);
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("sort-popup").is_none());
     assert!(rt.find("browse-sort-dir").is_none());
 
     // Zoom updates items per row and persists into settings.
@@ -840,10 +850,11 @@ fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
     assert!(!fx.root.join("a.jpg").exists());
     let _ = (a_id, b_id, c_id, clip_id);
 
-    // 随机排序：排序下拉框中选择随机，再次选择会切换种子。
+    // 随机排序：排序弹出框中选择随机（升序/降序不生效），再次选择会切换种子。
     rt.click("browse-sort");
     frame(&mut rt);
-    rt.resolve_popup(Some("random")).unwrap();
+    assert!(rt.find("sort-popup").is_some());
+    rt.click("sort-field-random");
     wait_until(&mut rt, "random sort", |s| {
         s.browse.sort_field == frameshelf_core::models::MediaSortField::Random
             && s.browse.items.len() == 4
@@ -851,9 +862,12 @@ fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
     rt.frame(0.0);
     let first_seed = rt.state.browse.random_seed;
     assert!(rt.find("browse-shuffle").is_none());
-    rt.click("browse-sort");
+    // 随机排序时方向选择被禁用，点击不会改变排序状态。
+    rt.click("sort-direction-desc");
     frame(&mut rt);
-    rt.resolve_popup(Some("random")).unwrap();
+    assert!(!rt.state.browse.sort_descending);
+    assert_eq!(rt.state.browse.random_seed, first_seed);
+    rt.click("sort-field-random");
     wait_until(&mut rt, "reshuffle random", |s| {
         s.browse.random_seed != first_seed && !s.browse.is_loading
     });
@@ -862,6 +876,9 @@ fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
         rt.state.browse.sort_field,
         frameshelf_core::models::MediaSortField::Random
     );
+    rt.frame(0.0);
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("sort-popup").is_none());
 
     // 预览控件获得焦点时不应被预览快捷键抢走方向键。
     rt.update(|s, _| s.select_single(clip_id));

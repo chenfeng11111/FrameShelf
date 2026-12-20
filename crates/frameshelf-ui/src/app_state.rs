@@ -63,6 +63,8 @@ pub struct LayoutProbe {
     pub duplicate_left_width: Cell<f32>,
     /// Actual rect of the browse tag-filter dropdown button, used to anchor its popup.
     pub tag_filter_rect: Cell<[f32; 4]>,
+    /// Actual rect of the browse sort dropdown button, used to anchor its popup.
+    pub sort_rect: Cell<[f32; 4]>,
     /// Available image preview area (logical points), used for zoom/pan clamping.
     pub preview_image_size: Cell<(f32, f32)>,
 }
@@ -279,6 +281,7 @@ pub struct BrowseState {
     pub search_due: Option<f64>,
     pub sort_field: MediaSortField,
     pub sort_descending: bool,
+    pub sort_popup_open: bool,
     pub tag_filter_open: bool,
     pub rating_filter: RatingFilter,
     pub tag_match: TagMatchMode,
@@ -314,6 +317,7 @@ impl Default for BrowseState {
             search_due: None,
             sort_field: MediaSortField::FileName,
             sort_descending: false,
+            sort_popup_open: false,
             tag_filter_open: false,
             rating_filter: RatingFilter::All,
             tag_match: TagMatchMode::All,
