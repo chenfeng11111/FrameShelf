@@ -7,7 +7,7 @@
     Runs frameshelf-app's benchmark_ui_10k example (headless CPU layout/paint)
     and records load, initial frame, rating-filter reload and wheel scrolling
     frame timings plus peak working set memory. Median of N runs is written to
-    docs/PERFORMANCE_BASELINE_UI_RUST.json.
+    target/benchmark/PERFORMANCE_BASELINE_UI_RUST.json by default.
 #>
 [CmdletBinding()]
 param(
@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if ([string]::IsNullOrWhiteSpace($OutputJson)) {
-    $OutputJson = Join-Path $RepoRoot 'docs\PERFORMANCE_BASELINE_UI_RUST.json'
+    $OutputJson = Join-Path $RepoRoot 'target\benchmark\PERFORMANCE_BASELINE_UI_RUST.json'
 }
 
 Push-Location $RepoRoot

@@ -34,7 +34,7 @@ use crate::image::open_codec_from_path;
 /// 解码缩略图并计算 dHash 指纹（查重时的画面比对）。
 ///
 /// 对应旧版 `ThumbnailFingerprint.TryCompute`。结果与旧版 C# 实现逐位一致，已在
-/// `docs/spikes/image-preview.md` 的实测向量上对拍。
+/// 实测向量上对拍。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SkiaThumbnailFingerprinter;
 
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn documented_spike_vectors_match_bit_for_bit() {
-        // docs/spikes/image-preview.md §5 与旧版 C# 对拍的实测指纹。
+        // 与旧版 C# 对拍的实测指纹。
         let vectors = [
             0x0000_0000_0000_0000_u64,
             0x1818_1898_1818_5a19,

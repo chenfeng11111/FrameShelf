@@ -3,7 +3,7 @@
 //!
 //! The FFI surface is intentionally small and follows the declarations in
 //! `target/libmpv/include/mpv/client.h` shipped with the pinned prebuilt
-//! libmpv package (protocol comments in `docs/spikes/mpv-native-view.md`).
+//! libmpv package.
 
 #![allow(unsafe_code)]
 

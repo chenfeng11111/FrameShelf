@@ -36,7 +36,7 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 - 维护者确认记录（2026-12-20）：已认可 FrameShelf 随预编译 `libmpv-2.dll` 按 GPLv3 组合作品条款分发。
 - 维护者确认记录（2026-12-20）：接受现状，不逐项固定/归档未固定版本静态依赖的源码；发布物保留
   `third_party/libmpv-dependencies.md` 中的上游仓库地址与构建日期说明，相关残余风险由维护者确认接受。
-  相关说明见 `third_party/README.md`、`third_party/libmpv-dependencies.md` 与 `docs/RUST_REWRITE_PLAN.md` 2.4 节。
+  相关说明见 `third_party/README.md` 与 `third_party/libmpv-dependencies.md`。
 
 ## 随包运行库：Microsoft Visual C++ Runtime（x64）
 

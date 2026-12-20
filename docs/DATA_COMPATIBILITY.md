@@ -2,9 +2,9 @@
 
 > 适用范围：资源库内 `.frameshelf/` 全部文件（`library.json`、`library.db`、`thumbnails/`）与应用级配置 `%LOCALAPPDATA%\FrameShelf\settings.json`。
 >
-> 编写依据：归档的 WPF 实现 `legacy/wpf/src/FrameShelf.App` 源码逐行核对（行号以当前工作区文件为准），并对照 `docs/ARCHITECTURE.md`、`legacy/wpf/README.md`。**文档与源码不一致时以源码为准**，差异列在 §8「待确认与文档差异」。
+> 编写依据：归档的 WPF 实现（位于 `archive/wpf` 分支，`src/FrameShelf.App`；旧文档中的 `legacy/wpf/` 路径对应其归档位置）源码逐行核对，并对照旧版架构文档。**文档与源码不一致时以源码为准**，差异列在 §8「待确认与文档差异」。
 >
-> 约定：文中路径均相对于仓库根目录；`App/` 代表 `legacy/wpf/src/FrameShelf.App/`。`library_info` 中未知键、JSON 未知字段的兼容原则见 §8。
+> 约定：文中 `App/` 与 `legacy/wpf/` 路径均指存档分支中的旧版 WPF 实现；当前 Rust 实现遵循同一数据格式契约，当前架构见 `docs/ARCHITECTURE.md`。`library_info` 中未知键、JSON 未知字段的兼容原则见 §8。
 
 ---
 

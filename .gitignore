@@ -3,10 +3,6 @@
 **/*.rs.bk
 .cargo/
 
-# Phase 0 技术验证 spike（各自独立 workspace，构建产物不入库）
-/spikes/*/target/
-/spikes/*/Cargo.lock
-
 # 构建与发布产物
 /dist/
 /publish/

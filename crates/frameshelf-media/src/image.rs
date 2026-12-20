@@ -37,7 +37,7 @@ const MAX_SAMPLE_SIZE: u32 = 64;
 
 /// 默认 Skia 预编译库包含的解码器列表（PNG / GIF / JPEG / BMP / WBMP / ICO）。
 ///
-/// 注意：当前 `skia-safe` 预编译二进制不含 WebP 解码器（见 `docs/spikes/image-preview.md`）。
+/// 注意：当前 `skia-safe` 预编译二进制不含 WebP 解码器。
 pub(crate) fn image_decoders() -> Vec<Decoder> {
     vec![
         png_decoder::decoder(),

@@ -1,7 +1,6 @@
 # 兼容性测试夹具（tests/fixtures）
 
-本目录存放“旧版 WPF 实现生成、新 Rust 实现验证”的数据兼容性夹具，对应：
-`docs/RUST_REWRITE_PLAN.md` §1.3 门禁 1–2（`tests/fixtures/legacy-library` + `legacy-settings.json`）与 `docs/DATA_COMPATIBILITY.md`。
+本目录存放“旧版 WPF 实现生成、新 Rust 实现验证”的数据兼容性夹具（`tests/fixtures/legacy-library` + `legacy-settings.json`），字段与格式契约见 `docs/DATA_COMPATIBILITY.md`。
 
 > 原 WPF 源码与 `FrameShelf.FixtureGen` 已归档到 `archive/wpf` 分支；`main` 不再包含 `legacy/wpf` 目录，下文涉及 `legacy/wpf` 的路径与命令仅用于查阅存档分支。
 

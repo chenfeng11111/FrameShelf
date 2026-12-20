@@ -205,7 +205,7 @@ mod tests {
             similarity_percent(0, at_threshold)
         );
 
-        // 实测对拍向量（docs/spikes/image-preview.md）。
+        // 实测对拍向量。
         let frame_a = 0x1818_1898_1818_5a19_u64;
         let frame_b = 0x1898_1818_1819_1019_u64;
         assert_eq!(distance(frame_a, frame_b), 6);

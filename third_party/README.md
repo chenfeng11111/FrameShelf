@@ -56,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 2. 下载并解压，记录 `libmpv-2.dll` 等包内文件的 SHA-256；从资产名与 DLL 自报版本解析 mpv / FFmpeg commit（短 sha 用 GitHub API 补全）。
 3. 更新 `versions.lock`（`artifact`、`upstream`、`sources`）。
 4. 从新 tag 的 `packages/*.cmake` 重新生成 `libmpv-dependencies.md`，并对照 `mpv.cmake` / `ffmpeg.cmake` 更新构建参数与许可证说明。
-5. 运行 `scripts/fetch-libmpv.ps1`、`scripts/package-sources.ps1 -VerifyOnly`，并用 `spikes/mpv-native-view` 做一次播放回归。
+5. 运行 `scripts/fetch-libmpv.ps1`、`scripts/package-sources.ps1 -VerifyOnly`，并在构建后做一次播放回归。
 6. 更新 `THIRD_PARTY_NOTICES.md` 与 `licenses/`（许可证文本随 commit 变化时），并按
    `licenses/libmpv-static/manifest.json` 刷新静态依赖许可证清单与哈希。
 
