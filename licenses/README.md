@@ -70,7 +70,7 @@ LICENSE 外，其余均从 Cargo.lock 锁定版本的 crates.io 包或上游源�
 - 范围：`third_party/libmpv-dependencies.md` 列出的 87 项组件（含 mpv、FFmpeg、x265 变体与 `opus-dnn` 模型数据）。
 - 归档：`libmpv-static/<dep>/` 保存上游许可证原文；`libmpv-static/README.md` 列出每项许可证与来源，`libmpv-static/manifest.json` 记录固定情况、抓取日期、来源 URL/ref 与 SHA-256。
 - 固定版本：mpv / FFmpeg 来自固定 commit 源码归档；其余按 `third_party/libmpv-dependencies.md` 标注的 tag/分支或上游默认分支 HEAD 抓取，未固定项无法保证与二进制构建时逐字节一致。
-- `third_party/libmpv-dependencies.md` 中未逐项固定的静态依赖仍需按 GPL 条款提供对应源码或书面要约，最终方式待维护者确认。
+- `third_party/libmpv-dependencies.md` 中未逐项固定的静态依赖：维护者已确认（2026-12-20）接受现状，不逐项固定/归档其源码，保留上游仓库地址与构建日期说明，残余风险由维护者确认接受。
 
 ## rusqlite / libsqlite3-sys
 
@@ -107,8 +107,8 @@ LICENSE 外，其余均从 Cargo.lock 锁定版本的 crates.io 包或上游源�
 > 以 `--enable-gpl --enable-version3` 构建（GPL-3.0-or-later），因此 `COPYING.GPLv3`
 > 是随包必需文本；其余 COPYING 文本一并保留以便核对各组件条款。
 > Rune 的传递依赖与 libmpv 静态链接依赖的许可证原文现已分别归档于
-> `rust-dependencies/` 与 `libmpv-static/`；维护者仍需确认 GPLv3 组合分发与未固定
-> 静态依赖的源码提供方式（见根目录 `THIRD_PARTY_NOTICES.md` 与
+> `rust-dependencies/` 与 `libmpv-static/`；维护者已确认（2026-12-20）按 GPLv3 组合条款分发，
+> 并接受不逐项固定/归档未固定静态依赖源码的现状（见根目录 `THIRD_PARTY_NOTICES.md` 与
 > `third_party/README.md`）。
 
 ## 文件 SHA-256

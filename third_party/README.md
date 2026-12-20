@@ -48,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 提供方没有固定全部静态依赖的 commit：`libmpv-dependencies.md` 列出了 `libmpv-2.dll` 静态链接的依赖、源码地址与固定情况，其中 46 项只取构建当时的上游默认分支。这些依赖的对应源码只能以上游在构建日期（2026-12-09/10）前后的版本为准。
 - 各静态依赖的许可证已逐项补录并归档于 `licenses/libmpv-static/`（87 项组件、102 个文件，含 `manifest.json` 记录来源 URL/ref 与 SHA-256）；未固定版本的许可证文本按默认分支 HEAD 抓取，限制见上。
 - `scripts/package-sources.ps1` 归档 mpv、FFmpeg 与构建脚本的源码；静态依赖的源码需要按 `libmpv-dependencies.md` 另行提供或以书面要约方式给出。
-- 维护者确认记录（2026-12-20）：已认可按 GPLv3 组合作品条款分发；未固定静态依赖源码的提供方式（归档或书面要约）仍待确认。
+- 维护者确认记录（2026-12-20）：已认可按 GPLv3 组合作品条款分发；接受不逐项固定/归档未固定静态依赖源码的现状，保留上游仓库地址与构建日期说明，残余风险由维护者确认接受。
 
 ## 升级步骤
 

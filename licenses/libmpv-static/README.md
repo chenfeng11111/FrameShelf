@@ -100,4 +100,4 @@
 | `zstd` | BSD-3-Clause OR GPL-2.0-only | `dev` | https://github.com/meta/zstd.git | zstd/ (LICENSE<br>COPYING) |
 
 > 说明：许可证标识按上游随附许可证原文核对；表中不展开源码归档中的第三方子组件。
-> `libmpv-2.dll` 组合分发与静态依赖源码提供方式需维护者确认，见 `third_party/README.md`。
+> 维护者已确认（2026-12-20）按 GPLv3 组合作品条款分发 `libmpv-2.dll`，并接受不逐项固定/归档未固定静态依赖源码的现状；见 `third_party/README.md` 与根目录 `THIRD_PARTY_NOTICES.md`。

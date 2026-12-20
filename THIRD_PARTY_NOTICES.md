@@ -34,8 +34,9 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
   （87 项组件、102 个许可证/声明文件，抓取日期 2026-12-20）。其中未固定版本的依赖按其
   上游默认分支当日 HEAD 抓取，无法保证与二进制构建时逐字节一致。
 - 维护者确认记录（2026-12-20）：已认可 FrameShelf 随预编译 `libmpv-2.dll` 按 GPLv3 组合作品条款分发。
-- 仍待确认：未固定版本静态依赖的源码提供方式（随包归档或书面要约）是否可接受。相关说明见
-  `third_party/README.md`、`third_party/libmpv-dependencies.md` 与 `docs/RUST_REWRITE_PLAN.md` 2.4 节。
+- 维护者确认记录（2026-12-20）：接受现状，不逐项固定/归档未固定版本静态依赖的源码；发布物保留
+  `third_party/libmpv-dependencies.md` 中的上游仓库地址与构建日期说明，相关残余风险由维护者确认接受。
+  相关说明见 `third_party/README.md`、`third_party/libmpv-dependencies.md` 与 `docs/RUST_REWRITE_PLAN.md` 2.4 节。
 
 ## 其他组件清单
 
@@ -81,4 +82,5 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 归档到 `dist/sources/`，与随包的 `libmpv-2.dll` 一一对应。发布 `dist/FrameShelf/` 时须同时
 提供 `dist/sources/`（或等效的书面源码提供方式）；静态链接的其他依赖按
 `third_party/libmpv-dependencies.md` 提供对应源码（固定版本可从表列源码地址获取，未固定
-版本需以构建日期前后的上游版本或书面要约方式提供，最终方式待维护者确认）。
+版本以上游仓库构建日期前后的版本为准；维护者已确认（2026-12-20）接受不逐项固定/归档
+静态依赖源码的现状，残余风险由维护者确认接受）。
