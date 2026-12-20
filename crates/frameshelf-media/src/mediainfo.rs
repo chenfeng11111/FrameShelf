@@ -36,7 +36,7 @@
 
 use std::ffi::{OsStr, c_void};
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use frameshelf_core::models::{MediaKind, MediaMetadata};
 use frameshelf_core::traits::MetadataReader;
@@ -283,6 +283,71 @@ impl MediaInfoReader {
             .filter(|value| !value.is_empty())
             .ok_or_else(|| Error::Invalid(format!("环境变量 {MEDIAINFO_DLL_ENV} 未设置或为空")))?;
         Self::new(Path::new(&path))
+    }
+
+    /// 按应用运行时的查找顺序定位并加载 `libmediainfo.dll`：
+    /// 环境变量 [`MEDIAINFO_DLL_ENV`]、可执行文件所在目录、工作目录与可执行文件祖先目录下的
+    /// `target/mediainfo`（开发构建），最后是 `target/native`。
+    ///
+    /// 打包后的应用把 DLL 放在可执行文件同目录；开发时 `scripts/dev-env.ps1` 会设置环境变量，
+    /// 或由 `scripts/fetch-mediainfo.ps1` 下载到 `target/mediainfo`。
+    pub fn load_default() -> Result<Self> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(value) = std::env::var_os(MEDIAINFO_DLL_ENV)
+            && !value.is_empty()
+        {
+            candidates.push(PathBuf::from(value));
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            candidates.push(dir.join("libmediainfo.dll"));
+            let mut ancestor = Some(dir);
+            for _ in 0..6 {
+                let Some(current) = ancestor else { break };
+                candidates.push(
+                    current
+                        .join("target")
+                        .join("mediainfo")
+                        .join("libmediainfo.dll"),
+                );
+                candidates.push(
+                    current
+                        .join("target")
+                        .join("native")
+                        .join("libmediainfo.dll"),
+                );
+                ancestor = current.parent();
+            }
+        }
+        candidates.push(
+            PathBuf::from("target")
+                .join("mediainfo")
+                .join("libmediainfo.dll"),
+        );
+        candidates.push(
+            PathBuf::from("target")
+                .join("native")
+                .join("libmediainfo.dll"),
+        );
+
+        let mut errors = Vec::new();
+        for candidate in candidates {
+            if !candidate.is_file() {
+                continue;
+            }
+            match Self::new(&candidate) {
+                Ok(reader) => return Ok(reader),
+                Err(error) => errors.push(format!("{}: {error}", candidate.display())),
+            }
+        }
+        Err(if errors.is_empty() {
+            Error::Invalid(format!(
+                "未找到 libmediainfo.dll（可设置 {MEDIAINFO_DLL_ENV} 或运行 scripts/fetch-mediainfo.ps1）"
+            ))
+        } else {
+            Error::Other(errors.join("; "))
+        })
     }
 }
 

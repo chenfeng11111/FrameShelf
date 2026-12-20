@@ -390,19 +390,22 @@ impl AppState {
         state.is_scanning = true;
         state.scan_text = "正在准备扫描…".to_string();
         self.duplicate = Some(state);
-        let handle = tx.open_shared_window(
-            SharedWindowSpec::new(
-                DUPLICATE_WINDOW_KEY,
-                "FrameShelf · 查重",
-                (w, h),
-                crate::views::duplicates_window,
-            )
-            .min_size((1000.0, 640.0))
-            .color_scheme(crate::theme::color_scheme(self.settings.theme))
-            .on_close(|s: &mut AppState, _| {
-                s.on_duplicate_window_closed();
-            }),
-        );
+        let mut spec = SharedWindowSpec::new(
+            DUPLICATE_WINDOW_KEY,
+            "FrameShelf · 查重",
+            (w, h),
+            crate::views::duplicates_window,
+        )
+        .min_size((1000.0, 640.0))
+        .color_scheme(crate::theme::color_scheme(self.settings.theme))
+        .on_close(|s: &mut AppState, _| {
+            s.on_duplicate_window_closed();
+        });
+        spec = match self.centered_popup_position((w, h)) {
+            Some(position) => spec.logical_position(position),
+            None => spec.centered(),
+        };
+        let handle = tx.open_shared_window(spec);
         self.duplicate_handle.handle = Some(handle);
         self.start_duplicate_scan();
     }
@@ -475,19 +478,19 @@ impl AppState {
         let playback = services.playback.clone();
         self.duplicate_counters.scans_started += 1;
         if thumbnails.is_none() || fingerprinter.is_none() || reader.is_none() {
-            // Headless/minimal services: produce an empty result immediately.
+            let error = if reader.is_none() {
+                "未找到 MediaInfo（libmediainfo.dll），无法读取视频时长".to_string()
+            } else {
+                "媒体缩略图服务不可用，无法查重".to_string()
+            };
             if let Some(duplicate) = self.duplicate.as_mut() {
                 duplicate.is_scanning = false;
                 duplicate.cancel = None;
-                duplicate.result = Some(DuplicateScanResult {
-                    tolerance_ms,
-                    include_subfolders,
-                    compared_thumbnails: compare_thumbnails,
-                    ..Default::default()
-                });
-                duplicate.scan_text = "扫描完成".to_string();
-                duplicate.scan_percent = 100.0;
+                duplicate.scan_percent = 0.0;
+                duplicate.scan_error = Some(error.clone());
+                duplicate.scan_text = format!("扫描失败：{error}");
             }
+            self.set_status(format!("查重失败：{error}"));
             return;
         }
         let tx = self.make_poster();

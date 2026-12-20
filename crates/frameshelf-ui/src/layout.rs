@@ -267,6 +267,23 @@ pub fn clamp_dialog_size(
     (w as f32, h as f32)
 }
 
+/// 计算让弹出窗口中心与主窗口中心重合时，弹出窗口左上角在逻辑桌面坐标中的位置。
+///
+/// `main_rect` 为 `(x, y, width, height)`，`popup_size` 为 `(width, height)`。
+pub fn centered_popup_position(
+    main_rect: (f32, f32, f32, f32),
+    popup_size: (f32, f32),
+) -> (f64, f64) {
+    let (main_x, main_y, main_w, main_h) = main_rect;
+    let (popup_w, popup_h) = popup_size;
+    let center_x = f64::from(main_x) + f64::from(main_w) / 2.0;
+    let center_y = f64::from(main_y) + f64::from(main_h) / 2.0;
+    (
+        center_x - f64::from(popup_w) / 2.0,
+        center_y - f64::from(popup_h) / 2.0,
+    )
+}
+
 pub fn clamp_resized_size(
     width: f32,
     height: f32,
@@ -422,6 +439,16 @@ mod tests {
         assert!(l <= MAX_SIDE + 1e-9);
         assert!((l + r - 0.9).abs() < 1e-9);
         assert!((drag_vertical(0.6, 100.0, 1000.0) - 0.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn centered_popup_aligns_centers_with_main_window() {
+        let (x, y) = centered_popup_position((100.0, 50.0, 1000.0, 700.0), (600.0, 400.0));
+        assert!((x - 300.0).abs() < 1e-4);
+        assert!((y - 200.0).abs() < 1e-4);
+        // Main center: (600, 400); popup center: (300 + 300, 200 + 200).
+        assert!(((x + 300.0) - 600.0).abs() < 1e-4);
+        assert!(((y + 200.0) - 400.0).abs() < 1e-4);
     }
 
     #[test]

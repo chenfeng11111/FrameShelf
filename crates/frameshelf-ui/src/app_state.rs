@@ -1010,6 +1010,8 @@ pub struct LayoutState {
     pub left_top_ratio: f64,
     pub right_top_ratio: f64,
     pub work_area: (f32, f32),
+    /// 主窗口当前外框在逻辑桌面坐标中的 `(x, y, width, height)`。
+    pub main_window_rect: Option<(f32, f32, f32, f32)>,
 }
 
 pub struct DuplicateWindowHandleSlot {
@@ -1061,6 +1063,7 @@ impl AppState {
                 left_top_ratio: layout::normalize_top(settings.left_top_ratio),
                 right_top_ratio: layout::normalize_top(settings.right_top_ratio),
                 work_area: (1280.0, 800.0),
+                main_window_rect: None,
             },
             layout_probe: Rc::new(LayoutProbe::default()),
             scroll_probe: Rc::new(ScrollProbe::default()),
@@ -1294,6 +1297,15 @@ impl AppState {
             let _ = ox;
             let _ = oy;
         }
+        let ((ax, ay), (aw, ah)) = (placement.position, placement.content_size);
+        if aw > 0 && ah > 0 && aw <= 100_000 && ah <= 100_000 {
+            self.layout.main_window_rect = Some((
+                (f64::from(ax) / scale) as f32,
+                (f64::from(ay) / scale) as f32,
+                (f64::from(aw) / scale) as f32,
+                (f64::from(ah) / scale) as f32,
+            ));
+        }
         let ((px, py), (pw, ph)) = if placement.maximized || placement.minimized {
             placement
                 .restore
@@ -1308,6 +1320,31 @@ impl AppState {
             self.settings.window_top = Some(f64::from(py) / scale);
         }
         self.settings.window_maximized = placement.maximized;
+    }
+
+    /// 主窗口当前在逻辑桌面坐标中的 `(x, y, width, height)`。
+    pub fn main_window_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        if let Some(rect) = self.layout.main_window_rect
+            && rect.2 > 0.0
+            && rect.3 > 0.0
+        {
+            return Some(rect);
+        }
+        let left = self.settings.window_left?;
+        let top = self.settings.window_top?;
+        let width = self.settings.window_width;
+        let height = self.settings.window_height;
+        if width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite() {
+            Some((left as f32, top as f32, width as f32, height as f32))
+        } else {
+            None
+        }
+    }
+
+    /// 计算让弹出窗口中心与主窗口中心重合时，弹出窗口左上角在逻辑桌面坐标中的位置。
+    pub fn centered_popup_position(&self, popup_size: (f32, f32)) -> Option<(f64, f64)> {
+        self.main_window_rect()
+            .map(|rect| layout::centered_popup_position(rect, popup_size))
     }
 
     pub fn visible_items(&self) -> &[BrowseItem] {
