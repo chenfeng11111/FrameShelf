@@ -13,6 +13,9 @@ use rune::{
 use crate::app_state::{AppState, FolderKey};
 use crate::components;
 
+/// 树形层级每级向右缩进的距离；文件夹树与分组内的标签共用。
+const TREE_INDENT: f32 = 12.0;
+
 pub fn encode_key_part(path: &str) -> String {
     let mut out = String::new();
     for byte in path.as_bytes() {
@@ -297,7 +300,7 @@ fn build_folder_node(
         .w_full()
         .h(24.0)
         .pr(6.0)
-        .pl(4.0 + depth as f32 * 12.0)
+        .pl(4.0 + depth as f32 * TREE_INDENT)
         .gap(2.0)
         .items_center()
         .radius(radius::SM)
@@ -619,7 +622,11 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                         .label(format!("标签 {}", tag_name))
                         .w_full()
                         .h(24.0)
-                        .pl(if section.show_header { 24.0 } else { 10.0 })
+                        .pl(if section.show_header {
+                            10.0 + TREE_INDENT
+                        } else {
+                            10.0
+                        })
                         .pr(2.0)
                         .items_center()
                         .gap(2.0)
