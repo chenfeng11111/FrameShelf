@@ -55,6 +55,8 @@ pub struct LayoutProbe {
     pub left_avail: Cell<f32>,
     pub right_avail: Cell<f32>,
     pub center_width: Cell<f32>,
+    /// Actual laid-out width of the virtual card grid; drives the auto-flow column count.
+    pub grid_width: Cell<f32>,
     pub grid_viewport_h: Cell<f32>,
     pub dialog_size: Cell<(f32, f32)>,
     pub window_size: Cell<(f32, f32)>,

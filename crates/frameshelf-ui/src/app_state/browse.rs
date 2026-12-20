@@ -409,23 +409,53 @@ impl AppState {
 
     // ── Zoom ────────────────────────────────────────────────────────────────
 
+    /// Width available to the virtual grid this frame (falls back to the pane
+    /// estimate before the first layout pass reports the actual width).
+    pub fn grid_available_width(&self) -> f32 {
+        let actual = self.layout_probe.grid_width.get();
+        if actual > 0.0 {
+            actual
+        } else {
+            self.layout_probe.center_width.get()
+        }
+    }
+
+    pub fn grid_metrics(&self) -> crate::layout::CardMetrics {
+        crate::layout::card_metrics(
+            self.layout_probe.center_width.get(),
+            self.browse.items_per_row.max(1),
+        )
+    }
+
+    /// Actual number of fixed-size card columns in the auto-flowing grid.
+    pub fn grid_columns(&self) -> usize {
+        crate::layout::grid_columns(self.grid_available_width(), self.grid_metrics().card_width)
+    }
+
+    fn zoom_scroll_anchor(&self, old_cols: usize, new_cols: usize) -> f64 {
+        let width = self.grid_available_width();
+        let old_metrics = crate::layout::card_metrics(width, old_cols);
+        let new_metrics = crate::layout::card_metrics(width, new_cols);
+        let old_columns = crate::layout::grid_columns(width, old_metrics.card_width);
+        let new_columns = crate::layout::grid_columns(width, new_metrics.card_width);
+        let (_, target_y) = crate::layout::zoom_anchor(
+            self.scroll_probe.y.get(),
+            old_columns,
+            new_columns,
+            old_metrics.row_pitch,
+            new_metrics.row_pitch,
+            self.browse.items.len(),
+        );
+        target_y
+    }
+
     pub fn set_items_per_row(&mut self, new_cols: usize) {
         let new_cols = crate::layout::clamp_items_per_row(new_cols);
         if new_cols == self.browse.items_per_row {
             return;
         }
         let old_cols = self.browse.items_per_row;
-        let center_width = self.layout_probe.center_width.get();
-        let old_pitch = crate::layout::card_metrics(center_width, old_cols).row_pitch;
-        let new_pitch = crate::layout::card_metrics(center_width, new_cols).row_pitch;
-        let (_, target_y) = crate::layout::zoom_anchor(
-            self.scroll_probe.y.get(),
-            old_cols,
-            new_cols,
-            old_pitch,
-            new_pitch,
-            self.browse.items.len(),
-        );
+        let target_y = self.zoom_scroll_anchor(old_cols, new_cols);
         self.browse.items_per_row = new_cols;
         self.scroll_probe.y.set(target_y);
         self.settings.items_per_row = new_cols as i32;
@@ -435,10 +465,7 @@ impl AppState {
     /// Ordinary (non-Ctrl) wheel scrolling in the browse grid: one row per
     /// wheel notch; precise trackpad deltas accumulate until a whole row.
     pub fn browse_wheel_scroll(&mut self, ev: &WheelEvent, tx: &mut Tx) {
-        let cols = self.browse.items_per_row.max(1);
-        let pitch = crate::layout::card_metrics(self.layout_probe.center_width.get(), cols)
-            .row_pitch
-            .max(1.0);
+        let pitch = self.grid_metrics().row_pitch.max(1.0);
         let current = self.scroll_probe.y.get() as f32;
         let max_y = self.scroll_probe.max_y.get().max(0.0) as f32;
         let offset_delta = if let Some(ticks) = ev.ticks {
@@ -475,17 +502,7 @@ impl AppState {
             return;
         }
         let old_cols = self.browse.items_per_row;
-        let center_width = self.layout_probe.center_width.get();
-        let old_pitch = crate::layout::card_metrics(center_width, old_cols).row_pitch;
-        let new_pitch = crate::layout::card_metrics(center_width, new_cols).row_pitch;
-        let (_, target_y) = crate::layout::zoom_anchor(
-            self.scroll_probe.y.get(),
-            old_cols,
-            new_cols,
-            old_pitch,
-            new_pitch,
-            self.browse.items.len(),
-        );
+        let target_y = self.zoom_scroll_anchor(old_cols, new_cols);
         self.browse.items_per_row = new_cols;
         self.scroll_probe.y.set(target_y);
         self.settings.items_per_row = new_cols as i32;
@@ -631,7 +648,7 @@ impl AppState {
                 if self.browse.items.is_empty() {
                     return true;
                 }
-                let cols = self.browse.items_per_row.max(1);
+                let cols = self.grid_columns();
                 let last = self.browse.items.len() - 1;
                 let current = self
                     .browse
@@ -658,8 +675,7 @@ impl AppState {
                 let id = self.browse.items[target].record.id;
                 self.select_single(id);
                 self.browse.pending_scroll = Some(ScrollTarget::Item(id));
-                let center_width = self.layout_probe.center_width.get();
-                let pitch = crate::layout::card_metrics(center_width, cols).row_pitch;
+                let pitch = self.grid_metrics().row_pitch;
                 let row = target / cols;
                 tx.scroll_to_instant("browse-grid-scroll", 0.0, row as f32 * pitch);
                 tx.instant();

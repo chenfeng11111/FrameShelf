@@ -40,6 +40,10 @@ pub const DEFAULT_ITEMS_PER_ROW: usize = 5;
 
 pub const GRID_GAP: f32 = 12.0;
 pub const CARD_TEXT_H: f32 = 52.0;
+/// Fixed card width at the default zoom level. Card sizes no longer stretch
+/// with the center pane; resizing the pane only changes how many cards fit per
+/// row.
+pub const FIXED_CARD_W: f32 = 160.0;
 pub const MIN_CARD_W: f32 = 72.0;
 
 fn normalize_side(value: f64, fallback: f64) -> f64 {
@@ -321,18 +325,17 @@ pub struct CardMetrics {
     pub row_pitch: f32,
 }
 
-/// Legacy card metrics: fixed 12 px gap (including after the last card),
-/// card width = available width / columns (no upper bound), thumb height =
-/// card width * 9 / 16, card text area 52 px, row gap 12 px.
-pub fn card_metrics(center_width: f32, cols: usize) -> CardMetrics {
+/// Fixed card metrics: each card keeps a fixed width for the current zoom
+/// level independent of the center pane width, so resizing the window only
+/// reflows the number of columns. Thumb height is card width * 9 / 16, card
+/// text area 52 px, and both row and column gaps are 12 px.
+///
+/// `center_width` is accepted for call-site compatibility and intentionally
+/// ignored: cards never grow or shrink to fill the pane.
+pub fn card_metrics(_center_width: f32, cols: usize) -> CardMetrics {
     let cols = clamp_items_per_row(cols) as f32;
-    let available = if center_width.is_finite() {
-        center_width.max(0.0)
-    } else {
-        0.0
-    };
-    // `cols` gaps are reserved: one after every card, as in the legacy grid.
-    let card_width = ((available - GRID_GAP * cols) / cols).max(MIN_CARD_W);
+    let zoom_scale = DEFAULT_ITEMS_PER_ROW as f32 / cols;
+    let card_width = (FIXED_CARD_W * zoom_scale).max(MIN_CARD_W).round();
     let thumb_height = (card_width * 9.0 / 16.0).round();
     let card_height = thumb_height + CARD_TEXT_H;
     let row_pitch = card_height + GRID_GAP;
@@ -342,6 +345,26 @@ pub fn card_metrics(center_width: f32, cols: usize) -> CardMetrics {
         card_height,
         row_pitch,
     }
+}
+
+/// Number of fixed-width card columns that fit in the available width.
+/// Mirrors Rune's `virtual_grid` column calculation so keyboard navigation,
+/// thumbnail windowing and the rendered grid agree.
+pub fn grid_columns(available_width: f32, card_width: f32) -> usize {
+    let cell_w = if card_width.is_finite() {
+        card_width.max(1.0)
+    } else {
+        1.0
+    };
+    let inner = if available_width.is_finite() {
+        available_width.max(0.0)
+    } else {
+        0.0
+    };
+    if inner <= cell_w {
+        return 1;
+    }
+    (((inner + GRID_GAP) / (cell_w + GRID_GAP)).floor() as usize).max(1)
 }
 
 pub fn grid_rows(items: usize, cols: usize) -> usize {
@@ -420,14 +443,25 @@ mod tests {
     }
 
     #[test]
-    fn card_metrics_include_trailing_gap_and_aspect_ratio() {
-        let m = card_metrics(1000.0, 5);
-        assert!((m.card_width - (1000.0 - 60.0) / 5.0).abs() < 0.01);
-        assert_eq!(m.thumb_height, (m.card_width * 9.0 / 16.0).round());
-        assert!((m.card_height - m.thumb_height - CARD_TEXT_H).abs() < 0.01);
-        assert!((m.row_pitch - m.card_height - GRID_GAP).abs() < 0.01);
-        let zoomed = card_metrics(1000.0, 10);
-        assert!(zoomed.card_width < m.card_width);
+    fn card_metrics_are_fixed_regardless_of_center_width() {
+        let wide = card_metrics(1600.0, 5);
+        let narrow = card_metrics(320.0, 5);
+        assert_eq!(wide, narrow);
+        assert_eq!(wide.card_width, FIXED_CARD_W);
+        assert_eq!(wide.thumb_height, (wide.card_width * 9.0 / 16.0).round());
+        assert!((wide.card_height - wide.thumb_height - CARD_TEXT_H).abs() < 0.01);
+        assert!((wide.row_pitch - wide.card_height - GRID_GAP).abs() < 0.01);
+        let zoomed = card_metrics(1600.0, 10);
+        assert!(zoomed.card_width < wide.card_width);
+    }
+
+    #[test]
+    fn grid_columns_follow_available_width_without_stretching_cards() {
+        let card_width = card_metrics(0.0, 5).card_width;
+        // floor((616 + 12) / (160 + 12)) = 3 columns.
+        assert_eq!(grid_columns(616.0, card_width), 3);
+        assert_eq!(grid_columns(320.0, card_width), 1);
+        assert_eq!(grid_columns(f32::NAN, card_width), 1);
     }
 
     #[test]

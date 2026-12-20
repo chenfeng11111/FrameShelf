@@ -1588,3 +1588,68 @@ fn detail_panel_scrolls_when_height_is_limited() {
         "detail panel should scroll when height is limited, offset_y={offset_y}"
     );
 }
+
+#[test]
+fn cards_have_fixed_width_independent_of_file_names_and_resize() {
+    let mut fx = Fixture::new("fixed-card-size");
+    let short_id = fx.add_file("short.jpg", MediaKind::Image, b"a");
+    let long_name = format!("A{}.jpg", "x".repeat(120));
+    let long_id = fx.add_file(&long_name, MediaKind::Image, b"bb");
+    let mut rt = runtime_with(fx.state());
+    frame(&mut rt);
+    let expected_w = rt.state.grid_metrics().card_width;
+    let short = rt.presented(&format!("card-{short_id}")).expect("short card").0;
+    let long = rt.presented(&format!("card-{long_id}")).expect("long card").0;
+    assert!(
+        (short[2] - expected_w).abs() < 0.5,
+        "short card width {} != {expected_w}",
+        short[2]
+    );
+    assert!(
+        (long[2] - expected_w).abs() < 0.5,
+        "long file name must not widen card: {} != {expected_w}",
+        long[2]
+    );
+    assert!((short[2] - long[2]).abs() < 0.5);
+
+    rt.set_viewport((1600.0, 900.0), 1.0);
+    for _ in 0..8 {
+        rt.frame(DT);
+    }
+    let expected_w = rt.state.grid_metrics().card_width;
+    let short = rt.presented(&format!("card-{short_id}")).expect("short card after resize").0;
+    assert!(
+        (short[2] - expected_w).abs() < 0.5,
+        "card width must stay fixed after resize: {} != {expected_w}",
+        short[2]
+    );
+
+    // Ctrl+wheel down increases items per row (max 10); Ctrl+wheel up decreases it (min 2).
+    let (x, y) = rt.find("browse-grid-scroll").expect("grid viewport");
+    let wheel = |rt: &mut Runtime<AppState>, dy: f32| {
+        rt.wheel_event(
+            rune::WheelEvent::new(0.0, dy)
+                .at(x, y)
+                .mods(Mods::CTRL)
+                .phase(rune::GesturePhase::Moved)
+                .notch(true)
+                .ticks(Some(dy.signum())),
+        );
+        rt.frame(DT);
+    };
+    let before = rt.state.browse.items_per_row;
+    wheel(&mut rt, -120.0);
+    assert!(
+        rt.state.browse.items_per_row > before,
+        "wheel down must increase items per row: {before} -> {}",
+        rt.state.browse.items_per_row
+    );
+    for _ in 0..12 {
+        wheel(&mut rt, -120.0);
+    }
+    assert_eq!(rt.state.browse.items_per_row, 10);
+    for _ in 0..12 {
+        wheel(&mut rt, 120.0);
+    }
+    assert_eq!(rt.state.browse.items_per_row, 2);
+}

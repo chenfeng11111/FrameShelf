@@ -6,7 +6,7 @@ use std::rc::Rc;
 use frameshelf_core::models::{MediaSortField, TagMatchMode};
 use rune::tok::{Theme, radius, type_};
 use rune::{
-    Align, Color, Cursor, El, GrowthSpec, Key, KeyEvent, PointerPress, PopupMenu, ScrollPos,
+    Align, Color, Cursor, El, Key, KeyEvent, PointerPress, PopupMenu, ScrollPos,
     ScrollSpec, SurfaceFit, Tx, WheelEvent, col, el, row, text, text_input,
 };
 
@@ -99,7 +99,6 @@ fn build_empty_state(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
 
 fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bool) -> El {
     let _ = width;
-    let cols = s.browse.items_per_row.max(1);
     let mut body = col()
         .key("browse-body")
         .w_full()
@@ -180,7 +179,7 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
     } else if s.browse.items.is_empty() {
         build_empty_result(s, t, accent, dark)
     } else {
-        build_grid(s, cols, t, accent, dark)
+        build_grid(s, t, accent, dark)
     };
 
     let drop_zone = col()
@@ -660,23 +659,36 @@ fn build_empty_result(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     empty
 }
 
-fn build_grid(s: &AppState, cols: usize, t: Theme, accent: Color, dark: bool) -> El {
-    let center_width = s.layout_probe.center_width.get();
-    let metrics = layout::card_metrics(center_width, cols);
-    let rows = layout::grid_rows(s.browse.items.len(), cols);
-    let pitch = metrics.row_pitch;
+fn build_grid(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
+    let metrics = s.grid_metrics();
 
     let row_list = col()
         .key("browse-grid-rows")
         .w_full()
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            rows,
-            pitch,
-            |s: &AppState, row| Cow::Owned(format!("grid-row-{}-{row}", s.browse.items_per_row)),
-            move |s: &AppState, row| build_grid_row(s, row, metrics, dark, t, accent),
+        .gap(layout::GRID_GAP)
+        .on_layout(|s: &mut AppState, rect: [f32; 4]| {
+            s.layout_probe.grid_width.set(rect[2]);
+        })
+        .virtual_grid(
+            s.browse.items.len(),
+            (metrics.card_width, metrics.card_height),
+            |s: &AppState, index| {
+                let id = s
+                    .browse
+                    .items
+                    .get(index)
+                    .map(|item| item.record.id)
+                    .unwrap_or(index as i64);
+                Cow::Owned(format!("card-{id}"))
+            },
+            move |s: &AppState, index| {
+                if let Some(item) = s.browse.items.get(index) {
+                    build_card(s, item, metrics, dark, t, accent)
+                } else {
+                    el()
+                }
+            },
         )
-        .virtual_rows_version(cols as u64)
         .virtual_overscan(0.5, 0.25)
         .on_visible_rows(|s: &mut AppState, range: std::ops::Range<usize>| {
             s.on_visible_rows(range);
@@ -700,14 +712,18 @@ fn build_grid(s: &AppState, cols: usize, t: Theme, accent: Color, dark: bool) ->
         .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
             if ev.mods.ctrl || ev.mods.cmd {
                 let current = s.browse.items_per_row as i32;
+                // Wheel down (negative dy) shows more cards per row; wheel up fewer.
                 let next = if ev.dy < 0.0 {
-                    current - 1
-                } else if ev.dy > 0.0 {
                     current + 1
+                } else if ev.dy > 0.0 {
+                    current - 1
                 } else {
                     current
                 };
-                let next = next.clamp(2, 10) as usize;
+                let next = next.clamp(
+                    layout::MIN_ITEMS_PER_ROW as i32,
+                    layout::MAX_ITEMS_PER_ROW as i32,
+                ) as usize;
                 s.set_items_per_row_anchored(next, tx);
                 true
             } else {
@@ -716,33 +732,6 @@ fn build_grid(s: &AppState, cols: usize, t: Theme, accent: Color, dark: bool) ->
             }
         })
         .child(row_list)
-}
-
-fn build_grid_row(
-    s: &AppState,
-    row_idx: usize,
-    metrics: layout::CardMetrics,
-    dark: bool,
-    t: Theme,
-    accent: Color,
-) -> El {
-    let cols = s.browse.items_per_row.max(1);
-    let start = row_idx * cols;
-    let mut cards = Vec::with_capacity(cols);
-    for offset in 0..cols {
-        let index = start + offset;
-        if let Some(item) = s.browse.items.get(index) {
-            cards.push(build_card(s, item, metrics, dark, t, accent));
-        } else {
-            cards.push(el().w_full().h(metrics.card_height));
-        }
-    }
-    el().w_full()
-        .h(metrics.row_pitch)
-        .pb(layout::GRID_GAP)
-        .equal_columns(cols)
-        .gap(layout::GRID_GAP)
-        .children(cards)
 }
 
 fn build_card(
@@ -899,7 +888,7 @@ fn build_card(
         .role("option")
         .label(name.clone())
         .checked(selected)
-        .w_full()
+        .w(metrics.card_width)
         .h(metrics.card_height)
         .padding(2.0)
         .gap(2.0)

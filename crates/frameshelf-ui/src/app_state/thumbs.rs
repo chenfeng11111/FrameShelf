@@ -14,7 +14,7 @@ impl AppState {
     /// requests that scrolled away.
     pub fn on_visible_rows(&mut self, rows: Range<usize>) {
         self.browse.visible_rows = rows.clone();
-        let cols = self.browse.items_per_row.max(1);
+        let cols = self.grid_columns();
         let start = rows.start.saturating_mul(cols);
         let end = rows.end.saturating_mul(cols).min(self.browse.items.len());
         let start = start.min(self.browse.items.len());
