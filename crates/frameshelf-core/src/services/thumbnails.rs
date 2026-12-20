@@ -29,6 +29,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
 use crate::models::{Library, MediaKind, MediaRecord};
+use crate::services::covers;
 use crate::services::playback::MediaPlaybackCoordinator;
 use crate::traits::{ThumbnailGenerator, ThumbnailProvider, ThumbnailRequest};
 
@@ -496,6 +497,13 @@ impl ThumbnailService {
     ) -> Result<Option<PathBuf>> {
         cancel.check()?;
 
+        // 自定义封面单独保存在 covers 目录，优先级高于自动缩略图缓存；
+        // 命中后不做缓存上限清理，也不会被缩略图 LRU 回收。
+        let custom_cover = covers::cover_path(library, record.id);
+        if custom_cover.is_file() {
+            return Ok(Some(custom_cover));
+        }
+
         let media_path = record.resolve_path(library.root_path());
         let thumbnail_path = thumbnail_path(library, record);
 
@@ -757,6 +765,33 @@ impl ThumbnailService {
             }
         }
     }
+
+    fn capture_at(
+        &self,
+        request: &ThumbnailRequest,
+        position_ms: i64,
+        cancel: &CancelToken,
+    ) -> Result<bool> {
+        match &self.pipeline {
+            GeneratorPipeline::Ordered(generators) => {
+                for generator in generators {
+                    cancel.check()?;
+                    if generator.try_generate_at(request, position_ms, cancel)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            GeneratorPipeline::Typed { video, .. } => {
+                cancel.check()?;
+                if request.kind == MediaKind::Video {
+                    video.try_generate_at(request, position_ms, cancel)
+                } else {
+                    Ok(false)
+                }
+            }
+        }
+    }
 }
 
 impl ThumbnailProvider for ThumbnailService {
@@ -767,6 +802,30 @@ impl ThumbnailProvider for ThumbnailService {
         cancel: &CancelToken,
     ) -> Option<PathBuf> {
         self.get_thumbnail(library, record, cancel).ok().flatten()
+    }
+
+    fn capture_cover_frame(
+        &self,
+        library: &Library,
+        record: &MediaRecord,
+        position_ms: i64,
+        destination_path: &Path,
+        cancel: &CancelToken,
+    ) -> Result<bool> {
+        cancel.check()?;
+        if record.kind != MediaKind::Video {
+            return Ok(false);
+        }
+        let media_path = record.resolve_path(library.root_path());
+        if !media_path.is_file() {
+            return Ok(false);
+        }
+        let request = ThumbnailRequest {
+            source_path: media_path,
+            destination_path: destination_path.to_path_buf(),
+            kind: record.kind,
+        };
+        self.capture_at(&request, position_ms, cancel)
     }
 }
 
@@ -928,6 +987,7 @@ mod tests {
         payload: Option<Vec<u8>>,
         log: Option<Arc<Mutex<Vec<String>>>>,
         requests: Mutex<Vec<ThumbnailRequest>>,
+        capture_positions: Mutex<Vec<i64>>,
         probe: Option<Probe>,
     }
 
@@ -944,6 +1004,7 @@ mod tests {
                 payload: None,
                 log: None,
                 requests: Mutex::new(Vec::new()),
+                capture_positions: Mutex::new(Vec::new()),
                 probe: None,
             }
         }
@@ -995,6 +1056,10 @@ mod tests {
 
         fn requests(&self) -> Vec<ThumbnailRequest> {
             self.requests.lock().unwrap().clone()
+        }
+
+        fn capture_positions(&self) -> Vec<i64> {
+            self.capture_positions.lock().unwrap().clone()
         }
 
         fn run(&self, request: &ThumbnailRequest, cancel: &CancelToken) -> Result<bool> {
@@ -1051,6 +1116,21 @@ mod tests {
             let result = self.run(request, cancel);
             self.active.fetch_sub(1, Ordering::SeqCst);
             result
+        }
+
+        fn try_generate_at(
+            &self,
+            request: &ThumbnailRequest,
+            position_ms: i64,
+            cancel: &CancelToken,
+        ) -> Result<bool> {
+            self.capture_positions.lock().unwrap().push(position_ms);
+            cancel.check()?;
+            if self.behavior == FakeBehavior::Skip {
+                return Ok(false);
+            }
+            fs::write(&request.destination_path, FAKE_JPEG)?;
+            Ok(true)
         }
     }
 
@@ -2348,6 +2428,87 @@ mod tests {
 
         assert_eq!(None, result);
         assert_eq!(0, count_entries(&library.thumbnail_directory()));
+    }
+
+    #[test]
+    fn custom_cover_is_preferred_and_never_removed_by_thumbnail_cache_limit() {
+        let workspace = tempdir().unwrap();
+        let library = library_in(&workspace);
+        let record = create_record(45, "a.jpg", MediaKind::Image);
+        create_media_file(&library, &record);
+
+        let source = workspace.path().join("custom-cover-source.jpg");
+        fs::write(&source, b"custom cover bytes").unwrap();
+        let cover = covers::save_cover(&library, record.id, &source).unwrap();
+
+        let thumbnails = library.thumbnail_directory();
+        fs::create_dir_all(&thumbnails).unwrap();
+        let cached = create_entry(&thumbnails, "1.jpg", 200, 5.0);
+        set_accessed(&cached, now_minus(Duration::from_secs(5 * 60)));
+
+        let generator = Arc::new(FakeGenerator::new("shell"));
+        let service = service_with(vec![Arc::clone(&generator)], &playback(), 50);
+
+        let result = service
+            .get_thumbnail(&library, &record, &CancelToken::new())
+            .unwrap();
+        assert_eq!(Some(cover.clone()), result);
+        assert_eq!(0, generator.calls());
+        assert_eq!(fs::read(&cover).unwrap(), b"custom cover bytes");
+
+        service
+            .ensure_cache_within_limit(&library, &CancelToken::new())
+            .unwrap();
+        assert!(!cached.exists(), "缩略图缓存仍按上限回收");
+        assert!(cover.is_file(), "自定义封面不应被缓存回收删除");
+    }
+
+    #[test]
+    fn custom_cover_is_returned_even_when_original_media_is_missing() {
+        let workspace = tempdir().unwrap();
+        let library = library_in(&workspace);
+        let record = create_record(46, "missing.mp4", MediaKind::Video);
+
+        let source = workspace.path().join("cover.jpg");
+        fs::write(&source, b"cover").unwrap();
+        let cover = covers::save_cover(&library, record.id, &source).unwrap();
+
+        let generator = Arc::new(FakeGenerator::new("libmpv"));
+        let service = service_with(vec![Arc::clone(&generator)], &playback(), 0);
+        let result = service
+            .get_thumbnail(&library, &record, &CancelToken::new())
+            .unwrap();
+
+        assert_eq!(Some(cover), result);
+        assert_eq!(0, generator.calls());
+    }
+
+    #[test]
+    fn provider_captures_cover_frame_at_requested_position() {
+        let workspace = tempdir().unwrap();
+        let library = library_in(&workspace);
+        let record = create_record(47, "clip.mp4", MediaKind::Video);
+        create_media_file(&library, &record);
+
+        let video = Arc::new(FakeGenerator::new("libmpv"));
+        let shell = Arc::new(FakeGenerator::new("shell"));
+        let image = Arc::new(FakeGenerator::new("skia"));
+        let service = typed_service(&shell, &video, &image, &playback(), 0);
+        let destination = workspace.path().join("capture.jpg");
+
+        let captured = service
+            .capture_cover_frame(
+                &library,
+                &record,
+                2345,
+                &destination,
+                &CancelToken::new(),
+            )
+            .unwrap();
+
+        assert!(captured);
+        assert_eq!(video.capture_positions(), vec![2345]);
+        assert_eq!(fs::read(&destination).unwrap(), FAKE_JPEG);
     }
 
     fn assert_no_temporary_files(directory: &Path) {

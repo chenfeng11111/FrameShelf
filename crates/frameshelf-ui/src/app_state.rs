@@ -484,6 +484,7 @@ pub struct PreviewState {
     pub markers: Vec<MediaMarker>,
     pub marker_editing_enabled: bool,
     pub marker_load_token: u64,
+    pub cover_capture_in_progress: bool,
     pub playback_lease: Option<frameshelf_core::services::playback::PlaybackLease>,
     /// libmpv player and its Rune NativeView slot. Field order is deliberate:
     /// the player (which owns the mpv core and child HWND) must be destroyed
@@ -529,6 +530,7 @@ impl PreviewState {
             markers: Vec::new(),
             marker_editing_enabled,
             marker_load_token: 0,
+            cover_capture_in_progress: false,
             playback_lease: None,
             player: None,
             native_view: None,
@@ -565,6 +567,7 @@ impl PreviewState {
         self.is_loading = false;
         self.message = None;
         self.markers.clear();
+        self.cover_capture_in_progress = false;
         self.playback_lease = None;
         self.file_loaded = false;
         self.playback_started = false;

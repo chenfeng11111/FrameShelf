@@ -94,6 +94,10 @@ impl PlaybackController for AppMpvController {
         self.with_player(|player| player.set_mute(muted))
     }
 
+    fn capture_frame(&self, destination: &Path) -> Result<(), String> {
+        self.with_player(|player| player.screenshot_to_file(destination))
+    }
+
     fn snapshot(&self) -> PlayerSnapshot {
         let state = self
             .with_player(|player| Ok(player.snapshot()))

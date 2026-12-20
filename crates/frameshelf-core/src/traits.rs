@@ -225,6 +225,19 @@ pub trait ThumbnailGenerator: Send + Sync {
     ///
     /// 无法生成缩略图时返回 `Ok(false)`；取消时返回 [`crate::Error::Cancelled`]。
     fn try_generate(&self, request: &ThumbnailRequest, cancel: &CancelToken) -> Result<bool>;
+
+    /// 在指定播放时间点截取一帧写入 `request.destination_path`（用于自定义视频封面）。
+    ///
+    /// 默认实现返回 `Ok(false)`，表示该生成器不支持按时间点截帧。
+    fn try_generate_at(
+        &self,
+        _request: &ThumbnailRequest,
+        _position_ms: i64,
+        cancel: &CancelToken,
+    ) -> Result<bool> {
+        cancel.check()?;
+        Ok(false)
+    }
 }
 
 /// 为媒体记录提供缩略图文件路径，必要时生成（对应旧版 `IThumbnailService.GetThumbnailAsync`）。
@@ -236,6 +249,21 @@ pub trait ThumbnailProvider: Send + Sync {
         record: &MediaRecord,
         cancel: &CancelToken,
     ) -> Option<PathBuf>;
+
+    /// 在播放器无法提供当前画面时，按指定播放位置截取一帧作为封面候选。
+    ///
+    /// 默认实现返回 `Ok(false)`，表示该提供者不支持按位置截帧。
+    fn capture_cover_frame(
+        &self,
+        _library: &Library,
+        _record: &MediaRecord,
+        _position_ms: i64,
+        _destination_path: &Path,
+        cancel: &CancelToken,
+    ) -> Result<bool> {
+        cancel.check()?;
+        Ok(false)
+    }
 }
 
 /// 从媒体文件中读取技术元数据（对应旧版 `IMetadataService`）。

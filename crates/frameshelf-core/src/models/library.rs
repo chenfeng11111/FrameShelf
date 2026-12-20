@@ -27,6 +27,8 @@ impl Library {
     pub const DATABASE_FILE_NAME: &'static str = "library.db";
     /// 缩略图缓存目录名。
     pub const THUMBNAIL_DIRECTORY_NAME: &'static str = "thumbnails";
+    /// 用户自定义封面目录名（独立于可自动回收的缩略图缓存）。
+    pub const COVER_DIRECTORY_NAME: &'static str = "covers";
     /// 本版本写入的格式版本；由更新版本创建的资源库会被拒绝。
     pub const CURRENT_FORMAT_VERSION: i32 = 1;
 
@@ -76,6 +78,13 @@ impl Library {
     /// 缩略图缓存目录：`<根>/.frameshelf/thumbnails`。
     pub fn thumbnail_directory(&self) -> PathBuf {
         self.data_directory().join(Self::THUMBNAIL_DIRECTORY_NAME)
+    }
+
+    /// 自定义封面目录：`<根>/.frameshelf/covers`。
+    ///
+    /// 自定义封面单独存放，不参与缩略图缓存的按大小 LRU 回收。
+    pub fn cover_directory(&self) -> PathBuf {
+        self.data_directory().join(Self::COVER_DIRECTORY_NAME)
     }
 
     /// 解析媒体记录对应的实际文件路径。
@@ -248,10 +257,15 @@ mod tests {
             library.thumbnail_directory(),
             Path::new(&root).join(".frameshelf").join("thumbnails")
         );
+        assert_eq!(
+            library.cover_directory(),
+            Path::new(&root).join(".frameshelf").join("covers")
+        );
         assert_eq!(Library::DATA_DIRECTORY_NAME, ".frameshelf");
         assert_eq!(Library::MANIFEST_FILE_NAME, "library.json");
         assert_eq!(Library::DATABASE_FILE_NAME, "library.db");
         assert_eq!(Library::THUMBNAIL_DIRECTORY_NAME, "thumbnails");
+        assert_eq!(Library::COVER_DIRECTORY_NAME, "covers");
         assert_eq!(Library::CURRENT_FORMAT_VERSION, 1);
     }
 

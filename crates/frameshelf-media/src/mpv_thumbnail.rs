@@ -64,12 +64,23 @@ impl ThumbnailGenerator for MpvThumbnailGenerator {
         cancel.check()?;
 
         // 第一次尝试会跳到文件内部的某个位置；较短的片段在该位置可能没有帧。
-        if self.run_attempt(request, 1, cancel)? {
+        if self.run_attempt(request, 1.0, cancel)? {
             return Ok(true);
         }
 
         cancel.check()?;
-        self.run_attempt(request, 0, cancel)
+        self.run_attempt(request, 0.0, cancel)
+    }
+
+    fn try_generate_at(
+        &self,
+        request: &ThumbnailRequest,
+        position_ms: i64,
+        cancel: &CancelToken,
+    ) -> Result<bool> {
+        cancel.check()?;
+        let seconds = position_ms.max(0) as f64 / 1000.0;
+        self.run_attempt(request, seconds, cancel)
     }
 }
 
@@ -78,7 +89,7 @@ impl MpvThumbnailGenerator {
     fn run_attempt(
         &self,
         request: &ThumbnailRequest,
-        seek_seconds: u32,
+        seek_seconds: f64,
         cancel: &CancelToken,
     ) -> Result<bool> {
         cancel.check()?;
