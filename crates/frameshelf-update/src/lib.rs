@@ -25,7 +25,7 @@ pub const DEFAULT_MANIFEST_URL: &str =
     "https://github.com/chenfeng11111/FrameShelf/releases/latest/download/latest.json";
 /// Ed25519 public key (hex) used to verify `latest.json.sig`.
 pub const UPDATE_PUBLIC_KEY_HEX: &str =
-    "c0d1945c96558016d61ca3261ae22582e3200fc73a4ffe8df5f736e003f876c3";
+    "454591700e68c76152f53bed13fddc4b5e7bdb5afdf44a7da1c54efd4ba1fa3f";
 
 pub const MANIFEST_MAX_BYTES: usize = 1024 * 1024;
 pub const SIGNATURE_MAX_BYTES: usize = 8 * 1024;
