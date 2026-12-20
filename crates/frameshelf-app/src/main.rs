@@ -4,6 +4,10 @@
 //! parses the `--library` CLI flag, restores settings and opens the requested
 //! or most recent library asynchronously.
 
+// Use the Windows GUI subsystem so launching frameshelf.exe does not allocate a
+// console window. Keep the console subsystem for test builds so test output stays
+// visible.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
 mod update_backend;
