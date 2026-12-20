@@ -190,8 +190,8 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 t,
                 accent,
             )
-            .help("重命名选中的库内文件（F2）；选中多个时按当前顺序编号")
-            .on_press(|s: &mut AppState, tx: &mut Tx| s.begin_rename(tx)),
+            .help("在弹出窗口中重命名选中的库内文件（F2）；选中多个时按当前顺序编号")
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.start_rename_media_dialog()),
         )
         .child(
             components::button(

@@ -6,8 +6,8 @@ use std::rc::Rc;
 use frameshelf_core::models::{MediaSortField, TagMatchMode};
 use rune::tok::{Theme, radius, type_};
 use rune::{
-    Align, Color, Cursor, El, Key, KeyEvent, PointerPress, PopupMenu, ScrollPos,
-    ScrollSpec, SurfaceFit, Tx, WheelEvent, col, el, row, text, text_input,
+    Align, Color, Cursor, El, KeyEvent, PointerPress, PopupMenu, ScrollPos, ScrollSpec, SurfaceFit,
+    Tx, WheelEvent, col, el, row, text, text_input,
 };
 
 use crate::app_state::{AppState, RatingFilter};
@@ -106,67 +106,6 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
         .min_h(0.0)
         .gap(6.0)
         .child(build_toolbar(s, t, accent, dark));
-
-    if let Some(rename) = &s.browse.rename {
-        let caption = if rename.is_batch {
-            format!("批量重命名 {} 个文件：", rename.target_ids.len())
-        } else {
-            "重命名：".to_string()
-        };
-        let input = text_input(&rename.edit, type_::BODY)
-            .key("browse-rename-input")
-            .label("新名称")
-            .single_line()
-            .align_y(Align::Center)
-            .autofocus()
-            .w(280.0)
-            .h(28.0)
-            .px(8.0)
-            .radius(radius::SM)
-            .fill(t.bg)
-            .border(1.0, accent)
-            .focus_border(crate::theme::focus(dark))
-            .color(t.text)
-            .on_edit(|s: &mut AppState| {
-                &mut s.browse.rename.as_mut().expect("rename dialog open").edit
-            })
-            .on_submit(|s: &mut AppState, tx: &mut Tx| s.commit_rename(tx))
-            .on_key_preview(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
-                if ev.key == Key::Escape {
-                    s.cancel_rename(tx);
-                    true
-                } else {
-                    false
-                }
-            });
-        let mut bar = row()
-            .key("browse-rename-bar")
-            .w_full()
-            .h(36.0)
-            .px(8.0)
-            .gap(8.0)
-            .items_center()
-            .fill(t.card)
-            .radius(radius::SM)
-            .border(1.0, t.card_border)
-            .child(text(caption).font(type_::LABEL).color(accent))
-            .child(input)
-            .child(
-                text("Enter 提交 · Esc 取消")
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
-            );
-        if let Some(error) = &rename.error_text {
-            bar = bar.child(
-                text(error.clone())
-                    .key("browse-rename-error")
-                    .font(type_::LABEL)
-                    .color(crate::theme::danger(dark))
-                    .truncate(),
-            );
-        }
-        body = body.child(bar);
-    }
 
     // Drop zone wraps the grid/empty state; transparent background gives it hit area.
     let content = if s.browse.is_loading && s.browse.items.is_empty() {

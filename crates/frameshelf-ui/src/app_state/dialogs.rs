@@ -936,6 +936,10 @@ impl AppState {
                     .filter(|item| ids.contains(&item.record.id))
                     .map(|item| item.record.clone())
                     .collect();
+                if records.is_empty() {
+                    self.set_text_prompt_error("所选媒体已不存在。".to_string());
+                    return;
+                }
                 self.dialog = None;
                 self.stop_preview_internal();
                 self.spawn_task("frameshelf-rename-media", move || {

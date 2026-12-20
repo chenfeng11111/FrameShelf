@@ -771,7 +771,7 @@ fn import_new_folder_move_rename_and_remove_flow() {
 }
 
 #[test]
-fn rename_bar_and_remove_confirmation_work() {
+fn rename_dialog_and_remove_confirmation_work() {
     let mut fx = Fixture::new("重命名库");
     let a_id = fx.add_file("a.jpg", MediaKind::Image, b"a");
     let mut rt = runtime_with(fx.state());
@@ -779,24 +779,28 @@ fn rename_bar_and_remove_confirmation_work() {
     frame(&mut rt);
     rt.click("toolbar-rename");
     frame(&mut rt);
-    assert!(rt.find("browse-rename-input").is_some());
+    assert!(rt.find("dialog-text-prompt").is_some());
+    assert!(rt.find("dialog-text-prompt-input").is_some());
     key(&mut rt, Key::Escape);
-    assert!(rt.find("browse-rename-input").is_none());
+    frame(&mut rt);
+    assert!(rt.find("dialog-text-prompt").is_none());
 
-    // Open again and commit through the synchronous helper after editing model.
+    // Open again and confirm through the popup dialog.
     rt.click("toolbar-rename");
     frame(&mut rt);
     rt.update(|s, _| {
-        s.browse.rename.as_mut().unwrap().edit = TextEdit::new("renamed");
+        if let Some(frameshelf_ui::app_state::DialogState::TextPrompt(prompt)) = s.dialog.as_mut() {
+            prompt.edit = TextEdit::new("renamed");
+        }
     });
-    rt.update(|s, _| {
-        s.commit_rename_sync().unwrap();
-    });
+    rt.frame(0.0);
+    rt.click("dialog-ok");
     wait_until(&mut rt, "renamed", |s| {
-        s.browse
-            .items
-            .iter()
-            .any(|i| i.record.file_name == "renamed.jpg")
+        s.dialog.is_none()
+            && s.browse
+                .items
+                .iter()
+                .any(|i| i.record.file_name == "renamed.jpg")
     });
     assert!(fx.root.join("renamed.jpg").is_file());
 
@@ -829,18 +833,17 @@ fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
     key_mods(&mut rt, Key::Command('a'), Mods::CTRL);
     assert_eq!(rt.state.browse.selection.selected_count(), 4);
     key(&mut rt, Key::Function(2));
-    assert!(rt.find("browse-rename-input").is_some());
-    rt.update(|s, _| {
-        s.browse.rename.as_mut().unwrap().edit = TextEdit::new("合集");
-    });
-    rt.update(|s, _| {
-        s.commit_rename_sync().unwrap();
-    });
+    assert!(rt.find("dialog-text-prompt").is_some());
+    assert!(rt.find("dialog-text-prompt-input").is_some());
+    rt.key(KeyEvent::from(Key::Text("合集".to_string())));
+    rt.frame(DT);
+    rt.click("dialog-ok");
     wait_until(&mut rt, "batch renamed", |s| {
-        s.browse
-            .items
-            .iter()
-            .any(|item| item.record.file_name == "合集 (1).jpg")
+        s.dialog.is_none()
+            && s.browse
+                .items
+                .iter()
+                .any(|item| item.record.file_name == "合集 (1).jpg")
     });
     // 按显示顺序依次编号，并保留各文件内容与扩展名。
     assert_eq!(fs::read(fx.root.join("合集 (1).jpg")).unwrap(), b"aaa");

@@ -320,7 +320,6 @@ impl AppState {
         self.folder_tree.selected = key.clone();
         self.expand_path_to(&key);
         self.browse.selection.clear();
-        self.browse.rename = None;
         self.reload_browse_async(true);
     }
 

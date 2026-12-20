@@ -270,7 +270,6 @@ impl AppState {
             self.prune_selection();
         } else {
             self.browse.selection.clear();
-            self.browse.rename = None;
         }
         // If folder filter or other query differs from "all media", reload async.
         let needs_filter = !selected.is_all() || self.browse_has_query_filters();

@@ -261,14 +261,6 @@ impl SelectionState {
     }
 }
 
-pub struct RenameState {
-    /// Media ids in display order (batch rename uses this exact order).
-    pub target_ids: Vec<i64>,
-    pub edit: TextEdit,
-    pub error_text: Option<String>,
-    pub is_batch: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollTarget {
     Row(usize),
@@ -293,7 +285,6 @@ pub struct BrowseState {
     pub is_loading: bool,
     pub generation: u64,
     pub error_text: Option<String>,
-    pub rename: Option<RenameState>,
     pub drop_over: bool,
     pub drop_rejected: bool,
     pub drop_hide_due: Option<f64>,
@@ -329,7 +320,6 @@ impl Default for BrowseState {
             is_loading: false,
             generation: 0,
             error_text: None,
-            rename: None,
             drop_over: false,
             drop_rejected: false,
             drop_hide_due: None,

@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{
     MediaLocationKind, MediaQuery, MediaRecord, MediaSortField, Tag, TagMatchMode,
 };
@@ -10,8 +9,7 @@ use frameshelf_core::rules::{browse_drop, media_formats, playback_rates};
 use rune::{Key, KeyEvent, PointerPress, PopupItem, PopupMenu, TextEdit, Tx, WheelEvent};
 
 use super::{
-    AppState, BrowseItem, FolderKey, RatingFilter, RenameState, SEARCH_DEBOUNCE, ScrollTarget,
-    UiMessage,
+    AppState, BrowseItem, FolderKey, RatingFilter, SEARCH_DEBOUNCE, ScrollTarget, UiMessage,
 };
 
 /// Free helper kept for call sites that only need a map clone.
@@ -163,7 +161,6 @@ impl AppState {
                             s.prune_selection();
                         } else {
                             s.browse.selection.clear();
-                            s.browse.rename = None;
                         }
                         if let Some(id) = s.browse.pending_select_after_reload.take() {
                             s.select_by_id_internal(id);
@@ -235,7 +232,6 @@ impl AppState {
                     self.prune_selection();
                 } else {
                     self.browse.selection.clear();
-                    self.browse.rename = None;
                 }
                 if let Some(id) = self.browse.pending_select_after_reload.take() {
                     self.select_by_id_internal(id);
@@ -630,9 +626,6 @@ impl AppState {
         if tx.text_focused() {
             return false;
         }
-        if self.browse.rename.is_some() {
-            return false;
-        }
         let ctrl_a = (ev.mods.ctrl || ev.mods.cmd)
             && (matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("a"))
                 || matches!(ev.key, Key::Command('a')));
@@ -700,7 +693,7 @@ impl AppState {
             }
             Key::Function(2) => {
                 if !self.browse.selection.selected.is_empty() {
-                    self.begin_rename(tx);
+                    self.start_rename_media_dialog();
                 }
                 true
             }
@@ -822,196 +815,6 @@ impl AppState {
         );
     }
 
-    // ── Rename ──────────────────────────────────────────────────────────────
-
-    pub fn begin_rename(&mut self, tx: &mut Tx) {
-        let ids = self.selected_ids_in_display_order();
-        if ids.is_empty() {
-            return;
-        }
-        let is_batch = ids.len() > 1;
-        let initial = if is_batch {
-            String::new()
-        } else {
-            let file_name = self
-                .item_by_id(ids[0])
-                .map(|item| item.record.file_name.clone())
-                .unwrap_or_default();
-            file_name
-                .rsplit_once('.')
-                .map(|(stem, _)| stem.to_string())
-                .unwrap_or(file_name)
-        };
-        self.browse.rename = Some(RenameState {
-            target_ids: ids,
-            edit: TextEdit::new(initial),
-            error_text: None,
-            is_batch,
-        });
-        self.set_status(if is_batch {
-            format!(
-                "批量重命名 {} 个文件",
-                self.browse.rename.as_ref().unwrap().target_ids.len()
-            )
-        } else {
-            "重命名文件".to_string()
-        });
-        tx.focus("browse-rename-input", true);
-    }
-
-    pub fn cancel_rename(&mut self, tx: &mut Tx) {
-        self.browse.rename = None;
-        tx.focus("pane-center", true);
-    }
-
-    pub fn commit_rename(&mut self, tx: &mut Tx) {
-        let Some(rename) = self.browse.rename.as_ref() else {
-            return;
-        };
-        let text = rename.edit.text.trim().to_string();
-        let ids = rename.target_ids.clone();
-        let is_batch = rename.is_batch;
-        if text.is_empty() {
-            if let Some(rename) = self.browse.rename.as_mut() {
-                rename.error_text = Some("名称不能为空。".to_string());
-            }
-            return;
-        }
-        let services = self.services();
-        let Some(services) = services else {
-            return;
-        };
-        let records: Vec<MediaRecord> = self
-            .browse
-            .items
-            .iter()
-            .filter(|item| ids.contains(&item.record.id))
-            .map(|item| item.record.clone())
-            .collect();
-        if records.is_empty() {
-            return;
-        }
-        let library = services.library.clone();
-        let backend = services.backend.clone();
-        let tx_post = self.make_poster();
-        // Stop playback before renaming files so the player releases its handles.
-        self.stop_preview_internal();
-        self.set_status(if is_batch {
-            "正在批量重命名…"
-        } else {
-            "正在重命名…"
-        });
-        self.spawn_task("frameshelf-rename", move || {
-            let cancel = CancelToken::new();
-            let result: Result<String, String> = if is_batch {
-                frameshelf_core::services::organizer::rename_media_batch(
-                    &library,
-                    backend.as_ref(),
-                    &records,
-                    &text,
-                    None,
-                    &cancel,
-                )
-                .map(|result| {
-                    if result.failed_count > 0 || !result.errors.is_empty() {
-                        format!(
-                            "已重命名 {} 项，跳过 {} 项，失败 {} 项：{}",
-                            result.renamed_count,
-                            result.skipped_count,
-                            result.failed_count,
-                            result.errors.join("；")
-                        )
-                    } else {
-                        format!("已重命名 {} 项", result.renamed_count)
-                    }
-                })
-                .map_err(|e| e.to_string())
-            } else {
-                frameshelf_core::services::organizer::rename_media(
-                    &library,
-                    backend.as_ref(),
-                    &records[0],
-                    &text,
-                    &cancel,
-                )
-                .map(|_| "已完成重命名".to_string())
-                .map_err(|e| e.to_string())
-            };
-            let _ = tx_post.send(UiMessage::Apply(Box::new(
-                move |s: &mut AppState| match result {
-                    Ok(message) => {
-                        s.browse.rename = None;
-                        s.set_status(message);
-                        s.reload_browse_async(true);
-                    }
-                    Err(error) => {
-                        if let Some(rename) = s.browse.rename.as_mut() {
-                            rename.error_text = Some(error);
-                        }
-                    }
-                },
-            )));
-        });
-        tx.focus("pane-center", true);
-    }
-
-    /// Synchronous rename used by tests and dialog fallbacks.
-    pub fn commit_rename_sync(&mut self) -> Result<(), String> {
-        let Some(rename) = self.browse.rename.as_ref() else {
-            return Ok(());
-        };
-        let text = rename.edit.text.trim().to_string();
-        let ids = rename.target_ids.clone();
-        let is_batch = rename.is_batch;
-        if text.is_empty() {
-            return Err("名称不能为空。".to_string());
-        }
-        let services = self
-            .services()
-            .ok_or_else(|| "未打开资源库。".to_string())?;
-        let records: Vec<MediaRecord> = self
-            .browse
-            .items
-            .iter()
-            .filter(|item| ids.contains(&item.record.id))
-            .map(|item| item.record.clone())
-            .collect();
-        if records.is_empty() {
-            return Ok(());
-        }
-        self.stop_preview_internal();
-        let cancel = CancelToken::new();
-        let result = if is_batch {
-            let result = frameshelf_core::services::organizer::rename_media_batch(
-                &services.library,
-                services.backend.as_ref(),
-                &records,
-                &text,
-                None,
-                &cancel,
-            )
-            .map_err(|e| e.to_string())?;
-            format!(
-                "已重命名 {} 项，跳过 {} 项，失败 {} 项",
-                result.renamed_count, result.skipped_count, result.failed_count
-            )
-        } else {
-            frameshelf_core::services::organizer::rename_media(
-                &services.library,
-                services.backend.as_ref(),
-                &records[0],
-                &text,
-                &cancel,
-            )
-            .map_err(|e| e.to_string())?;
-            "已完成重命名".to_string()
-        };
-        self.browse.rename = None;
-        self.set_status(result);
-        self.refresh_library_sync()?;
-        Ok(())
-    }
-
     // ── Drag and drop ───────────────────────────────────────────────────────
 
     pub fn accepts_drop(&self, paths: &[std::path::PathBuf]) -> bool {
@@ -1118,7 +921,7 @@ impl AppState {
                     if !s.browse.selection.selected.contains(&id) {
                         s.select_single(id);
                     }
-                    s.begin_rename(tx);
+                    s.start_rename_media_dialog();
                 }
                 Some("move") => {
                     if !s.browse.selection.selected.contains(&id) {
