@@ -322,7 +322,7 @@ FrameShelf/
 
 **退出门禁**：便携构建目录（`dist/FrameShelf/`）在干净环境直接运行；更新路径（拉取源码/标签后重新构建）验证通过；验收清单 100% 勾选或遗留项有明确说明。
 
-> **进度（2026-12-19）**：Phase 5 启动。测试迁移报告落地（`docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个迁移/等价覆盖，`BackgroundWorkTests` 4 项以无头流程与人工清单替代）；新增 `legacy_fixture_thumbnail_cache_is_reused_without_generating` 集成测试，确认两份旧版夹具的 `.frameshelf/thumbnails/<id>.jpg` 被 `ThumbnailService` 直接复用且不调用生成器。其余兼容性（新版读旧版的设置/迁移/版本拒绝复核，不要求旧版读新版改动）、性能基准、打包发布与 dogfood 待继续。**兼容策略调整（2026-12-20）**：旧版兼容改为最简单模式——仅尝试读取旧版资源库/设置，读取失败时弹窗提示并把旧数据丢弃（`.frameshelf` 改名 `.frameshelf.discarded`、旧 settings 改名 `.bad`），随后按新版格式重新创建资源库/使用默认设置；由更新版本创建的库仍明确拒绝且不丢弃。**CI 与打包验证（2026-12-20）**：CI 增加 `fetch-libmpv.ps1`、`build.ps1 -AllowIncomplete` 与 `scripts/verify-release.ps1`（许可证材料/版本/DLL 哈希检查）；本地已用 `build.ps1 -MediaInfoDir target/mediainfo` 成功组装 `dist/FrameShelf/`（含 `frameshelf.exe`、`libmpv-2.dll`、`libmediainfo.dll`、LICENSE、licenses/、THIRD_PARTY_NOTICES.md），`dist/sources/` 源码包与干净环境/性能/dogfood 仍待完成。
+> **进度（2026-12-19）**：Phase 5 启动。测试迁移报告落地（`docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个迁移/等价覆盖，`BackgroundWorkTests` 4 项以无头流程与人工清单替代）；新增 `legacy_fixture_thumbnail_cache_is_reused_without_generating` 集成测试，确认两份旧版夹具的 `.frameshelf/thumbnails/<id>.jpg` 被 `ThumbnailService` 直接复用且不调用生成器。其余兼容性（新版读旧版的设置/迁移/版本拒绝复核，不要求旧版读新版改动）、性能基准、打包发布与 dogfood 待继续。**兼容策略调整（2026-12-20）**：旧版兼容改为最简单模式——仅尝试读取旧版资源库/设置，读取失败时弹窗提示并把旧数据丢弃（`.frameshelf` 改名 `.frameshelf.discarded`、旧 settings 改名 `.bad`），随后按新版格式重新创建资源库/使用默认设置；由更新版本创建的库仍明确拒绝且不丢弃。**CI 与打包验证（2026-12-20）**：曾增加 `fetch-libmpv.ps1`、`build.ps1 -AllowIncomplete` 与 `scripts/verify-release.ps1`（许可证材料/版本/DLL 哈希检查）到 CI，后按维护者要求删除 GitHub Actions 工作流，这些脚本保留供本地/发布前手动执行；本地已用 `build.ps1 -MediaInfoDir target/mediainfo` 成功组装 `dist/FrameShelf/`（含 `frameshelf.exe`、`libmpv-2.dll`、`libmediainfo.dll`、LICENSE、licenses/、THIRD_PARTY_NOTICES.md），`dist/sources/` 源码包与干净环境/性能/dogfood 仍待完成。**P5-09 进度（2026-12-20）**：补充 headless 测试覆盖「定位到文件夹」与「标签选择器搜索/分组展开/空结果」。
 
 ### Phase 6（后续，不阻塞 Windows 交付）— Android 与局域网资源访问
 
@@ -384,7 +384,7 @@ Windows 版本稳定（完成 Phase 0–5 并 dogfood 通过）后单独立项�
 - **兼容性测试**：`tests/fixtures/legacy-library`（旧版生成）+ 新版打开读取断言；`legacy-settings.json` 读取断言。
 - **Rune headless UI 测试**：用 `rune::Runtime` / `App::headless_runtime` 在 `cargo test` 中驱动点击、键盘、文本输入（含快捷键路由），断言元素树（key/role/label/选中/勾选状态）与关键布局；必要时用 `--snap` / `--tree` 生成快照与结构 dump 做回归。纯视觉样式用少量快照人工评审。
 - **原生人工回归**：资源管理器拖放与置顶时序、文件/文件夹对话框、libmpv 实际画面与设备音频、DPI/多显示器、干净环境运行 `dist/FrameShelf/` 构建产物、更新源码后重新构建升级。
-- **许可证合规检查**：发布 CI 校验 `LICENSE`（GPLv2+）、`licenses/`、`THIRD_PARTY_NOTICES.md`、mpv/FFmpeg 源码包与构建说明齐全且版本与随包 DLL 一致；检查关于页署名与源码获取链接。
+- **许可证合规检查**：发布前校验脚本校验 `LICENSE`（GPLv2+）、`licenses/`、`THIRD_PARTY_NOTICES.md`、mpv/FFmpeg 源码包与构建说明齐全且版本与随包 DLL 一致；检查关于页署名与源码获取链接。
 - **CI**：`rune check`（pin 对齐）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`、headless UI 测试；Windows runner 覆盖 MSVC 构建与打包。
 - **性能基准**：脚本生成 10k 媒体记录库，测量打开、筛选、滚动加载、查重耗时与内存，与 WPF 版本对比存档；同时测 `CpuFirst::Maybe` 无独显/WARP 环境的可用性。
 

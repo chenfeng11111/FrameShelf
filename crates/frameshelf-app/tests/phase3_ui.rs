@@ -523,6 +523,88 @@ fn rating_tag_picker_and_rating_note_flow() {
 }
 
 #[test]
+fn reveal_folder_and_tag_picker_search_expansion_work() {
+    let mut fx = Fixture::new("定位标签库");
+    let nested_id = fx.add_file("旅行/2024/a.jpg", MediaKind::Image, b"a");
+    let other_id = fx.add_file("其他/b.jpg", MediaKind::Image, b"b");
+    let group = fx.store.create_tag_group("场景").unwrap();
+    let seaside = fx.store.create_tag("海边", Some(group.id)).unwrap();
+    let mountain = fx.store.create_tag("山顶", Some(group.id)).unwrap();
+    let loose = fx.store.create_tag("待整理", None).unwrap();
+
+    let mut rt = runtime_with(fx.state());
+    rt.click(&format!("card-{nested_id}"));
+    frame(&mut rt);
+    assert_eq!(rt.state.browse.selection.primary, Some(nested_id));
+    assert!(rt.find("reveal-folder-button").is_some());
+
+    // Reveal in folder tree: selects the nested folder, filters to it and keeps media selected.
+    rt.click("reveal-folder-button");
+    wait_until(&mut rt, "revealed folder", |s| {
+        s.folder_tree.selected == FolderKey::library("旅行\\2024")
+            && !s.browse.is_loading
+            && s.browse.items.len() == 1
+            && s.browse.items[0].record.id == nested_id
+    });
+    rt.frame(0.0);
+    assert!(rt.state.status_text().contains("已定位到文件夹"));
+    assert!(
+        rt.find(&folder_node_key(&FolderKey::library("旅行\\2024")))
+            .is_some()
+    );
+
+    // Back to all media and open the tag picker.
+    rt.click("folder-node-root");
+    wait_until(&mut rt, "all media again", |s| s.browse.items.len() == 2);
+    rt.update(|s, _| s.select_single(other_id));
+    frame(&mut rt);
+    rt.click("add-tags-button");
+    frame(&mut rt);
+    assert!(rt.find("dialog-tag-picker").is_some());
+    assert!(
+        rt.find(&format!("tag-picker-item-{}", seaside.id))
+            .is_some()
+    );
+    assert!(
+        rt.find(&format!("tag-picker-item-{}", mountain.id))
+            .is_some()
+    );
+    assert!(rt.find(&format!("tag-picker-item-{}", loose.id)).is_some());
+
+    // Typing into the search box filters tags and expands matching groups.
+    rt.click("tag-picker-search");
+    frame(&mut rt);
+    rt.key(KeyEvent::from(Key::Text("山".to_string())));
+    rt.frame(DT);
+    assert!(
+        rt.find(&format!("tag-picker-item-{}", mountain.id))
+            .is_some()
+    );
+    assert!(
+        rt.find(&format!("tag-picker-item-{}", seaside.id))
+            .is_none()
+    );
+    assert!(rt.find(&format!("tag-picker-item-{}", loose.id)).is_none());
+    assert!(
+        rt.find(&format!("tag-picker-section-{}", group.id))
+            .is_some()
+    );
+
+    // No-match search shows the empty hint.
+    rt.key(KeyEvent::from(Key::Text("不存在".to_string())));
+    rt.frame(DT);
+    assert!(rt.find("tag-picker-empty").is_some());
+    assert!(
+        rt.find(&format!("tag-picker-item-{}", mountain.id))
+            .is_none()
+    );
+
+    rt.click("dialog-cancel");
+    frame(&mut rt);
+    assert!(rt.find("dialog-tag-picker").is_none());
+}
+
+#[test]
 fn import_new_folder_move_rename_and_remove_flow() {
     let fx = Fixture::new("整理库");
     let source_dir = fx._temp.path().join("sources");

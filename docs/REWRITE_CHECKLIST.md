@@ -358,9 +358,11 @@
 
 ### 5.1 测试迁移与 CI
 
+> 说明（2026-12-20）：按维护者要求已删除 GitHub Actions 工作流（`.github/workflows/ci.yml`），CI 验收改为本地/发布前手动执行同等命令与脚本。
+
 - [x] P5-01 **测试迁移率 ≥ 90%**：迁移原 546 个测试中可迁移部分（目标 ≥ 90%）；无法直接迁移的（如依赖 WPF Dispatcher 的测试）用 Rune headless UI 测试 + 手工清单替代，并逐项记录原因 — 来源：PLAN Phase 5/§6、门禁 3；验证：测试统计报告 + 代码审查；旧实现：`legacy/wpf/tests/FrameShelf.App.Tests/*Tests.cs`（47 个测试文件，另有 `TestSupport.cs`、`TestGif.cs` 辅助）。**结果（2026-12-19）**：见 `docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个已迁移/等价覆盖（99.28%），`BackgroundWorkTests` 4 项以 headless/人工回归替代并记录原因
 - [x] P5-02 **测试分层齐全**：纯规则 1:1 单元测试；`tempfile` 集成测试覆盖 SQLite schema/迁移/导入/整理/查重/缩略图缓存/时长索引；依赖 Windows API 的测试在 Windows 运行；核心模型可序列化测试 — 来源：PLAN §6；验证：Rust 单元测试 + 集成测试；旧实现：`legacy/wpf/tests/FrameShelf.App.Tests/TestSupport.cs` 等。**结果（2026-12-20）**：`models/` 18 个模型文件均含 `Serialize`/`Deserialize` 派生与 serde 往返测试；分层见 `docs/TEST_MIGRATION.md` §4
-- [x] P5-03 **CI 流水线**：`rune check`（pin 对齐）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`、headless UI 测试；Windows runner 覆盖 MSVC 构建与打包；发布检查校验许可证材料/版本/DLL 一致 — 来源：PLAN §6/Phase 0/§2.4；验证：集成测试（CI 配置走查/流水线运行）；旧实现：无（新增基础设施）。**结果（2026-12-20）**：`.github/workflows/ci.yml` 已包含 `rune check --pins-only`、fmt、clippy、全量测试（含 headless）、`fetch-libmpv.ps1`、`build.ps1 -AllowIncomplete` 与新增 `scripts/verify-release.ps1` 许可证材料/版本/DLL 哈希检查
+- [x] P5-03 **CI 流水线（工作流已按要求删除，保留本地等价检查）**：`rune check`（pin 对齐）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`、headless UI 测试；MSVC 构建与打包；发布检查校验许可证材料/版本/DLL 一致 — 来源：PLAN §6/Phase 0/§2.4；验证：本地脚本/命令执行；旧实现：无（新增基础设施）。**结果（2026-12-20）**：已删除 `.github/workflows/ci.yml`；本地保留同等检查命令与 `fetch-libmpv.ps1`、`build.ps1`、`verify-release.ps1`（许可证材料/版本/DLL 哈希检查），并已本地验证打包与校验脚本通过
 
 ### 5.2 兼容性验证
 
@@ -383,7 +385,7 @@
 - [ ] P5-14 **第三方预编译 libmpv 的固定与源码归档**：`third_party/versions.lock` 固定提供方、归档与包内文件 SHA-256、mpv / FFmpeg commit 与构建参数；`scripts/fetch-libmpv.ps1` 下载、校验并暂存 `libmpv-2.dll`；`third_party/libmpv-dependencies.md` 列出静态依赖及未固定项；`scripts/package-sources.ps1` 归档对应 commit 的 mpv / FFmpeg 源码与构建脚本 — 来源：PLAN Phase 0/Phase 5/风险表/§2.4；验证：人工回归（哈希复核）+ CI；旧实现：无（新增许可合规要求）
 - [ ] P5-15 **更新路径验证**：拉取新源码/标签后重新执行构建脚本并运行构建产物；用户资源库（`.frameshelf` 在库文件夹内）与 `%LOCALAPPDATA%\FrameShelf\settings.json` 保持不变、继续可用；不依赖 WebView2 等额外运行时 — 来源：PLAN §1.3 门禁 6、§2.1、Phase 5；验证：人工回归；旧实现：对照 `Services/AppSettingsService.cs:136-140`、`Models/Library.cs:32-38`
 - [ ] P5-16 **干净环境与分发产物**：`dist/FrameShelf/` 在干净 Windows 10 2004+ / Windows 11 x64 可直接运行；MSVC 运行库依赖已处理（静态 CRT 或随附 VC Runtime）；可提供便携 zip；MSIX/安装器为可选，不作为必需项；ffmpeg 缩略图兜底仍由用户 PATH 或 `ffmpegPath` 配置提供 — 来源：PLAN §1.3 门禁 6、Phase 5、README「环境要求」；验证：人工回归；旧实现：`Services/FfmpegThumbnailGenerator.cs:41-49`
-- [ ] P5-17 **许可证合规**：随发布物提供 GPLv2+ 许可证全文、第三方许可声明（`licenses/`、`THIRD_PARTY_NOTICES.md`）、对应版本 mpv/FFmpeg 源码获取方式（源码包或有效书面 offer）与构建脚本；关于页包含 mpv/FFmpeg 等署名与源码获取地址；`LICENSE` 为 GPLv2 全文且源码/README 标注“or later”；确认第三方预编译带来的 GPLv3 组合条款与静态依赖源码提供方式已由维护者认可；CI 校验版本与随包 DLL 一致 — 来源：PLAN §1.3 门禁 5、§2.4、§6；验证：人工回归 + CI 检查；旧实现：`legacy/wpf/README.md:169-176`（归档说明；Rust 新发布物按 PLAN 补齐）
+- [ ] P5-17 **许可证合规**：随发布物提供 GPLv2+ 许可证全文、第三方许可声明（`licenses/`、`THIRD_PARTY_NOTICES.md`）、对应版本 mpv/FFmpeg 源码获取方式（源码包或有效书面 offer）与构建脚本；关于页包含 mpv/FFmpeg 等署名与源码获取地址；`LICENSE` 为 GPLv2 全文且源码/README 标注“or later”；确认第三方预编译带来的 GPLv3 组合条款与静态依赖源码提供方式已由维护者认可；发布校验脚本校验版本与随包 DLL 一致 — 来源：PLAN §1.3 门禁 5、§2.4、§6；验证：人工回归 + 发布校验脚本；旧实现：`legacy/wpf/README.md:169-176`（归档说明；Rust 新发布物按 PLAN 补齐）
 - [ ] P5-18 **应用图标与版本信息**：主程序图标、版本信息、关于页（含第三方署名/源码地址）、中文界面文案完整 — 来源：PLAN Phase 5；验证：人工回归；旧实现：`legacy/wpf/src/FrameShelf.App/Assets/FrameShelf.ico`、`FrameShelf-icon.png`、`AssemblyInfo.cs`
 
 ### 5.5 Dogfood、退出门禁与架构预留
