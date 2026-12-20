@@ -75,11 +75,11 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .label("主工具栏")
         .w_full()
         .h(crate::layout::HEADER_H)
-        .px(14.0)
+        .px(12.0)
         .gap(6.0)
         .items_center()
         .fill(t.card)
-        .border(1.0, t.control_off)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
         .child(
             text(if has_library {
                 format!("FrameShelf — {}", s.library.display_name)
@@ -220,16 +220,16 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                     .truncate(),
             )
             .child(
-                el().px(8.0)
-                    .h(20.0)
+                el().px(6.0)
+                    .h(18.0)
                     .center()
-                    .radius(8.0)
-                    .fill(t.control_off)
+                    .radius(4.0)
+                    .fill(t.control_track)
                     .border(1.0, t.card_border)
                     .child(
                         text(format!("{} 项", s.library.total_media_count))
                             .key("library-count-badge")
-                            .font(rune::TextStyle::new(10.0, 500.0))
+                            .font(crate::theme::MICRO)
                             .color(crate::theme::muted(dark)),
                     ),
             );

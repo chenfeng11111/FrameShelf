@@ -129,7 +129,7 @@ fn vertical_splitter(
         .w(layout::SPLITTER)
         .h_full()
         .fill(t.bg)
-        .hover_fill(t.hover)
+        .hover(t.hover)
         .cursor(Cursor::ResizeEw)
         .on_drag(
             move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| match d.phase {
@@ -183,7 +183,7 @@ fn horizontal_splitter(
         .w_full()
         .h(layout::SPLITTER)
         .fill(t.bg)
-        .hover_fill(t.hover)
+        .hover(t.hover)
         .cursor(Cursor::ResizeNs)
         .on_drag(
             move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| match d.phase {

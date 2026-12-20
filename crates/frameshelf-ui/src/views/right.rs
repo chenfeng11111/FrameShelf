@@ -126,7 +126,7 @@ fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color,
         .child(
             text(title)
                 .key("preview-title")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .truncate()
                 .grow(1.0)
@@ -174,10 +174,10 @@ fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color,
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
-                    .radius(radius::SM)
-                    .clip_rounded(radius::SM)
+                    .radius(radius::MD)
+                    .clip_rounded(radius::MD)
                     .border(1.0, surface_border)
-                    .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
+                    .fill(Color::BLACK)
                     .native_view(slot)
             } else {
                 col()
@@ -189,8 +189,8 @@ fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color,
                     .min_h(0.0)
                     .center()
                     .gap(6.0)
-                    .radius(radius::SM)
-                    .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
+                    .radius(radius::MD)
+                    .fill(Color::BLACK)
                     .child(text("视频画面").font(type_::TITLE).color(Color::WHITE))
             });
         } else if s.preview.is_missing {
@@ -202,14 +202,14 @@ fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color,
                     .min_h(0.0)
                     .center()
                     .gap(6.0)
-                    .radius(radius::SM)
-                    .clip_rounded(radius::SM)
+                    .radius(radius::MD)
+                    .clip_rounded(radius::MD)
                     .fill(crate::theme::missing_fill(dark))
                     .border(1.0, crate::theme::missing_border(dark))
                     .child(
                         text("原文件丢失")
                             .font(type_::TITLE)
-                            .color(crate::theme::missing_border(dark)),
+                            .color(crate::theme::danger(dark)),
                     ),
             );
         } else {
@@ -219,8 +219,8 @@ fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color,
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
-                    .radius(radius::SM)
-                    .clip_rounded(radius::SM)
+                    .radius(radius::MD)
+                    .clip_rounded(radius::MD)
                     .fill(surface_fill)
                     .border(1.0, surface_border)
                     .child(el().w_full().h_full().pixels_fit(pixels, SurfaceFit::Fit)),
@@ -230,7 +230,7 @@ fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color,
                     .grow(1.0)
                     .min_h(0.0)
                     .center()
-                    .radius(radius::SM)
+                    .radius(radius::MD)
                     .fill(surface_fill)
                     .border(1.0, surface_border)
                     .child(
@@ -290,7 +290,7 @@ fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color,
                 .min_h(0.0)
                 .center()
                 .gap(6.0)
-                .radius(radius::SM)
+                .radius(radius::MD)
                 .fill(crate::theme::tile(dark))
                 .border(1.0, t.card_border)
                 .child(
@@ -321,7 +321,7 @@ fn build_image_surface(s: &AppState, pixels: &rune::Pixels, t: Theme, dark: bool
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .clip_rounded(radius::SM)
+        .clip_rounded(radius::MD)
         .border(1.0, t.card_border)
         .fill(crate::theme::tile(dark))
         .cursor(Cursor::Pointer)
@@ -460,13 +460,13 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color, dark: bool) ->
         })
         .child(
             el().w_full()
-                .h(5.0)
-                .radius(2.5)
+                .h(6.0)
+                .radius(3.0)
                 .fill(t.control_track)
                 .child(
                     el().w_full()
-                        .h(5.0)
-                        .radius(2.5)
+                        .h(6.0)
+                        .radius(3.0)
                         .fill(accent)
                         .origin(0.0, 0.5)
                         .live_w_frac(&s.preview.seek_live),
@@ -550,10 +550,10 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color, dark: bool) ->
             }
         })
         .child(
-            el().w(76.0).h(5.0).radius(2.5).fill(t.control_track).child(
+            el().w(76.0).h(6.0).radius(3.0).fill(t.control_track).child(
                 el().w_full()
-                    .h(5.0)
-                    .radius(2.5)
+                    .h(6.0)
+                    .radius(3.0)
                     .fill(accent)
                     .origin(0.0, 0.5)
                     .live_w_frac(&s.preview.volume_live),
@@ -576,7 +576,7 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color, dark: bool) ->
 
     let time_text = text("00:00 / 00:00")
         .key("time-text")
-        .font(rune::TextStyle::new(11.0, 500.0))
+        .font(crate::theme::CAPTION_MEDIUM)
         .color(t.text_secondary)
         .ml(2.0)
         .mr(4.0)
@@ -644,7 +644,7 @@ fn build_marker_strip(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         strip = strip.child(
             text("播放或点击进度条定位到需要的位置，再点「＋ 添加标记」记录当前进度并填写备注；点击标记即可跳转。")
                 .key("marker-hint")
-                .font(rune::TextStyle::new(10.0, 400.0))
+                .font(crate::theme::MICRO)
                 .color(crate::theme::muted(dark))
                 .wrap(),
         );
@@ -673,22 +673,24 @@ fn build_marker_strip(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
             .px(1.0)
             .gap(1.0)
             .items_center()
-            .radius(10.0)
-            .fill(accent.alpha(0.16))
+            .radius(radius::SM)
+            .fill(accent.alpha(0.12))
             .border(1.0, t.card_border)
+            .hover(t.hover)
+            .press(t.press)
             .help(format!("点击跳转到 {time_text}"))
             .on_press(move |s: &mut AppState, _tx: &mut Tx| s.jump_to_marker(marker_id))
             .child(
                 row().h(24.0).px(8.0).gap(6.0).items_center().child(
                     text(time_text)
-                        .font(rune::TextStyle::new(11.0, 600.0))
+                        .font(crate::theme::CAPTION_STRONG)
                         .color(t.text),
                 ),
             );
         if !marker.note.is_empty() {
             chip = chip.child(
                 text(marker.note.clone())
-                    .font(rune::TextStyle::new(11.0, 400.0))
+                    .font(crate::theme::CAPTION)
                     .color(t.text_secondary)
                     .max_w(150.0)
                     .truncate()
@@ -873,7 +875,7 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
             .child(detail_row(
                 "路径",
                 text(record.stored_path.clone())
-                    .font(rune::TextStyle::new(10.5, 400.0))
+                    .font(crate::theme::MICRO)
                     .color(t.text_secondary)
                     .truncate()
                     .help(record.stored_path.clone()),
@@ -991,12 +993,12 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                     .size(22.0, 22.0)
                     .center()
                     .radius(4.0)
-                    .hover_fill(t.hover)
+                    .hover(t.hover)
                     .help("点击设置评分，再次点击当前星级可清除评分")
                     .on_press(move |s: &mut AppState, _tx: &mut Tx| s.click_rating_star(star))
                     .child(
                         text(if filled { "★" } else { "☆" })
-                            .font(rune::TextStyle::new(18.0, 400.0))
+                            .font(crate::theme::STAR_FONT)
                             .color(crate::theme::star(dark)),
                     ),
             );
@@ -1014,15 +1016,15 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
             .gap(6.0)
             .items_center()
             .radius(radius::SM)
-            .fill(accent.alpha(0.16))
+            .fill(accent.alpha(0.12))
             .border(1.0, t.card_border)
-            .hover_fill(t.hover)
-            .press_fill(t.press)
+            .hover(t.hover)
+            .press(t.press)
             .help(s.rating_note_hint())
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_rating_note_dialog())
             .child(
                 text("评分备注")
-                    .font(rune::TextStyle::new(11.0, 500.0))
+                    .font(crate::theme::CAPTION_MEDIUM)
                     .color(t.text),
             );
         if has_note {
@@ -1043,7 +1045,7 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                 .child(
                     text(s.rating_summary())
                         .key("rating-summary")
-                        .font(rune::TextStyle::new(11.0, 500.0))
+                        .font(crate::theme::CAPTION_MEDIUM)
                         .color(crate::theme::muted(dark))
                         .ml(4.0),
                 )
@@ -1072,8 +1074,8 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                     .pr(2.0)
                     .gap(2.0)
                     .items_center()
-                    .radius(10.0)
-                    .fill(accent.alpha(0.16))
+                    .radius(radius::SM)
+                    .fill(accent.alpha(0.12))
                     .border(1.0, t.card_border)
                     .help(if is_partial {
                         format!("部分选中项带有标签 {}", tag.name)
@@ -1082,7 +1084,7 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                     })
                     .child(
                         text(caption)
-                            .font(rune::TextStyle::new(11.0, 500.0))
+                            .font(crate::theme::CAPTION_MEDIUM)
                             .color(t.text),
                     )
                     .child(
@@ -1127,7 +1129,7 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                         )
                         .h(22.0)
                         .px(9.0)
-                        .fill(accent.alpha(0.16))
+                        .fill(accent.alpha(0.14))
                         .border(1.0, accent)
                         .help("从资源库的标签中选择要添加到所选媒体的标签")
                         .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_add_tags_dialog()),
@@ -1138,8 +1140,8 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
             content = content.child(
                 el().w_full()
                     .padding(10.0)
-                    .radius(6.0)
-                    .fill(t.control_off)
+                    .radius(radius::SM)
+                    .fill(t.control_track)
                     .border(1.0, t.card_border)
                     .child(
                         text("请先在标签管理中添加标签。")

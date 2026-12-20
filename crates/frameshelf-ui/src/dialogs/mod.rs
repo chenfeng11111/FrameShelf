@@ -82,8 +82,8 @@ pub fn build_overlay(
             .label(message.title.clone())
             .w(440.0)
             .padding(16.0)
-            .gap(10.0)
-            .radius(12.0)
+            .gap(12.0)
+            .radius(radius::LG)
             .fill(t.card)
             .border(1.0, t.card_border)
             .shadow(12.0, 28.0, t.shadow)
@@ -95,7 +95,7 @@ pub fn build_overlay(
                     .key("dialog-message-title")
                     .role("heading")
                     .level(2)
-                    .font(type_::TITLE)
+                    .font(theme::DIALOG_TITLE)
                     .color(if message.kind == MessageKind::Error {
                         theme::danger(dark)
                     } else {
@@ -184,8 +184,8 @@ fn message_layer_child(
         .label(message.title.clone())
         .w(440.0)
         .padding(16.0)
-        .gap(10.0)
-        .radius(12.0)
+        .gap(12.0)
+        .radius(radius::LG)
         .fill(t.card)
         .border(1.0, t.card_border)
         .shadow(12.0, 28.0, t.shadow)
@@ -197,7 +197,7 @@ fn message_layer_child(
                 .key("dialog-message-title")
                 .role("heading")
                 .level(2)
-                .font(type_::TITLE)
+                .font(theme::DIALOG_TITLE)
                 .color(if message.kind == MessageKind::Error {
                     theme::danger(dark)
                 } else {
@@ -268,9 +268,9 @@ fn shell(
         .role("dialog")
         .label(title.to_string())
         .w(width)
-        .padding(20.0)
-        .gap(10.0)
-        .radius(12.0)
+        .padding(16.0)
+        .gap(12.0)
+        .radius(radius::LG)
         .fill(t.card)
         .border(1.0, t.card_border)
         .shadow(12.0, 28.0, t.shadow)
@@ -287,7 +287,7 @@ fn shell(
                     .key(format!("{key}-title"))
                     .role("heading")
                     .level(2)
-                    .font(rune::TextStyle::new(16.0, 600.0))
+                    .font(crate::theme::DIALOG_TITLE)
                     .color(t.text)
                     .grow(1.0),
             ),
@@ -306,13 +306,14 @@ fn footer(row_buttons: El, t: Theme) -> El {
         .child(row_buttons)
 }
 
-fn dialog_grip(key: &'static str, t: Theme, accent: Color) -> El {
+fn dialog_grip(key: &'static str, t: Theme, _accent: Color) -> El {
     el().key("dialog-grip")
         .label("拖动调整弹窗尺寸")
         .cursor(Cursor::ResizeNwse)
         .pin(None, None, Some(0.0), Some(0.0))
         .size(18.0, 18.0)
-        .fill(accent.alpha(0.3))
+        .fill(t.control_track)
+        .border(1.0, t.card_border)
         .radius(4.0)
         .on_drag(
             move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| match d.phase {
@@ -412,13 +413,13 @@ fn build_new_library(
                         .placeholder("选择或输入资源库文件夹", t.text_secondary)
                         .single_line()
                         .align_y(Align::Center)
-                        .h(30.0)
+                        .h(28.0)
                         .px(8.0)
                         .grow(1.0)
                         .radius(radius::SM)
                         .fill(t.bg)
                         .border(1.0, t.card_border)
-                        .focus_border(accent)
+                        .focus_border(theme::focus(dark))
                         .color(t.text)
                         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
                             Some(DialogState::NewLibrary(state)) => &mut state.folder_edit,
@@ -465,13 +466,13 @@ fn build_new_library(
                 .placeholder("留空则使用文件夹名", t.text_secondary)
                 .single_line()
                 .align_y(Align::Center)
-                .h(30.0)
+                .h(28.0)
                 .px(8.0)
                 .w_full()
                 .radius(radius::SM)
                 .fill(t.bg)
                 .border(1.0, t.card_border)
-                .focus_border(accent)
+                .focus_border(theme::focus(dark))
                 .color(t.text)
                 .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
                     Some(DialogState::NewLibrary(state)) => &mut state.name_edit,
@@ -483,7 +484,7 @@ fn build_new_library(
         body.child(
             text(error.clone())
                 .key("new-library-error")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(theme::danger(dark))
                 .wrap()
                 .mt(4.0),
@@ -558,16 +559,16 @@ fn build_import(
                 .items_center()
                 .radius(radius::SM)
                 .fill(if selected {
-                    accent.alpha(0.16)
+                    accent.alpha(0.12)
                 } else {
                     Color::TRANSPARENT
                 })
-                .hover_fill(t.hover)
+                .hover(t.hover)
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut AppState, _tx: &mut Tx| s.select_import_source(index))
                 .child(
                     text(source.clone())
-                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .font(crate::theme::CAPTION)
                         .color(t.text)
                         .truncate()
                         .grow(1.0)
@@ -584,7 +585,7 @@ fn build_import(
         .min_h(0.0)
         .padding(12.0)
         .gap(8.0)
-        .radius(8.0)
+        .radius(radius::MD)
         .fill(t.bg)
         .border(1.0, t.card_border)
         .child(components::section_heading("导入来源", t))
@@ -707,7 +708,7 @@ fn build_import(
         .h_full()
         .padding(12.0)
         .gap(8.0)
-        .radius(8.0)
+        .radius(radius::MD)
         .fill(t.bg)
         .border(1.0, t.card_border)
         .child(components::section_heading("导入方式", t))
@@ -750,13 +751,13 @@ fn build_import(
             col()
                 .w_full()
                 .padding(8.0)
-                .radius(6.0)
-                .fill(mode_banner_color.alpha(0.16))
-                .border(1.0, mode_banner_color)
+                .radius(radius::SM)
+                .fill(mode_banner_color.alpha(0.12))
+                .border(1.0, mode_banner_color.alpha(0.55))
                 .child(
                     text(state.mode_banner())
                         .key("import-mode-hint")
-                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .font(crate::theme::CAPTION)
                         .color(t.text)
                         .wrap(),
                 ),
@@ -764,7 +765,7 @@ fn build_import(
         .child(
             text(state.target_summary())
                 .key("import-target-folder")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .wrap(),
         )
@@ -781,7 +782,7 @@ fn build_import(
             Some(
                 text("扫描来源中…")
                     .key("import-enumerating")
-                    .font(rune::TextStyle::new(11.0, 400.0))
+                    .font(crate::theme::CAPTION)
                     .color(crate::theme::muted(dark)),
             )
         } else {
@@ -807,7 +808,7 @@ fn build_import(
         .w_full()
         .padding(12.0)
         .gap(6.0)
-        .radius(8.0)
+        .radius(radius::MD)
         .fill(t.bg)
         .border(1.0, t.card_border)
         .child(
@@ -818,7 +819,7 @@ fn build_import(
                 .child(
                     text(state.progress_text.clone())
                         .key("import-progress-text")
-                        .font(rune::TextStyle::new(11.0, 600.0))
+                        .font(crate::theme::CAPTION_STRONG)
                         .color(t.text_secondary)
                         .grow(1.0)
                         .truncate(),
@@ -826,7 +827,7 @@ fn build_import(
                 .child(
                     text(state.current_file_text.clone())
                         .key("import-current-file")
-                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .font(crate::theme::CAPTION)
                         .color(crate::theme::muted(dark))
                         .truncate()
                         .help(state.current_file_text.clone()),
@@ -838,13 +839,13 @@ fn build_import(
                 .label("导入进度")
                 .range_value(state.progress_percent(), 0.0, 100.0)
                 .w_full()
-                .h(6.0)
-                .radius(3.0)
+                .h(8.0)
+                .radius(4.0)
                 .fill(t.control_track)
                 .child(
                     el().w_full()
-                        .h(6.0)
-                        .radius(3.0)
+                        .h(8.0)
+                        .radius(4.0)
                         .fill(accent)
                         .origin(0.0, 0.5)
                         .w_frac(progress_fill.max(0.0)),
@@ -876,7 +877,7 @@ fn build_import(
                 .child(
                     text(state.errors.join("\n"))
                         .key("import-errors")
-                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .font(crate::theme::CAPTION)
                         .color(theme::danger(dark))
                         .wrap(),
                 ),
@@ -991,18 +992,19 @@ fn mode_radio(
         .items_center()
         .radius(radius::SM)
         .fill(Color::TRANSPARENT)
-        .hover_fill(if disabled {
+        .hover(if disabled {
             Color::TRANSPARENT
         } else {
             t.hover
         })
+        .press(if disabled { Color::TRANSPARENT } else { t.press })
         .disabled(disabled)
         .on_press(move |s: &mut AppState, tx: &mut Tx| handler(s, tx))
         .child(
             el().size(14.0, 14.0)
                 .radius(7.0)
-                .border(1.0, if checked { accent } else { t.card_border })
-                .fill(t.bg)
+                .border(1.0, if checked { accent } else { t.separator })
+                .fill(t.card)
                 .center()
                 .child(if checked {
                     el().size(7.0, 7.0).radius(3.5).fill(accent)
@@ -1041,7 +1043,7 @@ fn build_move_to(
         .child(
             text("选择资源库中的目标文件夹，库内文件会被移动到该文件夹。")
                 .key("move-to-hint")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .wrap(),
         )
@@ -1052,7 +1054,7 @@ fn build_move_to(
                 .grow(1.0)
                 .min_h(0.0)
                 .padding(6.0)
-                .radius(8.0)
+                .radius(radius::MD)
                 .fill(t.bg)
                 .border(1.0, t.card_border)
                 .scroll(rune::ScrollSpec {
@@ -1064,7 +1066,7 @@ fn build_move_to(
         body = body.child(
             text(error.clone())
                 .key("move-to-error")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(theme::danger(dark))
                 .wrap(),
         );
@@ -1133,7 +1135,7 @@ fn build_move_node(
             .label(if expanded { "折叠" } else { "展开" })
             .size(20.0, 24.0)
             .center()
-            .hover_fill(t.hover)
+            .hover(t.hover)
             .cursor(Cursor::Pointer)
             .on_press({
                 let key = key.clone();
@@ -1160,11 +1162,11 @@ fn build_move_node(
         .items_center()
         .radius(radius::SM)
         .fill(if selected {
-            accent.alpha(0.16)
+            accent.alpha(0.12)
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(t.hover)
+        .hover(t.hover)
         .cursor(Cursor::Pointer)
         .on_press({
             let key = key.clone();
@@ -1213,7 +1215,7 @@ fn build_tag_picker(
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
-        .focus_border(accent)
+        .focus_border(theme::focus(dark))
         .color(t.text)
         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
             Some(DialogState::TagPicker(state)) => &mut state.search_edit,
@@ -1275,7 +1277,7 @@ fn build_tag_picker(
                     .gap(4.0)
                     .items_center()
                     .radius(radius::SM)
-                    .hover_fill(t.hover)
+                    .hover(t.hover)
                     .cursor(Cursor::Pointer)
                     .on_press(move |s: &mut AppState, _tx: &mut Tx| {
                         if !s.tag_picker_search_active() {
@@ -1362,7 +1364,7 @@ fn build_tag_picker(
         .child(
             text(hint)
                 .key("tag-picker-hint")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .wrap(),
         )
@@ -1374,7 +1376,7 @@ fn build_tag_picker(
                 .grow(1.0)
                 .min_h(0.0)
                 .padding(6.0)
-                .radius(8.0)
+                .radius(radius::MD)
                 .fill(t.bg)
                 .border(1.0, t.card_border)
                 .child(
@@ -1396,7 +1398,7 @@ fn build_tag_picker(
                 format!("已选择 {count} 个标签")
             })
             .key("tag-picker-summary")
-            .font(rune::TextStyle::new(11.0, 500.0))
+            .font(crate::theme::CAPTION_MEDIUM)
             .color(if count > 0 { accent } else { t.text_secondary }),
         );
     let body = if let Some(error) = &state.error_text {
@@ -1451,12 +1453,12 @@ fn build_text_prompt(
         .align_y(Align::Center)
         .autofocus()
         .w_full()
-        .h(30.0)
+        .h(28.0)
         .px(8.0)
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
-        .focus_border(accent)
+        .focus_border(theme::focus(dark))
         .color(t.text)
         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
             Some(DialogState::TextPrompt(state)) => &mut state.edit,
@@ -1476,7 +1478,7 @@ fn build_text_prompt(
         .gap(5.0)
         .child(
             text(state.label.clone())
-                .font(rune::TextStyle::new(11.0, 600.0))
+                .font(crate::theme::CAPTION_STRONG)
                 .color(crate::theme::muted(dark))
                 .wrap(),
         )
@@ -1485,7 +1487,7 @@ fn build_text_prompt(
         body = body.child(
             text(error.clone())
                 .key("dialog-text-prompt-error")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(theme::danger(dark))
                 .wrap()
                 .mt(4.0),
@@ -1540,7 +1542,7 @@ fn build_rating_note(
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
-        .focus_border(accent)
+        .focus_border(theme::focus(dark))
         .color(t.text)
         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
             Some(DialogState::RatingNote(state)) => &mut state.edit,
@@ -1572,7 +1574,7 @@ fn build_rating_note(
         .child(
             text(count_text)
                 .key("dialog-rating-note-count")
-                .font(rune::TextStyle::new(10.0, 400.0))
+                .font(crate::theme::MICRO)
                 .color(crate::theme::muted(dark))
                 .ml(0.0)
                 .mt(5.0)

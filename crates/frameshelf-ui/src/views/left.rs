@@ -227,33 +227,19 @@ impl PaneSizeExt for El {
     }
 }
 
-fn count_badge(count: i32, key: Option<String>, t: Theme, dark: bool) -> El {
-    let _ = t;
-    let (bg, border, fg) = if dark {
-        (
-            crate::theme::rgba(0.22, 0.26, 0.34, 1.0),
-            crate::theme::rgba(0.32, 0.37, 0.47, 1.0),
-            crate::theme::rgba(0.94, 0.96, 1.0, 1.0),
-        )
-    } else {
-        (
-            crate::theme::rgba(0.84, 0.87, 0.93, 1.0),
-            crate::theme::rgba(0.68, 0.73, 0.82, 1.0),
-            crate::theme::rgba(0.16, 0.20, 0.27, 1.0),
-        )
-    };
+fn count_badge(count: i32, key: Option<String>, t: Theme, _dark: bool) -> El {
     let mut label = text(count.to_string())
-        .font(rune::TextStyle::new(10.0, 700.0))
-        .color(fg);
+        .font(crate::theme::MICRO_STRONG)
+        .color(t.text_secondary);
     if let Some(key) = key {
         label = label.key(key);
     }
     el().px(6.0)
         .h(18.0)
         .center()
-        .radius(9.0)
-        .fill(bg)
-        .border(1.0, border)
+        .radius(4.0)
+        .fill(t.control_track)
+        .border(1.0, t.card_border)
         .child(label)
 }
 
@@ -296,7 +282,7 @@ fn build_folder_node(
             .size(20.0, 24.0)
             .center()
             .radius(radius::SM)
-            .hover_fill(t.hover)
+            .hover(t.hover)
             .cursor(Cursor::Pointer)
             .on_press({
                 let key = key.clone();
@@ -329,7 +315,7 @@ fn build_folder_node(
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(t.hover)
+        .hover(t.hover)
         .cursor(Cursor::Pointer)
         .on_press({
             let key = key.clone();
@@ -455,14 +441,14 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                 .placeholder("新标签名称", t.text_secondary)
                 .single_line()
                 .align_y(Align::Center)
-                .h(26.0)
-                .px(6.0)
+                .h(28.0)
+                .px(8.0)
                 .grow(1.0)
                 .min_w(60.0)
                 .radius(radius::SM)
                 .fill(t.bg)
                 .border(1.0, t.card_border)
-                .focus_border(accent)
+                .focus_border(crate::theme::focus(dark))
                 .color(t.text)
                 .help("输入新标签名称，按 Enter 添加")
                 .on_edit(|s: &mut AppState| &mut s.catalog.new_tag_edit)
@@ -478,8 +464,8 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                 t,
                 accent,
             )
-            .h(26.0)
-            .px(8.0)
+            .h(28.0)
+            .px(10.0)
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.create_tag_from_input()),
         );
     if has_groups {
@@ -490,8 +476,8 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .w(92.0)
-                .h(26.0)
-                .px(6.0)
+                .h(28.0)
+                .px(8.0)
                 .center()
                 .radius(radius::SM)
                 .fill(t.bg)
@@ -580,7 +566,7 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                     .items_center()
                     .gap(4.0)
                     .radius(radius::SM)
-                    .hover_fill(t.hover)
+                    .hover(t.hover)
                     .cursor(Cursor::Pointer)
                     .on_press(move |s: &mut AppState, _tx: &mut Tx| {
                         s.toggle_tag_section(section_id)
@@ -654,7 +640,7 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                         .items_center()
                         .gap(2.0)
                         .radius(radius::SM)
-                        .hover_fill(t.hover)
+                        .hover(t.hover)
                         .cursor(Cursor::Pointer)
                         .help("右键可重命名、移动到分组或删除")
                         .on_secondary_press(

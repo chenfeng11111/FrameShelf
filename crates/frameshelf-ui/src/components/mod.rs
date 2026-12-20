@@ -1,7 +1,13 @@
 //! Shared UI components: buttons, inputs, checkboxes, chips, stars, progress bars.
+//!
+//! Styling follows the `rune-kit` neutral palette: raised controls use the card surface
+//! with a hairline border, primary actions use the high-contrast ink surface, and
+//! pointers get soft hover/press overlays from the shared theme tokens.
 
 use rune::tok::{Theme, radius, type_};
 use rune::{Color, Cursor, El, col, el, row, text};
+
+use crate::theme::{self, RADIUS_SURFACE};
 
 pub fn button(
     key: &'static str,
@@ -10,18 +16,27 @@ pub fn button(
     primary: bool,
     enabled: bool,
     t: Theme,
-    accent: Color,
+    _accent: Color,
 ) -> El {
     let caption = caption.into();
-    let background = if primary { accent } else { t.control_off };
+    let background = if !enabled {
+        if primary { t.control_off } else { t.card }
+    } else if primary {
+        t.text
+    } else {
+        t.card
+    };
     let foreground = if !enabled {
         t.text_secondary
     } else if primary {
-        Color::WHITE
+        t.card
     } else {
         t.text
     };
-    el().key(key)
+    let hover_fill = t.text.mix(t.bg, 0.12);
+    let press_fill = t.text.mix(t.bg, 0.22);
+    let mut base = el()
+        .key(key)
         .role("button")
         .label(label.to_string())
         .focusable(enabled)
@@ -32,23 +47,20 @@ pub fn button(
             Cursor::Default
         })
         .h(28.0)
-        .px(10.0)
+        .px(12.0)
         .center()
         .radius(radius::SM)
         .fill(background)
-        .hover_fill(if !enabled {
-            background
-        } else if primary {
-            accent.brightness(1.08)
+        .border(1.0, if primary && enabled { t.text } else { t.card_border });
+    if enabled {
+        base = if primary {
+            base.hover_fill(hover_fill).press_fill(press_fill)
         } else {
-            t.hover
-        })
-        .press_fill(if primary {
-            accent.brightness(0.92)
-        } else {
-            t.press
-        })
-        .disabled(!enabled)
+            base.hover(t.hover).press(t.press)
+        }
+        .shadow(1.0, 1.5, t.shadow_soft);
+    }
+    base.disabled(!enabled)
         .child(text(caption).font(type_::LABEL).color(foreground))
 }
 
@@ -71,7 +83,8 @@ pub fn danger_button(
     danger: Color,
 ) -> El {
     let caption = caption.into();
-    el().key(key)
+    let mut base = el()
+        .key(key)
         .role("button")
         .label(label.to_string())
         .focusable(enabled)
@@ -82,17 +95,18 @@ pub fn danger_button(
             Cursor::Default
         })
         .h(28.0)
-        .px(10.0)
+        .px(12.0)
         .center()
         .radius(radius::SM)
-        .fill(t.control_off)
-        .hover_fill(if enabled {
-            danger.alpha(0.14)
-        } else {
-            t.control_off
-        })
-        .press_fill(t.press)
-        .disabled(!enabled)
+        .fill(t.card)
+        .border(1.0, t.card_border);
+    if enabled {
+        base = base
+            .hover(t.hover)
+            .press(t.press)
+            .shadow(1.0, 1.5, t.shadow_soft);
+    }
+    base.disabled(!enabled)
         .child(text(caption).font(type_::LABEL).color(if enabled {
             danger
         } else {
@@ -102,7 +116,7 @@ pub fn danger_button(
 
 pub fn section_heading(caption: impl Into<String>, t: Theme) -> El {
     let caption: String = caption.into();
-    text(caption).font(type_::LABEL).color(t.text_secondary)
+    text(caption).font(type_::SECTION).color(t.text_secondary)
 }
 
 pub fn checkbox(
@@ -123,18 +137,18 @@ pub fn checkbox(
         .press_on_return()
         .cursor(Cursor::Pointer)
         .items_center()
-        .gap(6.0)
+        .gap(8.0)
         .h(24.0)
         .child(
             el().size(16.0, 16.0)
-                .radius(3.0)
-                .fill(if checked { accent } else { t.bg })
-                .border(1.0, if checked { accent } else { t.card_border })
+                .radius(4.0)
+                .fill(if checked { accent } else { t.card })
+                .border(1.0, if checked { accent } else { t.separator })
                 .center()
                 .child(
                     text(if checked { "✓" } else { "" })
                         .font(type_::LABEL)
-                        .color(Color::WHITE),
+                        .color(t.card),
                 ),
         )
         .child(text(caption).font(type_::BODY).color(t.text).truncate())
@@ -149,16 +163,16 @@ pub fn chip(
 ) -> El {
     let caption: String = caption.into();
     el().key(key.into())
-        .h(24.0)
+        .h(22.0)
         .px(8.0)
         .center()
-        .radius(12.0)
+        .radius(radius::SM)
         .fill(if selected {
-            accent.alpha(0.18)
+            accent.alpha(0.16)
         } else {
-            t.control_off
+            t.control_track
         })
-        .border(1.0, if selected { accent } else { Color::TRANSPARENT })
+        .border(1.0, if selected { accent } else { t.card_border })
         .child(
             text(caption)
                 .font(type_::LABEL)
@@ -184,10 +198,15 @@ pub fn progress_bar(
         .label("进度")
         .range_value(percent.clamp(0.0, 100.0), 0.0, 100.0)
         .w(width)
-        .h(10.0)
-        .radius(5.0)
+        .h(8.0)
+        .radius(4.0)
         .fill(t.control_track)
-        .child(el().w(fill_width.max(2.0)).h(10.0).radius(5.0).fill(accent))
+        .child(
+            el().w(fill_width.max(2.0))
+                .h(8.0)
+                .radius(4.0)
+                .fill(accent),
+        )
 }
 
 pub fn field_label(caption: impl Into<String>, t: Theme) -> El {
@@ -207,7 +226,7 @@ pub fn compact_field_label(caption: impl Into<String>, t: Theme) -> El {
         .w(56.0)
 }
 
-/// Flat, borderless text button used by tag manager rows (legacy `FlatButtonStyle`).
+/// Flat, borderless ghost text button used by tag manager rows.
 pub fn flat_button(
     key: impl Into<String>,
     label: impl Into<String>,
@@ -220,7 +239,7 @@ pub fn flat_button(
     let caption = caption.into();
     let label = label.into();
     let foreground = if danger {
-        crate::theme::danger(dark)
+        theme::danger(dark)
     } else {
         accent
     };
@@ -230,13 +249,13 @@ pub fn flat_button(
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .h(22.0)
-        .px(5.0)
+        .h(24.0)
+        .px(8.0)
         .center()
         .radius(radius::SM)
         .fill(Color::TRANSPARENT)
-        .hover_fill(t.hover)
-        .press_fill(t.press)
+        .hover(t.hover)
+        .press(t.press)
         .child(text(caption).font(type_::LABEL).color(foreground))
 }
 
@@ -258,8 +277,8 @@ pub fn panel(key: &'static str, label: &str, t: Theme) -> El {
         .key(key)
         .role("region")
         .label(label)
-        .gap(6.0)
+        .gap(8.0)
         .fill(t.card)
         .border(1.0, t.card_border)
-        .radius(radius::SM)
+        .radius(RADIUS_SURFACE)
 }

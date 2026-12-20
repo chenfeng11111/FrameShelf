@@ -31,9 +31,9 @@ pub fn build_center(s: &AppState, width: f32, t: Theme, accent: Color, dark: boo
         .min_w(layout::MIN_CENTER_PX)
         .fill(t.bg)
         .border(1.0, t.card_border)
-        .radius(radius::SM)
+        .radius(radius::MD)
         .padding(8.0)
-        .gap(6.0)
+        .gap(8.0)
         .focusable(true)
         .on_key(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| s.handle_browse_key(ev, tx))
         .child(body)
@@ -49,7 +49,7 @@ fn build_empty_state(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .child(
             text("尚未打开资源库。")
                 .key("empty-title")
-                .font(rune::TextStyle::new(14.0, 400.0))
+                .font(type_::BODY)
                 .color(t.text_secondary),
         )
         .child(
@@ -126,7 +126,7 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
             .radius(radius::SM)
             .fill(t.bg)
             .border(1.0, accent)
-            .focus_border(accent)
+            .focus_border(crate::theme::focus(dark))
             .color(t.text)
             .on_edit(|s: &mut AppState| {
                 &mut s.browse.rename.as_mut().expect("rename dialog open").edit
@@ -205,8 +205,8 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
                 .h_full()
                 .center()
                 .gap(6.0)
-                .radius(radius::SM)
-                .fill(accent.alpha(0.20))
+                .radius(radius::MD)
+                .fill(accent.alpha(0.18))
                 .border(2.0, accent)
                 .child(text("松开以导入").font(type_::TITLE).color(t.text))
                 .child(
@@ -215,7 +215,7 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
                         s.drop_target_label()
                     ))
                     .font(type_::LABEL)
-                    .color(t.text_secondary),
+                    .color(t.text),
                 ),
         );
     } else if s.browse.drop_rejected {
@@ -227,9 +227,9 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
                 .h_full()
                 .center()
                 .gap(6.0)
-                .radius(radius::SM)
-                .fill(crate::theme::danger(dark).alpha(0.16))
-                .border(2.0, crate::theme::danger(dark))
+                .radius(radius::MD)
+                .fill(crate::theme::danger_bg(dark))
+                .border(2.0, crate::theme::danger_border(dark))
                 .child(
                     text("不支持的投放内容")
                         .font(type_::TITLE)
@@ -257,7 +257,7 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
-        .focus_border(accent)
+        .focus_border(crate::theme::focus(dark))
         .color(t.text)
         .help("按文件名搜索")
         .on_edit(|s: &mut AppState| &mut s.browse.search_edit)
@@ -406,7 +406,7 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .fill(if tag_filter_active {
             accent.alpha(0.16)
         } else {
-            t.control_off
+            t.card
         })
         .border(
             1.0,
@@ -416,7 +416,9 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 t.card_border
             },
         )
-        .hover_fill(t.hover)
+        .hover(t.hover)
+        .press(t.press)
+        .shadow(1.0, 1.5, t.shadow_soft)
         .help("按标签筛选")
         .on_layout(|s: &mut AppState, rect: [f32; 4]| {
             s.layout_probe.tag_filter_rect.set(rect);
@@ -502,13 +504,13 @@ fn tag_match_option(
         .gap(6.0)
         .items_center()
         .radius(radius::SM)
-        .hover_fill(t.hover)
+        .hover(t.hover)
         .on_press(move |s: &mut AppState, tx: &mut Tx| handler(s, tx))
         .child(
             el().size(14.0, 14.0)
                 .radius(7.0)
-                .border(1.0, if checked { accent } else { t.card_border })
-                .fill(t.bg)
+                .border(1.0, if checked { accent } else { t.separator })
+                .fill(t.card)
                 .center()
                 .child(if checked {
                     el().size(7.0, 7.0).radius(3.5).fill(accent)
@@ -545,7 +547,7 @@ pub fn build_tag_filter_popup(
     let backdrop = el()
         .key("tag-filter-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(crate::theme::rgba(0.0, 0.0, 0.0, 0.001))
+        .fill(t.bg.alpha(0.001))
         .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_tag_filter_popup());
 
     let mut list = col().key("tag-filter-list").w_full().gap(1.0);
@@ -553,7 +555,7 @@ pub fn build_tag_filter_popup(
         list = list.child(
             text("还没有标签，请先在标签管理中添加。")
                 .key("tag-filter-empty")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .wrap(),
         );
@@ -587,10 +589,10 @@ pub fn build_tag_filter_popup(
         .w(popup_w)
         .padding(10.0)
         .gap(6.0)
-        .radius(7.0)
+        .radius(radius::MD)
         .fill(t.card)
         .border(1.0, t.card_border)
-        .shadow(8.0, 18.0, t.shadow)
+        .shadow(8.0, 24.0, t.shadow)
         .child(components::section_heading("选择标签", t))
         .child(
             col()
@@ -615,7 +617,7 @@ pub fn build_tag_filter_popup(
                         TagMatchMode::All => "且",
                         TagMatchMode::Any => "或",
                     })
-                    .font(rune::TextStyle::new(11.0, 500.0))
+                    .font(crate::theme::CAPTION_MEDIUM)
                     .color(accent),
                 ),
         )
@@ -808,7 +810,7 @@ fn build_card(
                 )
                 .child(
                     text("原文件丢失")
-                        .font(rune::TextStyle::new(10.0, 600.0))
+                        .font(crate::theme::MICRO_STRONG)
                         .color(crate::theme::danger(dark)),
                 ),
         );
@@ -824,7 +826,7 @@ fn build_card(
                 .w_full()
                 .h_full()
                 .center()
-                .font(rune::TextStyle::new(18.0, 600.0))
+                .font(crate::theme::PLACEHOLDER_FONT)
                 .color(crate::theme::muted(dark)),
         );
     }
@@ -832,29 +834,31 @@ fn build_card(
     let mut top_badges = row().gap(4.0).items_center();
     if is_referenced {
         top_badges = top_badges.child(
-            el().px(5.0)
-                .h(15.0)
+            el().px(6.0)
+                .h(16.0)
                 .center()
                 .radius(4.0)
-                .fill(crate::theme::backdrop())
+                .fill(t.card.alpha(0.9))
+                .border(1.0, t.card_border)
                 .child(
                     text("引用")
-                        .font(rune::TextStyle::new(9.0, 500.0))
-                        .color(t.text_secondary),
+                        .font(crate::theme::MICRO)
+                        .color(t.text),
                 ),
         );
     }
     if item.is_missing {
         top_badges = top_badges.child(
-            el().px(5.0)
-                .h(15.0)
+            el().px(6.0)
+                .h(16.0)
                 .center()
                 .radius(4.0)
-                .fill(crate::theme::danger(dark))
+                .fill(crate::theme::danger_bg(dark))
+                .border(1.0, crate::theme::danger_border(dark))
                 .child(
                     text("丢失")
-                        .font(rune::TextStyle::new(9.0, 600.0))
-                        .color(Color::WHITE),
+                        .font(crate::theme::MICRO_STRONG)
+                        .color(crate::theme::danger(dark)),
                 ),
         );
     }
@@ -867,15 +871,16 @@ fn build_card(
         .child(top_badges)
         .child(
             row().w_full().justify_end().child(
-                el().px(5.0)
-                    .h(15.0)
+                el().px(6.0)
+                    .h(16.0)
                     .center()
                     .radius(4.0)
-                    .fill(crate::theme::backdrop())
+                    .fill(t.card.alpha(0.9))
+                    .border(1.0, t.card_border)
                     .child(
                         text(kind_label)
-                            .font(rune::TextStyle::new(9.0, 500.0))
-                            .color(t.text_secondary),
+                            .font(crate::theme::MICRO)
+                            .color(t.text),
                     ),
             ),
         );
@@ -884,14 +889,14 @@ fn build_card(
     let border_color = if selected {
         accent
     } else if item.is_missing {
-        crate::theme::danger(dark)
+        crate::theme::danger_border(dark)
     } else {
         t.card_border
     };
     let card_bg = if item.is_missing {
         crate::theme::missing_fill(dark)
     } else if selected {
-        accent.alpha(0.16)
+        accent.alpha(0.12)
     } else {
         t.card
     };
@@ -910,7 +915,7 @@ fn build_card(
         .h(metrics.card_height)
         .padding(2.0)
         .gap(2.0)
-        .radius(radius::SM)
+        .radius(radius::MD)
         .fill(card_bg)
         .border(
             if selected && item.is_missing {
@@ -946,13 +951,13 @@ fn build_card(
                             text(frameshelf_core::rules::format::format_size(
                                 item.record.size_bytes,
                             ))
-                            .font(rune::TextStyle::new(10.0, 400.0))
+                            .font(crate::theme::MICRO)
                             .color(crate::theme::muted(dark))
                             .grow(1.0),
                         )
                         .child(
                             text(stars)
-                                .font(rune::TextStyle::new(10.0, 500.0))
+                                .font(crate::theme::MICRO)
                                 .color(crate::theme::star(dark)),
                         ),
                 ),

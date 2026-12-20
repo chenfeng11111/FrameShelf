@@ -34,13 +34,13 @@ pub fn build(s: &AppState, t: Theme, accent: Color, _dark: bool) -> El {
                         .label("进度")
                         .range_value(progress.percent().clamp(0.0, 100.0), 0.0, 100.0)
                         .w(width)
-                        .h(5.0)
-                        .radius(2.5)
+                        .h(6.0)
+                        .radius(3.0)
                         .fill(t.control_track)
                         .child(
                             el().w(fill_width.max(2.0))
-                                .h(5.0)
-                                .radius(2.5)
+                                .h(6.0)
+                                .radius(3.0)
                                 .fill(accent),
                         ),
                 )
@@ -95,9 +95,9 @@ pub fn build(s: &AppState, t: Theme, accent: Color, _dark: bool) -> El {
         .label(status)
         .w_full()
         .h(crate::layout::STATUS_H)
-        .px(14.0)
+        .px(12.0)
         .fill(t.card)
-        .border(1.0, t.control_off)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.separator)
         .child(
             row()
                 .w_full()

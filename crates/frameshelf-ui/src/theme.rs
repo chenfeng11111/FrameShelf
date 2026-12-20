@@ -1,10 +1,41 @@
-//! Rune theme tokens aligned with the legacy `Theme.xaml` palette semantics.
+//! Rune design tokens and semantic helpers.
+//!
+//! Colours come from `rune::tok::theme`; status, focus and selection colours follow the
+//! `rune-kit` neutral palette (OKLCH state tints) so the whole app shares one look.
 
-use rune::Color;
 use rune::tok::{self, Theme};
+use rune::{Color, TextStyle, oklch, oklcha};
 
 /// Shared font for expand/collapse triangle arrows across trees and lists.
-pub const ARROW_FONT: rune::TextStyle = rune::TextStyle::new(16.0, 600.0);
+pub const ARROW_FONT: TextStyle = TextStyle::new(12.0, 600.0);
+
+/// Small caption text (11/16), matching Rune's compact label scale.
+pub const CAPTION: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
+/// Medium-weight caption text (11/16).
+pub const CAPTION_MEDIUM: TextStyle = TextStyle::new(11.0, 500.0).lh(16.0);
+/// Semibold section caption (11/16).
+pub const CAPTION_STRONG: TextStyle = TextStyle::new(11.0, 600.0).lh(16.0);
+/// Tiny badge/meta text (10/14).
+pub const MICRO: TextStyle = TextStyle::new(10.0, 500.0).lh(14.0);
+/// Tiny semibold badge text (10/14).
+pub const MICRO_STRONG: TextStyle = TextStyle::new(10.0, 600.0).lh(14.0);
+/// Dialog title (15/20), matching Rune Kit dialogs with a description.
+pub const DIALOG_TITLE: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
+/// Display heading (16/24).
+pub const DISPLAY: TextStyle = TextStyle::new(16.0, 600.0).lh(24.0);
+/// Medium-weight body copy (13/20).
+pub const BODY_MEDIUM: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
+/// Large star glyph (18/22).
+pub const STAR_FONT: TextStyle = TextStyle::new(18.0, 400.0).lh(22.0);
+/// Large extension placeholder on an unloaded thumbnail (18/24).
+pub const PLACEHOLDER_FONT: TextStyle = TextStyle::new(18.0, 600.0).lh(24.0);
+
+/// Control radius for buttons, inputs and compact rows.
+pub const RADIUS_CONTROL: f32 = tok::radius::SM;
+/// Surface radius for panels and cards.
+pub const RADIUS_SURFACE: f32 = tok::radius::MD;
+/// Overlay radius for dialogs.
+pub const RADIUS_OVERLAY: f32 = tok::radius::LG;
 
 pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
     Color { r, g, b, a }
@@ -18,95 +49,85 @@ pub fn secondary_accent(dark: bool) -> Color {
     tok::accent(1, dark)
 }
 
+fn state_fg(dark: bool, hue: f32) -> Color {
+    oklch(if dark { 0.75 } else { 0.5 }, 0.15, hue)
+}
+
+fn state_bg(dark: bool, hue: f32) -> Color {
+    oklcha(if dark { 0.3 } else { 0.95 }, 0.04, hue, 1.0)
+}
+
+fn state_border(dark: bool, hue: f32) -> Color {
+    oklch(if dark { 0.4 } else { 0.85 }, 0.08, hue)
+}
+
+/// Keyboard focus ring colour (Rune neutral blue).
+pub fn focus(dark: bool) -> Color {
+    oklch(if dark { 0.70 } else { 0.58 }, 0.15, 264.0)
+}
+
 pub fn danger(dark: bool) -> Color {
-    if dark {
-        rgba(0.86, 0.36, 0.36, 1.0)
-    } else {
-        rgba(0.76, 0.20, 0.20, 1.0)
-    }
+    state_fg(dark, 25.0)
+}
+
+pub fn danger_bg(dark: bool) -> Color {
+    state_bg(dark, 25.0)
+}
+
+pub fn danger_border(dark: bool) -> Color {
+    state_border(dark, 25.0)
 }
 
 pub fn warning(dark: bool) -> Color {
-    if dark {
-        rgba(0.92, 0.70, 0.30, 1.0)
-    } else {
-        rgba(0.72, 0.48, 0.05, 1.0)
-    }
-}
-
-/// Legacy `StarBrush` (#E8B34B) used for rating stars and the rating-note dot.
-pub fn star(dark: bool) -> Color {
-    if dark {
-        rgba(0.91, 0.70, 0.29, 1.0)
-    } else {
-        rgba(0.78, 0.55, 0.12, 1.0)
-    }
-}
-
-/// Legacy `TileBrush` (#232838 in dark).
-pub fn tile(dark: bool) -> Color {
-    if dark {
-        rgba(0.137, 0.157, 0.220, 1.0)
-    } else {
-        rgba(0.91, 0.925, 0.955, 1.0)
-    }
-}
-
-/// Legacy `TextMutedBrush` (#6B7484 in dark).
-pub fn muted(dark: bool) -> Color {
-    if dark {
-        rgba(0.42, 0.455, 0.52, 1.0)
-    } else {
-        rgba(0.48, 0.51, 0.56, 1.0)
-    }
+    state_fg(dark, 80.0)
 }
 
 pub fn success(dark: bool) -> Color {
-    if dark {
-        rgba(0.42, 0.78, 0.50, 1.0)
-    } else {
-        rgba(0.16, 0.56, 0.27, 1.0)
-    }
+    state_fg(dark, 150.0)
+}
+
+pub fn info(dark: bool) -> Color {
+    state_fg(dark, 256.0)
+}
+
+pub fn info_bg(dark: bool) -> Color {
+    state_bg(dark, 256.0)
+}
+
+/// Rating stars and the rating-note dot use the warning hue, matching Rune's semantic palette.
+pub fn star(dark: bool) -> Color {
+    warning(dark)
+}
+
+/// Raised tile surface for previews and thumbnails (`layer_02` in Rune neutral).
+pub fn tile(dark: bool) -> Color {
+    tok::theme(dark).control_track
+}
+
+/// Secondary text colour.
+pub fn muted(dark: bool) -> Color {
+    tok::theme(dark).text_secondary
 }
 
 pub fn missing_fill(dark: bool) -> Color {
-    if dark {
-        rgba(0.30, 0.12, 0.12, 1.0)
-    } else {
-        rgba(0.98, 0.88, 0.88, 1.0)
-    }
+    danger_bg(dark)
 }
 
 pub fn missing_border(dark: bool) -> Color {
-    if dark {
-        rgba(0.72, 0.26, 0.26, 1.0)
-    } else {
-        rgba(0.78, 0.22, 0.22, 1.0)
-    }
+    danger_border(dark)
 }
 
 pub fn keep_row_fill(dark: bool) -> Color {
-    if dark {
-        rgba(0.13, 0.24, 0.36, 1.0)
-    } else {
-        rgba(0.88, 0.94, 1.0, 1.0)
-    }
+    info_bg(dark)
 }
 
 pub fn remove_row_fill(dark: bool) -> Color {
-    if dark {
-        rgba(0.33, 0.14, 0.14, 1.0)
-    } else {
-        rgba(1.0, 0.90, 0.90, 1.0)
-    }
+    danger_bg(dark)
 }
 
-pub fn blue() -> Color {
-    rgba(0.28, 0.56, 0.96, 1.0)
-}
-
+/// Modal scrim colour (Rune neutral `scrim`).
 pub fn backdrop() -> Color {
-    rgba(0.0, 0.0, 0.0, 0.48)
+    Color::BLACK.alpha(0.32)
 }
 
 pub fn card(t: Theme) -> Theme {

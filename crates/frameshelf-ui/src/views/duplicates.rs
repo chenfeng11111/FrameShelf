@@ -201,12 +201,12 @@ pub fn duplicates_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .child(
                     text("查找疑似重复视频")
                         .key("dup-window-title")
-                        .font(rune::TextStyle::new(17.0, 600.0))
+                        .font(crate::theme::DISPLAY)
                         .color(t.text),
                 )
                 .child(
                     text("按视频时长比对。结果只是“疑似”，请对照缩略图与预览确认后再移出。")
-                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .font(crate::theme::CAPTION)
                         .color(crate::theme::muted(dark))
                         .truncate(),
                 ),
@@ -214,7 +214,7 @@ pub fn duplicates_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(
             text(dup.summary_text())
                 .key("dup-summary")
-                .font(rune::TextStyle::new(11.0, 500.0))
+                .font(crate::theme::CAPTION_MEDIUM)
                 .color(t.text_secondary)
                 .truncate(),
         )
@@ -224,7 +224,7 @@ pub fn duplicates_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
             Some(
                 text(dup.detail_text())
                     .key("dup-detail")
-                    .font(rune::TextStyle::new(11.0, 400.0))
+                    .font(crate::theme::CAPTION)
                     .color(crate::theme::muted(dark))
                     .wrap()
                     .mt(2.0),
@@ -240,7 +240,7 @@ pub fn duplicates_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .w(separator)
         .h_full()
         .fill(t.bg)
-        .hover_fill(t.hover)
+        .hover(t.hover)
         .cursor(Cursor::ResizeEw)
         .on_drag(move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| {
             let Some(dup) = s.duplicate.as_mut() else {
@@ -399,7 +399,7 @@ fn build_left_results(
         .pb(4.0)
         .child(
             text("容差")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .mr(2.0),
         )
@@ -494,7 +494,7 @@ fn build_left_results(
         .child(
             text(dup.merge_hint_text())
                 .key("dup-merge-hint")
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .truncate()
                 .grow(1.0)
@@ -512,15 +512,15 @@ fn build_left_results(
         .h_full()
         .min_h(0.0)
         .gap(0.0)
-        .fill(crate::theme::tile(dark))
+        .fill(t.bg)
         .border(1.0, t.card_border)
-        .radius(8.0)
+        .radius(radius::MD)
         .clip_rounded(8.0)
         .child(
             row().w_full().items_center().child(
                 text(format!("文件夹：{}", dup.scope_folder))
                     .key("dup-title")
-                    .font(rune::TextStyle::new(11.0, 500.0))
+                    .font(crate::theme::CAPTION_MEDIUM)
                     .color(crate::theme::muted(dark))
                     .truncate()
                     .grow(1.0),
@@ -544,13 +544,13 @@ fn build_left_results(
                             .pt(18.0)
                             .pb(18.0)
                             .gap(6.0)
-                            .radius(8.0)
+                            .radius(radius::MD)
                             .fill(t.card)
                             .border(1.0, t.card_border)
                             .child(
                                 text(dup.scan_text.clone())
                                     .key("dup-scan-text")
-                                    .font(rune::TextStyle::new(13.0, 600.0))
+                                    .font(type_::TITLE)
                                     .color(t.text)
                                     .wrap(),
                             )
@@ -560,14 +560,14 @@ fn build_left_results(
                                     .label("扫描进度")
                                     .range_value(dup.scan_percent.clamp(0.0, 100.0), 0.0, 100.0)
                                     .w_full()
-                                    .h(6.0)
-                                    .radius(3.0)
+                                    .h(8.0)
+                                    .radius(4.0)
                                     .fill(t.control_track)
                                     .mt(6.0)
                                     .child(
                                         el().w_full()
-                                            .h(6.0)
-                                            .radius(3.0)
+                                            .h(8.0)
+                                            .radius(4.0)
                                             .fill(accent)
                                             .origin(0.0, 0.5)
                                             .w_frac(
@@ -577,7 +577,7 @@ fn build_left_results(
                             )
                             .child(
                                 text("采集完当前文件夹的全部视频时长后，自动开始比对并显示结果。")
-                                    .font(rune::TextStyle::new(11.0, 400.0))
+                                    .font(crate::theme::CAPTION)
                                     .color(crate::theme::muted(dark))
                                     .wrap()
                                     .mt(4.0),
@@ -647,7 +647,7 @@ fn build_left_results(
                         .gap(4.0)
                         .items_center()
                         .radius(radius::SM)
-                        .hover_fill(t.hover)
+                        .hover(t.hover)
                         .help("点击折叠或展开这一组")
                         .on_press(move |s: &mut AppState, _tx: &mut Tx| {
                             s.duplicate_toggle_group(index)
@@ -663,7 +663,7 @@ fn build_left_results(
                         )
                         .child(
                             text(title)
-                                .font(rune::TextStyle::new(11.0, 600.0))
+                                .font(crate::theme::CAPTION_STRONG)
                                 .color(t.text_secondary)
                                 .truncate()
                                 .grow(1.0),
@@ -671,7 +671,7 @@ fn build_left_results(
                 )
                 .child(
                     text(detail)
-                        .font(rune::TextStyle::new(10.0, 400.0))
+                        .font(crate::theme::MICRO)
                         .color(crate::theme::muted(dark))
                         .truncate(),
                 );
@@ -740,14 +740,14 @@ fn build_candidate_row(
     let mut thumb = col()
         .key(format!("dup-thumb-{id}"))
         .size(192.0, 108.0)
-        .radius(7.0)
-        .clip_rounded(7.0)
+        .radius(radius::SM)
+        .clip_rounded(radius::SM)
         .fill(crate::theme::tile(dark))
         .border(1.0, t.card_border)
         .center()
         .child(
             text(extension.clone())
-                .font(rune::TextStyle::new(15.0, 600.0))
+                .font(crate::theme::DIALOG_TITLE)
                 .color(crate::theme::muted(dark)),
         );
     if let Some(pixels) = s.thumbs.get(id) {
@@ -786,12 +786,12 @@ fn build_candidate_row(
             el().px(6.0)
                 .h(18.0)
                 .center()
-                .radius(5.0)
-                .fill(accent.alpha(0.16))
-                .border(1.0, accent)
+                .radius(4.0)
+                .fill(accent.alpha(0.14))
+                .border(1.0, accent.alpha(0.6))
                 .child(
                     text(if is_manual { "保留" } else { "建议保留" })
-                        .font(rune::TextStyle::new(9.0, 600.0))
+                        .font(crate::theme::MICRO_STRONG)
                         .color(t.text),
                 ),
         );
@@ -801,12 +801,12 @@ fn build_candidate_row(
             el().px(6.0)
                 .h(18.0)
                 .center()
-                .radius(5.0)
-                .fill(red.alpha(0.16))
-                .border(1.0, red)
+                .radius(4.0)
+                .fill(crate::theme::danger_bg(dark))
+                .border(1.0, crate::theme::danger_border(dark))
                 .child(
                     text("画面不同")
-                        .font(rune::TextStyle::new(9.0, 600.0))
+                        .font(crate::theme::MICRO_STRONG)
                         .color(red),
                 ),
         );
@@ -846,7 +846,7 @@ fn build_candidate_row(
         .child(
             text(candidate.record.file_name.clone())
                 .key(format!("dup-name-{id}"))
-                .font(rune::TextStyle::new(13.0, 500.0))
+                .font(crate::theme::BODY_MEDIUM)
                 .color(t.text)
                 .truncate()
                 .help(candidate.record.stored_path.clone()),
@@ -858,13 +858,13 @@ fn build_candidate_row(
                 format_rules::format_resolution(candidate.width, candidate.height),
                 format_rules::format_size(candidate.record.size_bytes)
             ))
-            .font(rune::TextStyle::new(11.0, 400.0))
+            .font(crate::theme::CAPTION)
             .color(t.text_secondary)
             .truncate(),
         )
         .child(
             text(detail.clone())
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .truncate()
                 .help(detail),
@@ -872,7 +872,7 @@ fn build_candidate_row(
     if !similarity_line.is_empty() {
         info = info.child(
             text(similarity_line.clone())
-                .font(rune::TextStyle::new(11.0, 400.0))
+                .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .truncate()
                 .help("与“建议保留”的缩略图画面比对结果；时长相同但画面不同时，默认不会勾选"),
@@ -891,9 +891,10 @@ fn build_candidate_row(
         .padding(7.0)
         .gap(0.0)
         .items_center()
-        .radius(7.0)
+        .radius(radius::MD)
         .fill(row_bg)
         .border(border_width, border_color)
+        .hover(t.hover)
         .cursor(Cursor::Pointer)
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             let mods = tx.mods();
@@ -990,7 +991,7 @@ fn build_preview_pane(
         .gap(8.0)
         .fill(t.card)
         .border(1.0, t.card_border)
-        .radius(8.0)
+        .radius(radius::MD)
         .clip_rounded(8.0)
         .focusable(true)
         .on_key(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
@@ -1056,7 +1057,7 @@ fn build_preview_pane(
                 .child(
                     text(title)
                         .key("preview-title")
-                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .font(crate::theme::CAPTION)
                         .color(crate::theme::muted(dark))
                         .truncate()
                         .grow(1.0)
@@ -1094,10 +1095,10 @@ fn build_preview_pane(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .radius(radius::SM)
-                .clip_rounded(radius::SM)
+                .radius(radius::MD)
+                .clip_rounded(radius::MD)
                 .border(1.0, t.card_border)
-                .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
+                .fill(Color::BLACK)
                 .native_view(slot)
         } else {
             col()
@@ -1109,8 +1110,8 @@ fn build_preview_pane(
                 .min_h(0.0)
                 .center()
                 .gap(6.0)
-                .radius(radius::SM)
-                .fill(crate::theme::rgba(0.04, 0.04, 0.05, 1.0))
+                .radius(radius::MD)
+                .fill(Color::BLACK)
                 .child(text("视频画面").font(type_::TITLE).color(Color::WHITE))
         });
     } else if let Some(pixels) = s.thumbs.get(id) {
@@ -1120,8 +1121,8 @@ fn build_preview_pane(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .radius(radius::SM)
-                .clip_rounded(radius::SM)
+                .radius(radius::MD)
+                .clip_rounded(radius::MD)
                 .fill(surface_fill)
                 .border(1.0, t.card_border)
                 .child(el().w_full().h_full().pixels_fit(pixels, SurfaceFit::Fit)),
@@ -1134,7 +1135,7 @@ fn build_preview_pane(
                 .grow(1.0)
                 .min_h(0.0)
                 .center()
-                .radius(radius::SM)
+                .radius(radius::MD)
                 .fill(surface_fill)
                 .border(1.0, t.card_border)
                 .child(
@@ -1259,13 +1260,13 @@ fn build_preview_pane(
         })
         .child(
             el().w_full()
-                .h(5.0)
-                .radius(2.5)
+                .h(6.0)
+                .radius(3.0)
                 .fill(t.control_track)
                 .child(
                     el().w_full()
-                        .h(5.0)
-                        .radius(2.5)
+                        .h(6.0)
+                        .radius(3.0)
                         .fill(accent)
                         .origin(0.0, 0.5)
                         .live_w_frac(&dup.preview.seek_live),
@@ -1345,10 +1346,10 @@ fn build_preview_pane(
             }
         })
         .child(
-            el().w(76.0).h(5.0).radius(2.5).fill(t.control_track).child(
+            el().w(76.0).h(6.0).radius(3.0).fill(t.control_track).child(
                 el().w_full()
-                    .h(5.0)
-                    .radius(2.5)
+                    .h(6.0)
+                    .radius(3.0)
                     .fill(accent)
                     .origin(0.0, 0.5)
                     .live_w_frac(&dup.preview.volume_live),
@@ -1356,7 +1357,7 @@ fn build_preview_pane(
         );
     let time_text = text("00:00 / 00:00")
         .key("time-text")
-        .font(rune::TextStyle::new(11.0, 500.0))
+        .font(crate::theme::CAPTION_MEDIUM)
         .color(t.text_secondary)
         .live_text(&dup.preview.time_live);
 
@@ -1384,7 +1385,7 @@ fn build_preview_pane(
             )
             .child(
                 text("Space 播放/暂停 · ↑/↓ 换行 · ←/→ ±5 秒 · Esc 关闭")
-                    .font(rune::TextStyle::new(10.0, 400.0))
+                    .font(crate::theme::MICRO)
                     .color(crate::theme::muted(dark))
                     .wrap(),
             ),
@@ -1498,7 +1499,7 @@ fn build_footer(
                 .child(
                     text(dup.selection_text())
                         .key("dup-selection-text")
-                        .font(rune::TextStyle::new(11.0, 500.0))
+                        .font(crate::theme::CAPTION_MEDIUM)
                         .color(t.text_secondary),
                 )
                 .child(select_all.ml(10.0))
