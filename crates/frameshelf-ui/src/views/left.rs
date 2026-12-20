@@ -94,107 +94,97 @@ fn build_folder_tree(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
             },
         );
 
-    // Header row: title + folder actions (legacy 资源库文件夹).
-    panel = panel.child(
-        row()
-            .w_full()
-            .items_center()
-            .gap(6.0)
-            .child(
-                components::section_heading("资源库文件夹", t)
-                    .grow(1.0)
-                    .help("F2 重命名文件夹 · Delete 删除文件夹 · 右键可置顶、重命名或删除"),
-            )
-            .child(
-                components::button(
-                    "folder-new",
-                    "新建文件夹",
-                    "新建文件夹",
-                    false,
-                    s.has_library() && !s.is_busy(),
-                    t,
-                    accent,
-                )
-                .h(24.0)
-                .px(7.0)
-                .help("在选中的文件夹（或资源库根目录）下新建子文件夹")
-                .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_new_folder_dialog()),
-            )
-            .child(
-                components::danger_button(
-                    "folder-delete",
-                    "删除文件夹",
-                    "删除文件夹",
-                    s.has_library() && !s.is_busy() && s.folder_tree.selected.is_library_folder(),
-                    t,
-                    crate::theme::danger(dark),
-                )
-                .h(24.0)
-                .px(7.0)
-                .help("删除选中的文件夹及其中的所有文件和子文件夹（Delete）")
-                .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_delete_folder_confirm()),
-            ),
-    );
-
+    // Header row: title + sort mode + folder actions (legacy 资源库文件夹).
+    let mut header = row()
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .child(
+            components::section_heading("资源库文件夹", t)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .help("F2 重命名文件夹 · Delete 删除文件夹 · 右键可置顶、重命名或删除"),
+        );
     if s.folder_tree.has_folders {
-        panel = panel.child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(6.0)
+        header = header.child(
+            el().key("folder-sort-combo")
+                .role("combobox")
+                .label("文件夹排序方式")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .h(24.0)
+                .px(6.0)
+                .center()
+                .radius(radius::SM)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
+                .help("顶层文件夹可按名称排序，或按「置顶」记录的手动顺序显示；子文件夹始终按名称排序")
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    let entries = vec![
+                        ("name".to_string(), "按名称排序".to_string()),
+                        ("manual".to_string(), "手动排序".to_string()),
+                    ];
+                    let selected = s.folder_tree.sort_mode.as_str();
+                    tx.popup_menu(
+                        PopupMenu::picker(entries, selected),
+                        "folder-sort-combo",
+                        |s: &mut AppState, picked, _| {
+                            let mode = match picked {
+                                Some("manual") => {
+                                    frameshelf_core::models::FolderSortMode::Manual
+                                }
+                                Some("name") => frameshelf_core::models::FolderSortMode::Name,
+                                _ => return,
+                            };
+                            s.set_folder_sort_mode(mode);
+                        },
+                    );
+                })
                 .child(
-                    text("排序")
-                        .font(type_::LABEL)
-                        .color(crate::theme::muted(dark)),
-                )
-                .child(
-                    el().key("folder-sort-combo")
-                        .role("combobox")
-                        .label("文件夹排序方式")
-                        .focusable(true)
-                        .cursor(Cursor::Pointer)
-                        .grow(1.0)
-                        .h(26.0)
-                        .px(8.0)
-                        .center()
-                        .radius(radius::SM)
-                        .fill(t.bg)
-                        .border(1.0, t.card_border)
-                        .help("顶层文件夹可按名称排序，或按「置顶」记录的手动顺序显示；子文件夹始终按名称排序")
-                        .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            let entries = vec![
-                                ("name".to_string(), "按名称排序".to_string()),
-                                ("manual".to_string(), "手动排序".to_string()),
-                            ];
-                            let selected = s.folder_tree.sort_mode.as_str();
-                            tx.popup_menu(
-                                PopupMenu::picker(entries, selected),
-                                "folder-sort-combo",
-                                |s: &mut AppState, picked, _| {
-                                    let mode = match picked {
-                                        Some("manual") => {
-                                            frameshelf_core::models::FolderSortMode::Manual
-                                        }
-                                        Some("name") => {
-                                            frameshelf_core::models::FolderSortMode::Name
-                                        }
-                                        _ => return,
-                                    };
-                                    s.set_folder_sort_mode(mode);
-                                },
-                            );
-                        })
-                        .child(
-                            text(match s.folder_tree.sort_mode {
-                                frameshelf_core::models::FolderSortMode::Name => "按名称排序",
-                                frameshelf_core::models::FolderSortMode::Manual => "手动排序",
-                            })
-                            .font(type_::LABEL)
-                            .color(t.text),
-                        ),
+                    text(format!(
+                        "{} ▾",
+                        match s.folder_tree.sort_mode {
+                            frameshelf_core::models::FolderSortMode::Name => "按名称排序",
+                            frameshelf_core::models::FolderSortMode::Manual => "手动排序",
+                        }
+                    ))
+                    .font(type_::LABEL)
+                    .color(t.text),
                 ),
         );
     }
+    header = header
+        .child(
+            components::button(
+                "folder-new",
+                "新建文件夹",
+                "新建",
+                false,
+                s.has_library() && !s.is_busy(),
+                t,
+                accent,
+            )
+            .h(24.0)
+            .px(6.0)
+            .help("新建文件夹：在选中的文件夹（或资源库根目录）下新建子文件夹")
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_new_folder_dialog()),
+        )
+        .child(
+            components::danger_button(
+                "folder-delete",
+                "删除文件夹",
+                "删除",
+                s.has_library() && !s.is_busy() && s.folder_tree.selected.is_library_folder(),
+                t,
+                crate::theme::danger(dark),
+            )
+            .h(24.0)
+            .px(6.0)
+            .help("删除文件夹：删除选中的文件夹及其中的所有文件和子文件夹（Delete）")
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_delete_folder_confirm()),
+        );
+    panel = panel.child(header);
 
     let mut list = col().key("folder-tree-list").w_full().gap(1.0);
     if s.has_library() {
