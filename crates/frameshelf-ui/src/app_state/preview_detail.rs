@@ -243,6 +243,7 @@ impl AppState {
         self.preview.marker_load_token = self.preview.marker_load_token.wrapping_add(1);
         self.preview.playback_rate = playback_rates::normalize(self.settings.playback_rate);
         self.preview.volume = 80;
+        self.preview.volume_live.snap(0.8);
         self.preview.is_muted = false;
 
         if item.record.kind == MediaKind::Image {
@@ -618,6 +619,62 @@ impl AppState {
         self.seek_preview_to(target);
     }
 
+    /// Update the visual seek position while the user drags the progress slider.
+    /// The player is only seeked once on release.
+    pub fn preview_drag_seek_to_fraction(&mut self, fraction: f32) {
+        self.preview.is_seeking = true;
+        if self.preview.duration_ms <= 0 {
+            return;
+        }
+        let fraction = fraction.clamp(0.0, 1.0);
+        let position = (f64::from(fraction) * self.preview.duration_ms as f64).round() as i64;
+        self.preview.position_ms = position;
+        self.preview.seek_live.set(fraction);
+        self.preview.sync_time_text();
+    }
+
+    pub fn preview_end_drag_seek(&mut self, cancelled: bool, original_ms: i64) {
+        if !self.preview.is_seeking {
+            return;
+        }
+        self.preview.is_seeking = false;
+        if cancelled {
+            let duration = self.preview.duration_ms.max(0);
+            let position = if duration > 0 {
+                original_ms.clamp(0, duration)
+            } else {
+                original_ms.max(0)
+            };
+            self.preview.position_ms = position;
+            self.preview.seek_live.snap(if duration > 0 {
+                position as f32 / duration as f32
+            } else {
+                0.0
+            });
+            self.preview.sync_time_text();
+        } else {
+            let position = self.preview.position_ms;
+            self.seek_preview_to(position);
+        }
+    }
+
+    /// Update volume while dragging the volume slider.
+    pub fn preview_drag_set_volume(&mut self, fraction: f32) {
+        let volume = (fraction.clamp(0.0, 1.0) * 100.0).round() as i32;
+        self.preview_set_volume(volume);
+    }
+
+    pub fn preview_restore_volume(&mut self, volume: i32, muted: bool) {
+        let volume = volume.clamp(0, 100);
+        self.preview.volume = volume;
+        self.preview.volume_live.snap(volume as f32 / 100.0);
+        self.preview.is_muted = muted;
+        if let Some(player) = &self.preview.player {
+            let _ = player.set_volume(volume);
+            let _ = player.set_mute(muted);
+        }
+    }
+
     pub fn preview_set_speed(&mut self, rate: f64) {
         let normalized = playback_rates::normalize(rate);
         self.preview.playback_rate = normalized;
@@ -646,6 +703,7 @@ impl AppState {
         let volume = volume.clamp(0, 100);
         let previous = self.preview.volume;
         self.preview.volume = volume;
+        self.preview.volume_live.set(volume as f32 / 100.0);
         if volume > previous && self.preview.is_muted {
             self.preview.is_muted = false;
         }

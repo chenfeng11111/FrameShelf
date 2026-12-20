@@ -500,6 +500,7 @@ pub struct PreviewState {
     pub offset: Live<[f32; 2]>,
     pub seek_live: Live<f32>,
     pub time_live: LiveText,
+    pub volume_live: Live<f32>,
 }
 
 impl PreviewState {
@@ -539,6 +540,7 @@ impl PreviewState {
             offset: Live::new([0.0, 0.0]),
             seek_live: Live::new(0.0),
             time_live: LiveText::new("00:00 / 00:00"),
+            volume_live: Live::new(0.8),
         }
     }
 

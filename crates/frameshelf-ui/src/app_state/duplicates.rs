@@ -992,6 +992,68 @@ impl AppState {
         }
     }
 
+    pub fn duplicate_preview_drag_seek_to_fraction(&mut self, fraction: f32) {
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
+        dup.preview.is_seeking = true;
+        if dup.preview.duration_ms <= 0 {
+            return;
+        }
+        let fraction = fraction.clamp(0.0, 1.0);
+        let position = (f64::from(fraction) * dup.preview.duration_ms as f64).round() as i64;
+        dup.preview.position_ms = position;
+        dup.preview.seek_live.set(fraction);
+        dup.preview.sync_time_text();
+    }
+
+    pub fn duplicate_preview_end_drag_seek(&mut self, cancelled: bool, original_ms: i64) {
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
+        if !dup.preview.is_seeking {
+            return;
+        }
+        dup.preview.is_seeking = false;
+        let duration = dup.preview.duration_ms.max(0);
+        if cancelled {
+            let position = if duration > 0 {
+                original_ms.clamp(0, duration)
+            } else {
+                original_ms.max(0)
+            };
+            dup.preview.position_ms = position;
+            dup.preview.seek_live.snap(if duration > 0 {
+                position as f32 / duration as f32
+            } else {
+                0.0
+            });
+            dup.preview.sync_time_text();
+        } else {
+            let position = dup.preview.position_ms;
+            self.duplicate_preview_seek_to(position);
+        }
+    }
+
+    pub fn duplicate_preview_drag_set_volume(&mut self, fraction: f32) {
+        let volume = (fraction.clamp(0.0, 1.0) * 100.0).round() as i32;
+        self.duplicate_preview_set_volume(volume);
+    }
+
+    pub fn duplicate_preview_restore_volume(&mut self, volume: i32, muted: bool) {
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
+        let volume = volume.clamp(0, 100);
+        dup.preview.volume = volume;
+        dup.preview.volume_live.snap(volume as f32 / 100.0);
+        dup.preview.is_muted = muted;
+        if let Some(player) = &dup.preview.player {
+            let _ = player.set_volume(volume);
+            let _ = player.set_mute(muted);
+        }
+    }
+
     pub fn duplicate_preview_set_speed(&mut self, rate: f64) {
         let normalized = frameshelf_core::rules::playback_rates::normalize(rate);
         self.settings.playback_rate = normalized;
@@ -1013,6 +1075,7 @@ impl AppState {
         let volume = volume.clamp(0, 100);
         let previous = dup.preview.volume;
         dup.preview.volume = volume;
+        dup.preview.volume_live.set(volume as f32 / 100.0);
         if volume > previous && dup.preview.is_muted {
             dup.preview.is_muted = false;
         }

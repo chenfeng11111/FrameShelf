@@ -1400,6 +1400,45 @@ fn video_preview_state_machine_speed_volume_and_markers() {
     assert_eq!(rt.state.preview.volume, volume + 5);
     key(&mut rt, Key::Down);
     assert_eq!(rt.state.preview.volume, volume);
+
+    // Drag the seek slider: visual position follows the pointer and commits on release.
+    let seek_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("seek-slider"))
+        .map(|e| e.rect)
+        .expect("seek slider");
+    let seek_y = seek_rect[1] + seek_rect[3] * 0.5;
+    rt.pointer_down(seek_rect[0] + seek_rect[2] * 0.2, seek_y);
+    rt.frame(DT);
+    rt.pointer_move(seek_rect[0] + seek_rect[2] * 0.6, seek_y);
+    rt.frame(DT);
+    assert!(
+        (rt.state.preview.position_ms - 3_000).abs() <= 100,
+        "dragging seek slider position={}",
+        rt.state.preview.position_ms
+    );
+    rt.pointer_up(seek_rect[0] + seek_rect[2] * 0.6, seek_y);
+    rt.frame(DT);
+    assert!((rt.state.preview.position_ms - 3_000).abs() <= 100);
+
+    // Drag the volume slider horizontally.
+    let volume_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("volume-slider"))
+        .map(|e| e.rect)
+        .expect("volume slider");
+    let volume_y = volume_rect[1] + volume_rect[3] * 0.5;
+    rt.pointer_down(volume_rect[0] + volume_rect[2] * 0.25, volume_y);
+    rt.frame(DT);
+    rt.pointer_move(volume_rect[0] + volume_rect[2] * 0.5, volume_y);
+    rt.frame(DT);
+    assert_eq!(rt.state.preview.volume, 50);
+    rt.pointer_up(volume_rect[0] + volume_rect[2] * 0.5, volume_y);
+    rt.frame(DT);
+    assert_eq!(rt.state.preview.volume, 50);
+
     rt.state.seek_preview_to(2_000);
     rt.frame(0.0);
 

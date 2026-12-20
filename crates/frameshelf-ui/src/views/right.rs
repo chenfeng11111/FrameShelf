@@ -425,6 +425,38 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color, dark: bool) ->
         .on_step(|s: &mut AppState, delta: i32, _tx: &mut Tx| {
             s.preview_seek_relative(i64::from(delta) * 500);
         })
+        .on_drag(|s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+            let fraction = if d.w > 0.0 {
+                (d.x / d.w).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            match d.phase {
+                Phase::Down => {
+                    if s.preview.duration_ms <= 0 {
+                        return;
+                    }
+                    d.data = s.preview.position_ms as f32;
+                    s.preview_drag_seek_to_fraction(fraction);
+                    tx.live_only();
+                }
+                Phase::Move => {
+                    if !s.preview.is_seeking || s.preview.duration_ms <= 0 {
+                        return;
+                    }
+                    s.preview_drag_seek_to_fraction(fraction);
+                    tx.live_only();
+                }
+                Phase::Up => {
+                    if !s.preview.is_seeking {
+                        return;
+                    }
+                    let original = d.data.round() as i64;
+                    s.preview_end_drag_seek(d.cancelled(), original);
+                    tx.live_only();
+                }
+            }
+        })
         .child(
             el().w_full()
                 .h(5.0)
@@ -477,12 +509,53 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color, dark: bool) ->
         .range_step(5.0)
         .help("音量（播放时 ↑ / ↓ 调节）")
         .on_step(|s: &mut AppState, delta: i32, _tx: &mut Tx| s.preview_adjust_volume(delta * 5))
+        .on_drag(|s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+            let fraction = if d.w > 0.0 {
+                (d.x / d.w).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            match d.phase {
+                Phase::Down => {
+                    d.data = s.preview.volume as f32;
+                    d.set_data_xy([if s.preview.is_muted { 1.0 } else { 0.0 }, 0.0]);
+                    let muted_before = s.preview.is_muted;
+                    s.preview_drag_set_volume(fraction);
+                    if muted_before == s.preview.is_muted {
+                        tx.live_only();
+                    }
+                }
+                Phase::Move => {
+                    let muted_before = s.preview.is_muted;
+                    s.preview_drag_set_volume(fraction);
+                    if muted_before == s.preview.is_muted {
+                        tx.live_only();
+                    }
+                }
+                Phase::Up => {
+                    if d.cancelled() {
+                        let original = d.data.round() as i32;
+                        let muted = d.data_xy()[0] > 0.5;
+                        s.preview_restore_volume(original, muted);
+                        tx.live_only();
+                    } else {
+                        let muted_before = s.preview.is_muted;
+                        s.preview_drag_set_volume(fraction);
+                        if muted_before == s.preview.is_muted {
+                            tx.live_only();
+                        }
+                    }
+                }
+            }
+        })
         .child(
             el().w(76.0).h(5.0).radius(2.5).fill(t.control_track).child(
-                el().w(76.0 * s.preview.volume as f32 / 100.0)
+                el().w_full()
                     .h(5.0)
                     .radius(2.5)
-                    .fill(accent),
+                    .fill(accent)
+                    .origin(0.0, 0.5)
+                    .live_w_frac(&s.preview.volume_live),
             ),
         );
 

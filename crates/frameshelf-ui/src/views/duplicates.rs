@@ -1204,6 +1204,48 @@ fn build_preview_pane(
         .on_step(|s: &mut AppState, delta: i32, _tx: &mut Tx| {
             s.duplicate_preview_seek_relative(i64::from(delta) * 500);
         })
+        .on_drag(|s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+            let fraction = if d.w > 0.0 {
+                (d.x / d.w).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let duration = s
+                .duplicate
+                .as_ref()
+                .map(|dup| dup.preview.duration_ms)
+                .unwrap_or(0);
+            match d.phase {
+                Phase::Down => {
+                    if duration <= 0 {
+                        return;
+                    }
+                    d.data = s
+                        .duplicate
+                        .as_ref()
+                        .map(|dup| dup.preview.position_ms as f32)
+                        .unwrap_or(0.0);
+                    s.duplicate_preview_drag_seek_to_fraction(fraction);
+                    tx.live_only();
+                }
+                Phase::Move => {
+                    let seeking = s
+                        .duplicate
+                        .as_ref()
+                        .is_some_and(|dup| dup.preview.is_seeking);
+                    if !seeking || duration <= 0 {
+                        return;
+                    }
+                    s.duplicate_preview_drag_seek_to_fraction(fraction);
+                    tx.live_only();
+                }
+                Phase::Up => {
+                    let original = d.data.round() as i64;
+                    s.duplicate_preview_end_drag_seek(d.cancelled(), original);
+                    tx.live_only();
+                }
+            }
+        })
         .child(
             el().w_full()
                 .h(5.0)
@@ -1243,12 +1285,62 @@ fn build_preview_pane(
         .on_step(|s: &mut AppState, delta: i32, _tx: &mut Tx| {
             s.duplicate_preview_adjust_volume(delta * 5)
         })
+        .on_drag(|s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+            let fraction = if d.w > 0.0 {
+                (d.x / d.w).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            match d.phase {
+                Phase::Down => {
+                    let (volume, muted) = s
+                        .duplicate
+                        .as_ref()
+                        .map(|dup| (dup.preview.volume, dup.preview.is_muted))
+                        .unwrap_or((80, false));
+                    d.data = volume as f32;
+                    d.set_data_xy([if muted { 1.0 } else { 0.0 }, 0.0]);
+                    s.duplicate_preview_drag_set_volume(fraction);
+                    let muted_after = s.duplicate.as_ref().is_some_and(|dup| dup.preview.is_muted);
+                    if muted_after == muted {
+                        tx.live_only();
+                    }
+                }
+                Phase::Move => {
+                    let muted_before = s.duplicate.as_ref().is_some_and(|dup| dup.preview.is_muted);
+                    s.duplicate_preview_drag_set_volume(fraction);
+                    let muted_after = s.duplicate.as_ref().is_some_and(|dup| dup.preview.is_muted);
+                    if muted_after == muted_before {
+                        tx.live_only();
+                    }
+                }
+                Phase::Up => {
+                    if d.cancelled() {
+                        let original = d.data.round() as i32;
+                        let muted = d.data_xy()[0] > 0.5;
+                        s.duplicate_preview_restore_volume(original, muted);
+                        tx.live_only();
+                    } else {
+                        let muted_before =
+                            s.duplicate.as_ref().is_some_and(|dup| dup.preview.is_muted);
+                        s.duplicate_preview_drag_set_volume(fraction);
+                        let muted_after =
+                            s.duplicate.as_ref().is_some_and(|dup| dup.preview.is_muted);
+                        if muted_after == muted_before {
+                            tx.live_only();
+                        }
+                    }
+                }
+            }
+        })
         .child(
             el().w(76.0).h(5.0).radius(2.5).fill(t.control_track).child(
-                el().w(76.0 * dup.preview.volume as f32 / 100.0)
+                el().w_full()
                     .h(5.0)
                     .radius(2.5)
-                    .fill(accent),
+                    .fill(accent)
+                    .origin(0.0, 0.5)
+                    .live_w_frac(&dup.preview.volume_live),
             ),
         );
     let time_text = text("00:00 / 00:00")
