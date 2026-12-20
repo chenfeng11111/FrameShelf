@@ -79,8 +79,9 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 
 预编译 libmpv 对应的 mpv / FFmpeg 源码、构建脚本（`mpv-winbuild-cmake`）、固定版本记录
 （`third_party/versions.lock`）、静态依赖清单与许可证文本由 `scripts/package-sources.ps1`
-归档到 `dist/sources/`，与随包的 `libmpv-2.dll` 一一对应。发布 `dist/FrameShelf/` 时须同时
-提供 `dist/sources/`（或等效的书面源码提供方式）；静态链接的其他依赖按
+归档到 `dist/sources/`，与随包的 `libmpv-2.dll` 一一对应；`scripts/build.ps1` 每次构建前
+刷新该源码包并将其包含在便携目录的 `dist/FrameShelf/sources/` 中（`sources/SHA256SUMS`
+记录全部文件哈希），发布 `dist/FrameShelf/` 即自带对应源码。静态链接的其他依赖按
 `third_party/libmpv-dependencies.md` 提供对应源码（固定版本可从表列源码地址获取，未固定
 版本以上游仓库构建日期前后的版本为准；维护者已确认（2026-12-20）接受不逐项固定/归档
 静态依赖源码的现状，残余风险由维护者确认接受）。

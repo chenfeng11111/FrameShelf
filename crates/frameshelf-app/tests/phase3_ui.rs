@@ -553,7 +553,7 @@ fn about_dialog_shows_version_license_and_third_party_links() {
         "https://github.com/mpv-player/mpv",
         "https://github.com/FFmpeg/FFmpeg",
         "THIRD_PARTY_NOTICES.md",
-        "dist/sources/",
+        "sources/",
     ] {
         assert!(
             body.contains(needle),

@@ -10,7 +10,8 @@
       3. licenses/ contains the required mpv / FFmpeg / Rune license texts.
       4. If target/libmpv/libmpv-2.dll exists, its SHA-256 matches third_party/versions.lock.
       5. If dist/FrameShelf/ exists, checks frameshelf.exe, libmpv-2.dll (hash),
-         MediaInfo native DLL and copied license / notice files.
+         MediaInfo native DLL, copied license / notice files and the embedded
+         sources/ bundle (mpv / FFmpeg / mpv-winbuild-cmake archives + manifest).
 
     Missing MediaInfo DLL / partial package is reported as a warning when
     -AllowIncomplete is passed (CI smoke), otherwise it is an error.
@@ -320,6 +321,46 @@ try {
                 Write-WarnLine 'dist/sources/ source bundle not present (allowed by -AllowIncomplete).'
             } else {
                 Add-Error 'dist/sources/ source bundle is missing (run scripts/package-sources.ps1).'
+            }
+        }
+
+        $packageSourcesDir = Join-Path $DistDir 'sources'
+        if (-not (Test-Path -LiteralPath $packageSourcesDir -PathType Container)) {
+            if ($AllowIncomplete) {
+                Write-WarnLine 'Package sources/ bundle not present (allowed by -AllowIncomplete).'
+            } else {
+                Add-Error 'Package sources/ bundle is missing (run scripts/build.ps1).'
+            }
+        } else {
+            foreach ($sourceRel in @('README.md', 'SHA256SUMS', 'versions.lock', 'fetch-libmpv.ps1', 'libmpv-dependencies.md', 'THIRD_PARTY_NOTICES.md')) {
+                Require-File (Join-Path $packageSourcesDir $sourceRel) "Package sources/$sourceRel" | Out-Null
+            }
+            if ($null -ne $lock) {
+                foreach ($source in @($lock.sources)) {
+                    $archiveName = [string]$source.archive
+                    Require-File (Join-Path $packageSourcesDir $archiveName) "Package source archive $archiveName" | Out-Null
+                }
+            }
+            $packageSourcesManifest = Join-Path $packageSourcesDir 'SHA256SUMS'
+            if (Test-Path -LiteralPath $packageSourcesManifest -PathType Leaf) {
+                $bad = 0
+                $entries = 0
+                foreach ($line in (Get-Content -LiteralPath $packageSourcesManifest -Encoding UTF8)) {
+                    if ($line -notmatch '^([0-9a-fA-F]{64})  (.+)$') { continue }
+                    $entries++
+                    $expected = $Matches[1].ToLowerInvariant()
+                    $rel = $Matches[2]
+                    $full = Join-Path $packageSourcesDir ($rel.Replace('/', '\'))
+                    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { $bad++; continue }
+                    if ((Get-Sha256Lower $full) -ne $expected) { $bad++ }
+                }
+                if ($entries -eq 0) {
+                    Add-Error 'Package sources/SHA256SUMS has no entries.'
+                } elseif ($bad -gt 0) {
+                    Add-Error "Package sources/SHA256SUMS verification failed ($bad problem(s))."
+                } else {
+                    Write-Info "Package sources/ bundle verified ($entries manifest entries)"
+                }
             }
         }
     }

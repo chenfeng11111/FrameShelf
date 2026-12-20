@@ -119,26 +119,36 @@ if (-not $VerifyOnly -and $null -eq $curl) {
     Stop-WithError "curl.exe not found in PATH; cannot download source archives."
 }
 
-if (-not (Test-Path -LiteralPath $OutputDir)) {
-    if ($VerifyOnly) {
+if ($VerifyOnly) {
+    if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
         Stop-WithError "Output directory does not exist: $OutputDir (run scripts/package-sources.ps1 first)"
     }
-    New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-} elseif (-not $VerifyOnly) {
-    # Only replace a directory that is empty or looks like a previous bundle.
-    $existing = @(Get-ChildItem -LiteralPath $OutputDir -Force)
-    if ($existing.Count -gt 0 -and -not (Test-Path -LiteralPath (Join-Path $OutputDir 'SHA256SUMS'))) {
-        Stop-WithError "$OutputDir is not empty and has no SHA256SUMS; refusing to overwrite it. Pass -OutputDir to use another directory."
+    $WorkDir = $OutputDir
+} else {
+    # Assemble into a sibling staging directory and replace OutputDir atomically
+    # only after every archive and companion file has been written.
+    if (Test-Path -LiteralPath $OutputDir) {
+        $existing = @(Get-ChildItem -LiteralPath $OutputDir -Force)
+        if ($existing.Count -gt 0 -and -not (Test-Path -LiteralPath (Join-Path $OutputDir 'SHA256SUMS'))) {
+            Stop-WithError "$OutputDir is not empty and has no SHA256SUMS; refusing to overwrite it. Pass -OutputDir to use another directory."
+        }
     }
-    Remove-Item -LiteralPath $OutputDir -Recurse -Force
-    New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+    $parentDir = Split-Path -Parent $OutputDir
+    if (-not [string]::IsNullOrWhiteSpace($parentDir) -and -not (Test-Path -LiteralPath $parentDir)) {
+        New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
+    }
+    $runId = [Guid]::NewGuid().ToString('N')
+    $StageDir = "$OutputDir.staging-$runId"
+    $BackupDir = "$OutputDir.backup-$runId"
+    New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+    $WorkDir = $StageDir
 }
 
 function Get-VerifiedSourceArchive {
     param([Parameter(Mandatory = $true)]$Source)
     $name = [string]$Source.archive
     $expected = ([string]$Source.sha256).ToLowerInvariant()
-    $dest = Join-Path $OutputDir $name
+    $dest = Join-Path $WorkDir $name
 
     if (Test-Path -LiteralPath $dest) {
         $existingHash = Get-Sha256Lower $dest
@@ -153,6 +163,20 @@ function Get-VerifiedSourceArchive {
         Remove-Item -LiteralPath $dest -Force
     } elseif ($VerifyOnly) {
         Stop-WithError "Missing archive $dest"
+    }
+
+    # Reuse verified archives from the previous output bundle (offline refresh).
+    if (-not $VerifyOnly) {
+        $previous = Join-Path $OutputDir $name
+        if (Test-Path -LiteralPath $previous) {
+            $previousHash = Get-Sha256Lower $previous
+            if ($previousHash -eq $expected) {
+                Copy-Item -LiteralPath $previous -Destination $dest -Force
+                Write-Info "$name reused from existing bundle and verified (SHA-256 $previousHash)"
+                return
+            }
+            Write-Info "Ignoring existing $previous (hash mismatch: $previousHash)"
+        }
     }
 
     # Use a verified pre-fetched cache if available.
@@ -229,7 +253,7 @@ if (-not $VerifyOnly) {
         if (-not (Test-Path -LiteralPath $item.Src)) {
             Stop-WithError "Required file missing: $($item.Src)"
         }
-        Copy-Item -LiteralPath $item.Src -Destination (Join-Path $OutputDir $item.Dst) -Force
+        Copy-Item -LiteralPath $item.Src -Destination (Join-Path $WorkDir $item.Dst) -Force
         Write-Info "Copied $($item.Dst)"
     }
 
@@ -237,7 +261,7 @@ if (-not $VerifyOnly) {
     if (-not (Test-Path -LiteralPath $licensesSrc)) {
         Stop-WithError "licenses/ directory is missing from repository root"
     }
-    $licensesDst = Join-Path $OutputDir 'licenses'
+    $licensesDst = Join-Path $WorkDir 'licenses'
     Copy-Item -LiteralPath $licensesSrc -Destination $licensesDst -Recurse -Force
     Get-ChildItem -LiteralPath $licensesDst -Recurse -File -Filter '.gitkeep' -ErrorAction SilentlyContinue | Remove-Item -Force
     Write-Info "Copied licenses/"
@@ -279,19 +303,36 @@ if (-not $VerifyOnly) {
         'SHA256SUMS lists SHA-256 hashes for every file in this directory except itself.',
         ''
     )
-    Write-Utf8NoBom (Join-Path $OutputDir 'README.md') ($readmeLines -join "`n")
+    Write-Utf8NoBom (Join-Path $WorkDir 'README.md') ($readmeLines -join "`n")
 
     # Build SHA256SUMS manifest over the finished directory.
-    $manifestPath = Join-Path $OutputDir 'SHA256SUMS'
-    $files = @(Get-ChildItem -LiteralPath $OutputDir -Recurse -File | Where-Object { $_.FullName -ne $manifestPath } | Sort-Object FullName)
+    $manifestPath = Join-Path $WorkDir 'SHA256SUMS'
+    $files = @(Get-ChildItem -LiteralPath $WorkDir -Recurse -File | Where-Object { $_.FullName -ne $manifestPath } | Sort-Object FullName)
     $manifestLines = New-Object System.Collections.Generic.List[string]
     foreach ($file in $files) {
-        $rel = $file.FullName.Substring($OutputDir.Length).TrimStart('\').Replace('\', '/')
+        $rel = $file.FullName.Substring($WorkDir.Length).TrimStart('\').Replace('\', '/')
         $hash = Get-Sha256Lower $file.FullName
         $manifestLines.Add("$hash  $rel")
     }
     Write-Utf8NoBom $manifestPath ((@($manifestLines) -join "`n") + "`n")
     Write-Info "Wrote SHA256SUMS ($($manifestLines.Count) files)"
+
+    # Atomic replacement of the previous bundle (same volume: two directory moves).
+    $hadExisting = Test-Path -LiteralPath $OutputDir
+    if ($hadExisting) {
+        [System.IO.Directory]::Move($OutputDir, $BackupDir)
+    }
+    try {
+        [System.IO.Directory]::Move($StageDir, $OutputDir)
+    } catch {
+        if ($hadExisting -and -not (Test-Path -LiteralPath $OutputDir) -and (Test-Path -LiteralPath $BackupDir)) {
+            [System.IO.Directory]::Move($BackupDir, $OutputDir)
+        }
+        throw
+    }
+    if ($hadExisting) {
+        Remove-Item -LiteralPath $BackupDir -Recurse -Force
+    }
     Write-Info "Source bundle ready at $OutputDir"
 } else {
     # VerifyOnly: required companion files and manifest.

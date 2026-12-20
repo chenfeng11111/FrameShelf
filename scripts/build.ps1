@@ -1,16 +1,19 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Build frameshelf-app in release mode and assemble dist/FrameShelf/.
+    Build frameshelf-app in release mode and atomically assemble dist/FrameShelf/.
 
 .DESCRIPTION
     Steps:
       1. cargo build --release -p frameshelf-app
-      2. Copy the executable into dist/FrameShelf/
-      3. Copy every DLL found under target/libmpv/ (including libmpv-2.dll)
-      4. Copy any MediaInfo native DLL found under target/mediainfo/ or
-         target/native/ (or -MediaInfoDir)
-      5. Copy LICENSE, licenses/, THIRD_PARTY_NOTICES.md
+      2. Refresh dist/sources/ (scripts/package-sources.ps1) and stage it under sources/
+      3. Stage the executable and every DLL found under target/libmpv/
+      4. Stage any MediaInfo native DLL found under target/mediainfo/ or
+         target/native/ (or -MediaInfoDir) together with its sibling runtime DLLs
+      5. Stage LICENSE, licenses/, THIRD_PARTY_NOTICES.md and version information
+      6. Replace dist/FrameShelf/ atomically only after the staged package is complete
+         (unless -AllowIncomplete is passed, an incomplete build leaves any existing
+         dist/FrameShelf/ untouched and exits with code 2)
 
     Missing native artifacts (libmpv-2.dll, MediaInfo DLL) are reported with
     explicit [WARN] lines. By default the script exits with code 2 when the
@@ -52,6 +55,9 @@ function Get-Sha256Lower([string]$Path) {
 }
 
 Push-Location $RepoRoot
+$stageDir = $null
+$backupDir = $null
+$swapped = $false
 try {
     # -----------------------------------------------------------------------
     # 1. cargo build
@@ -72,21 +78,38 @@ try {
     }
 
     # -----------------------------------------------------------------------
-    # 2. Prepare dist/FrameShelf
+    # 1b. Refresh the corresponding source bundle (GPL source provision)
+    # -----------------------------------------------------------------------
+    $sourcesScript = Join-Path $RepoRoot 'scripts\package-sources.ps1'
+    if (-not (Test-Path -LiteralPath $sourcesScript -PathType Leaf)) {
+        Stop-WithError "Missing source bundle script: $sourcesScript"
+    }
+    $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path -LiteralPath $windowsPowerShell -PathType Leaf)) {
+        $windowsPowerShell = 'powershell.exe'
+    }
+    Write-Info "Refreshing dist/sources/ via scripts/package-sources.ps1"
+    & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $sourcesScript
+    if ($LASTEXITCODE -ne 0) {
+        Stop-WithError "scripts/package-sources.ps1 failed with exit code $LASTEXITCODE" $LASTEXITCODE
+    }
+
+    # -----------------------------------------------------------------------
+    # 2. Prepare staging directory (dist/FrameShelf is replaced atomically at the end)
     # -----------------------------------------------------------------------
     $distRoot = Join-Path $RepoRoot 'dist'
-    $outDir = Join-Path $distRoot 'FrameShelf'
-    if (Test-Path -LiteralPath $outDir) {
-        Remove-Item -LiteralPath $outDir -Recurse -Force
-    }
-    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+    $finalDir = Join-Path $distRoot 'FrameShelf'
+    $runId = [Guid]::NewGuid().ToString('N')
+    $stageDir = Join-Path $distRoot ".FrameShelf.staging-$runId"
+    $backupDir = Join-Path $distRoot ".FrameShelf.backup-$runId"
+    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+    $outDir = $stageDir
 
     $missing = New-Object System.Collections.Generic.List[string]
-    $copied = New-Object System.Collections.Generic.List[string]
 
     Copy-Item -LiteralPath $exePath -Destination (Join-Path $outDir 'frameshelf.exe') -Force
-    $copied.Add('frameshelf.exe')
-    Write-Info "Copied executable frameshelf.exe"
+    $exeInfo = (Get-Item -LiteralPath (Join-Path $outDir 'frameshelf.exe')).VersionInfo
+    Write-Info "Copied executable frameshelf.exe ($($exeInfo.ProductName) $($exeInfo.FileVersion))"
 
     # -----------------------------------------------------------------------
     # 3. Native DLLs from target/libmpv/
@@ -101,7 +124,6 @@ try {
             $parent = Split-Path -Parent $dest
             if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
             Copy-Item -LiteralPath $dll.FullName -Destination $dest -Force
-            $copied.Add($rel.Replace('\', '/'))
             $copiedLibmpvDlls++
         }
         Write-Info "Copied $copiedLibmpvDlls native DLL(s) from target/libmpv/"
@@ -146,7 +168,6 @@ try {
             if ($seenCopiedName.ContainsKey($key)) { continue }
             $seenCopiedName[$key] = $true
             Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $outDir $dll.Name) -Force
-            $copied.Add($dll.Name)
             if ($dll.Name -match 'mediainfo') {
                 $copiedMediaInfo = $true
                 Write-Info "Copied MediaInfo native library $($dll.Name) from $dir"
@@ -168,7 +189,6 @@ try {
     $licenseSource = Join-Path $RepoRoot 'LICENSE'
     if (Test-Path -LiteralPath $licenseSource) {
         Copy-Item -LiteralPath $licenseSource -Destination (Join-Path $outDir 'LICENSE') -Force
-        $copied.Add('LICENSE')
         Write-Info "Copied LICENSE"
     } else {
         $missing.Add('LICENSE')
@@ -181,9 +201,6 @@ try {
         Copy-Item -LiteralPath $licensesDir -Destination $destLic -Recurse -Force
         Get-ChildItem -LiteralPath $destLic -Recurse -File -Filter '.gitkeep' -ErrorAction SilentlyContinue | Remove-Item -Force
         $licenseFiles = @(Get-ChildItem -LiteralPath $destLic -Recurse -File)
-        foreach ($f in $licenseFiles) {
-            $copied.Add(('licenses/' + $f.FullName.Substring($destLic.Length).TrimStart('\').Replace('\', '/')))
-        }
         Write-Info "Copied licenses/ ($($licenseFiles.Count) file(s))"
     } else {
         $missing.Add('licenses/')
@@ -193,7 +210,6 @@ try {
     $notices = Join-Path $RepoRoot 'THIRD_PARTY_NOTICES.md'
     if (Test-Path -LiteralPath $notices) {
         Copy-Item -LiteralPath $notices -Destination (Join-Path $outDir 'THIRD_PARTY_NOTICES.md') -Force
-        $copied.Add('THIRD_PARTY_NOTICES.md')
         Write-Info "Copied THIRD_PARTY_NOTICES.md"
     } else {
         $missing.Add('THIRD_PARTY_NOTICES.md')
@@ -201,31 +217,77 @@ try {
     }
 
     # -----------------------------------------------------------------------
+    # 5b. Corresponding source bundle (mpv / FFmpeg / mpv-winbuild-cmake + licenses)
+    # -----------------------------------------------------------------------
+    $sourcesDir = Join-Path $RepoRoot 'dist\sources'
+    if (Test-Path -LiteralPath $sourcesDir -PathType Container) {
+        $destSources = Join-Path $outDir 'sources'
+        Copy-Item -LiteralPath $sourcesDir -Destination $destSources -Recurse -Force
+        $sourceFiles = @(Get-ChildItem -LiteralPath $destSources -Recurse -File)
+        Write-Info "Copied sources/ ($($sourceFiles.Count) file(s))"
+        if (-not (Test-Path -LiteralPath (Join-Path $destSources 'SHA256SUMS'))) {
+            $missing.Add('sources/SHA256SUMS')
+            Write-Warn "sources/SHA256SUMS is missing from the staged package."
+        }
+    } else {
+        $missing.Add('sources/ corresponding source bundle')
+        Write-Warn "dist/sources/ is missing; run scripts/package-sources.ps1 first."
+    }
+
+    # -----------------------------------------------------------------------
     # 6. Summary
     # -----------------------------------------------------------------------
     Write-Host ""
-    Write-Info "Assembled files in ${outDir}:"
+    Write-Info "Assembled files (staged for dist/FrameShelf):"
     $allFiles = @(Get-ChildItem -LiteralPath $outDir -Recurse -File | Sort-Object FullName)
     foreach ($file in $allFiles) {
         $rel = $file.FullName.Substring($outDir.Length).TrimStart('\').Replace('\', '/')
         $hash = Get-Sha256Lower $file.FullName
-        Write-Host ("  {0,-48} {1,10} bytes  sha256:{2}" -f $rel, $file.Length, $hash)
+        Write-Host ("  {0,-58} {1,10} bytes  sha256:{2}" -f $rel, $file.Length, $hash)
     }
 
     if ($missing.Count -gt 0) {
         Write-Host ""
-        Write-Warn "Release assembly is INCOMPLETE. Missing native/notice artifacts ($($missing.Count)):"
+        Write-Warn "Release assembly is INCOMPLETE. Missing native/notice/source artifacts ($($missing.Count)):"
         foreach ($item in $missing) { Write-Warn "  - $item" }
-        if ($AllowIncomplete) {
-            Write-Warn "-AllowIncomplete specified: exiting 0 although dist/FrameShelf/ is not a complete release."
-            exit 0
+        if (-not $AllowIncomplete) {
+            Write-Host "[build][INCOMPLETE] dist/FrameShelf/ was NOT replaced (staging discarded, exit code 2)." -ForegroundColor Red
+            exit 2
         }
-        Write-Host "[build][INCOMPLETE] dist/FrameShelf/ was assembled but is NOT a complete release (exit code 2)." -ForegroundColor Red
-        exit 2
+        Write-Warn "-AllowIncomplete specified: replacing dist/FrameShelf/ with incomplete package and exiting 0."
     }
 
-    Write-Info "Package complete: $outDir"
+    # -----------------------------------------------------------------------
+    # 7. Atomically swap staging into dist/FrameShelf
+    # -----------------------------------------------------------------------
+    $hadExisting = Test-Path -LiteralPath $finalDir
+    if ($hadExisting) {
+        [System.IO.Directory]::Move($finalDir, $backupDir)
+    }
+    try {
+        [System.IO.Directory]::Move($stageDir, $finalDir)
+    } catch {
+        if ($hadExisting -and -not (Test-Path -LiteralPath $finalDir) -and (Test-Path -LiteralPath $backupDir)) {
+            [System.IO.Directory]::Move($backupDir, $finalDir)
+        }
+        throw
+    }
+    $swapped = $true
+    $stageDir = $null
+    if ($hadExisting) {
+        try {
+            Remove-Item -LiteralPath $backupDir -Recurse -Force
+            $backupDir = $null
+        } catch {
+            Write-Warn "Old package backup could not be removed: $backupDir ($($_.Exception.Message))"
+        }
+    }
+
+    Write-Info "Package complete: $finalDir"
     exit 0
 } finally {
+    if ($null -ne $stageDir -and (Test-Path -LiteralPath $stageDir)) {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }

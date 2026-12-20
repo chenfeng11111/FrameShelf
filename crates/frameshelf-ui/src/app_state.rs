@@ -1354,7 +1354,7 @@ pub fn about_text() -> String {
 · rusqlite / SQLite（MIT / Public Domain） https://github.com/rusqlite/rusqlite\n\
 · windows-rs（MIT OR Apache-2.0） https://github.com/microsoft/windows-rs\n\
 \n\
-随发布物提供 THIRD_PARTY_NOTICES.md、licenses/ 与 dist/sources/（mpv/FFmpeg 对应源码包与构建说明）。",
+随发布物提供 THIRD_PARTY_NOTICES.md、licenses/ 与 sources/（mpv/FFmpeg 对应源码包与构建说明）。",
         version = env!("CARGO_PKG_VERSION"),
     )
 }
