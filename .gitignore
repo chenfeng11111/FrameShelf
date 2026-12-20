@@ -11,6 +11,9 @@
 /dist/
 /publish/
 /publish-sc/
+# 旧版 .NET / WPF 构建产物（归档源码之外的本地 bin/obj）
+bin/
+obj/
 
 # 编辑器与系统文件
 .vs/
