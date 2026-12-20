@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let query_all_ms = elapsed_ms(start);
     assert_eq!(all.len(), count);
 
-    let scope_folder = format!("分类0\\子目录0");
+    let scope_folder = "分类0\\子目录0".to_string();
     let folder_query = MediaQuery {
         location_kind: Some(MediaLocationKind::Library),
         folder: Some(scope_folder),
