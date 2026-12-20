@@ -216,7 +216,7 @@ impl AppState {
         if sources.is_empty() {
             state.candidate_count = 0;
             state.candidate_size = 0;
-            state.candidate_text = "尚未选择来源".to_string();
+            state.candidate_text = "尚未选择来源。".to_string();
             state.is_enumerating = false;
             return;
         }
@@ -244,10 +244,14 @@ impl AppState {
                     Ok((count, size)) => {
                         state.candidate_count = count;
                         state.candidate_size = size;
-                        state.candidate_text = format!(
-                            "候选 {count} 个文件 · 总大小 {}",
-                            format_rules::format_size(size)
-                        );
+                        state.candidate_text = if count == 0 {
+                            "没有找到可导入的媒体文件。".to_string()
+                        } else {
+                            format!(
+                                "找到 {count} 个候选媒体文件（共 {}）。",
+                                format_rules::format_size(size)
+                            )
+                        };
                     }
                     Err(error) => {
                         state.candidate_count = 0;
@@ -294,6 +298,36 @@ impl AppState {
         state.sources.remove(index);
         state.selected_source = None;
         self.enumerate_import_candidates();
+    }
+
+    pub fn remove_selected_import_source(&mut self) {
+        let index = match self.dialog.as_ref() {
+            Some(DialogState::Import(state)) => state.selected_source,
+            _ => None,
+        };
+        if let Some(index) = index {
+            self.remove_import_source(index);
+        }
+    }
+
+    pub fn clear_import_sources(&mut self) {
+        let Some(DialogState::Import(state)) = self.dialog.as_mut() else {
+            return;
+        };
+        if state.is_running {
+            return;
+        }
+        state.sources.clear();
+        state.selected_source = None;
+        self.enumerate_import_candidates();
+    }
+
+    pub fn select_import_source(&mut self, index: usize) {
+        if let Some(DialogState::Import(state)) = self.dialog.as_mut()
+            && index < state.sources.len()
+        {
+            state.selected_source = Some(index);
+        }
     }
 
     pub fn set_import_mode(&mut self, mode: ImportMode) {
@@ -356,7 +390,7 @@ impl AppState {
             state.progress_value = 0.0;
             state.current_file_text.clear();
             let verb = ImportDialogState::mode_verb(mode);
-            state.progress_text = format!("{verb}中 0/{}", state.candidate_count);
+            state.progress_text = format!("准备{verb}…");
             let cancel = CancelToken::new();
             state.cancel = Some(cancel.clone());
             (sources, target, cancel)
@@ -385,10 +419,14 @@ impl AppState {
                             return;
                         }
                         let verb = ImportDialogState::mode_verb(mode);
-                        state.progress_text = format!(
-                            "{verb}中 {}/{}",
-                            progress.processed_files, progress.total_files
-                        );
+                        state.progress_text = if progress.total_files > 0 {
+                            format!(
+                                "{verb}中 {}/{}",
+                                progress.processed_files, progress.total_files
+                            )
+                        } else {
+                            format!("{verb}中…")
+                        };
                         state.progress_value = if progress.total_files > 0 {
                             f64::from(progress.processed_files) * 100.0
                                 / f64::from(progress.total_files)
@@ -429,17 +467,19 @@ impl AppState {
                         if import_result.failed_count > 0 {
                             summary.push_str(&format!("，失败 {} 项", import_result.failed_count));
                         }
+                        summary.push('。');
                         if mode == ImportMode::Move
                             && import_result.skipped_count == 0
                             && import_result.failed_count == 0
                             && import_result.imported_count > 0
                         {
-                            summary.push_str("。原文件已从原位置移走。");
+                            summary.push_str("原文件已从原位置移走。");
                         }
                         state.summary_text = summary;
                         state.errors = import_result.errors.clone();
                         state.has_errors = !state.errors.is_empty();
                         state.progress_value = 100.0;
+                        state.progress_text = format!("{}完成", ImportDialogState::mode_verb(mode));
                         state.current_file_text.clear();
                         let status_text = state.summary_text.clone();
                         s.set_status(status_text);
@@ -448,12 +488,15 @@ impl AppState {
                     Err(error) => {
                         let message = error.to_string();
                         if message.contains("cancelled") || cancel.is_cancelled() {
-                            state.summary_text =
-                                "已取消导入，已处理的文件保留在资源库中。".to_string();
-                            state.progress_text.clear();
+                            state.summary_text = format!(
+                                "{}已取消，已经导入的媒体会保留在资源库中。",
+                                ImportDialogState::mode_verb(mode)
+                            );
+                            state.progress_text = "已取消".to_string();
                             state.current_file_text.clear();
                         } else {
-                            state.summary_text = format!("导入失败：{message}");
+                            state.summary_text =
+                                format!("{}失败：{message}", ImportDialogState::mode_verb(mode));
                             state.errors = vec![message];
                             state.has_errors = true;
                         }

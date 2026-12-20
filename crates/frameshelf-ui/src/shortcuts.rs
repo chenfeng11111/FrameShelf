@@ -14,6 +14,10 @@ pub fn app_on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // Escape closing transient overlays/messages.
     match &ev.key {
         rune::Key::Escape => {
+            if s.browse.tag_filter_open {
+                s.close_tag_filter_popup();
+                return true;
+            }
             if s.message.is_some() {
                 s.cancel_message();
                 return true;

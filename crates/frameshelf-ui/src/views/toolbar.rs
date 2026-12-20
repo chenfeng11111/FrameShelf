@@ -6,26 +6,30 @@ use rune::{Color, El, FileDialogOptions, PopupMenu, Tx, el, row, text};
 use crate::app_state::AppState;
 use crate::components;
 
+fn toolbar_separator(t: Theme) -> El {
+    el().w(1.0).h(18.0).fill(t.separator)
+}
+
 pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     let has_library = s.has_library();
     let has_selection = !s.browse.selection.selected.is_empty();
     let busy = s.is_busy();
-    let title = if has_library {
-        format!("FrameShelf — {}", s.library.display_name)
-    } else {
-        "FrameShelf".to_string()
-    };
 
     let recent_enabled = !s.settings.recent_libraries.is_empty();
     let recent = components::button(
         "toolbar-recent",
         "最近打开的资源库",
-        "最近 ▾",
+        if recent_enabled {
+            "最近 ▾"
+        } else {
+            "最近"
+        },
         false,
         recent_enabled,
         t,
         accent,
     )
+    .help("打开最近的资源库")
     .on_press(|s: &mut AppState, tx: &mut Tx| {
         let entries: Vec<(String, String)> = s
             .settings
@@ -65,45 +69,51 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         });
     });
 
-    row()
+    let mut bar = row()
         .key("toolbar")
         .role("toolbar")
         .label("主工具栏")
         .w_full()
         .h(crate::layout::HEADER_H)
-        .px(12.0)
-        .gap(8.0)
+        .px(14.0)
+        .gap(6.0)
         .items_center()
         .fill(t.card)
         .border(1.0, t.control_off)
         .child(
-            text(title)
-                .key("app-title")
-                .font(type_::TITLE)
-                .color(t.text),
+            text(if has_library {
+                format!("FrameShelf — {}", s.library.display_name)
+            } else {
+                "FrameShelf".to_string()
+            })
+            .key("app-title")
+            .font(type_::TITLE)
+            .color(t.text),
         )
         .child(
             components::button(
                 "toolbar-new-library",
                 "新建资源库",
-                "新建资源库",
+                "新建…",
                 false,
                 true,
                 t,
                 accent,
             )
+            .help("新建资源库")
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_new_library_dialog()),
         )
         .child(
             components::button(
                 "toolbar-open-library",
                 "打开资源库",
-                "打开资源库",
+                "打开…",
                 false,
                 true,
                 t,
                 accent,
             )
+            .help("打开已有资源库")
             .on_press(|_s: &mut AppState, tx: &mut Tx| {
                 tx.open_folder(
                     FileDialogOptions {
@@ -119,16 +129,18 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
             }),
         )
         .child(recent)
+        .child(toolbar_separator(t))
         .child(
             components::button(
                 "toolbar-import",
                 "导入媒体",
-                "导入",
+                "导入…",
                 true,
                 has_library && !busy,
                 t,
                 accent,
             )
+            .help("导入图片或视频")
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_import_dialog(Vec::new())),
         )
         .child(
@@ -141,18 +153,20 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 t,
                 accent,
             )
+            .help("重新读取文件夹、标签和媒体")
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.refresh_library_async(true)),
         )
         .child(
             components::button(
                 "toolbar-rename",
                 "重命名",
-                "重命名",
+                "重命名…",
                 false,
                 has_library && has_selection && !busy,
                 t,
                 accent,
             )
+            .help("重命名选中的库内文件（F2）；选中多个时按当前顺序编号")
             .on_press(|s: &mut AppState, tx: &mut Tx| s.begin_rename(tx)),
         )
         .child(
@@ -165,20 +179,22 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 t,
                 accent,
             )
+            .help("将选中的库内文件移动到其他文件夹（Ctrl+M）")
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_move_to_dialog()),
         )
         .child(
-            components::button(
+            components::danger_button(
                 "toolbar-remove",
                 "移出资源库",
-                "移出",
-                false,
+                "移出资源库",
                 has_library && has_selection && !busy,
                 t,
-                accent,
+                crate::theme::danger(dark),
             )
+            .help("从资源库移出选中的媒体（Delete）")
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.request_remove_selected()),
         )
+        .child(toolbar_separator(t))
         .child(
             components::button(
                 "toolbar-duplicates",
@@ -189,24 +205,41 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 t,
                 accent,
             )
+            .help("在左侧选中的文件夹里按时长查找疑似重复的视频")
             .on_press(|s: &mut AppState, tx: &mut Tx| s.open_duplicates_window(tx)),
         )
-        .child(el().grow(1.0))
-        .child(
-            components::button(
-                "toolbar-about",
-                "关于",
-                "关于 FrameShelf",
-                false,
-                true,
-                t,
-                accent,
+        .child(el().grow(1.0));
+
+    if has_library {
+        bar = bar
+            .child(
+                text(s.library.display_name.clone())
+                    .key("library-display-name")
+                    .font(type_::LABEL)
+                    .color(t.text_secondary)
+                    .truncate(),
             )
+            .child(
+                el().px(8.0)
+                    .h(20.0)
+                    .center()
+                    .radius(8.0)
+                    .fill(t.control_off)
+                    .border(1.0, t.card_border)
+                    .child(
+                        text(format!("{} 项", s.library.total_media_count))
+                            .key("library-count-badge")
+                            .font(rune::TextStyle::new(10.0, 500.0))
+                            .color(crate::theme::muted(dark)),
+                    ),
+            );
+    } else {
+        bar = bar.child(el().grow(0.0));
+    }
+
+    bar.child(
+        components::button("toolbar-about", "关于", "关于", false, true, t, accent)
+            .help("关于 FrameShelf")
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_about()),
-        )
-        .child(
-            text(if dark { "深色" } else { "浅色" })
-                .font(type_::LABEL)
-                .color(t.text_secondary),
-        )
+    )
 }

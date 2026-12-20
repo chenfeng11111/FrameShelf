@@ -200,23 +200,131 @@ impl DuplicateWindowState {
 
     pub fn selection_text(&self) -> String {
         let ids = self.checked_ids();
-        format!(
-            "已选 {} 项（{}）",
-            ids.len(),
-            frameshelf_core::rules::format::format_size(self.checked_size())
-        )
+        if ids.is_empty() {
+            "勾选要移出资源库的副本".to_string()
+        } else {
+            format!(
+                "已选 {} 项 · 可释放约 {}",
+                ids.len(),
+                frameshelf_core::rules::format::format_size(self.checked_size())
+            )
+        }
+    }
+
+    pub fn selected_row_count(&self) -> usize {
+        self.groups
+            .iter()
+            .flat_map(|group| group.group.items.iter())
+            .filter(|item| self.selected_ids.contains(&item.record.id))
+            .count()
+    }
+
+    pub fn merge_hint_text(&self) -> String {
+        let count = self.selected_row_count();
+        if count == 0 {
+            "Ctrl / Shift 点击可多选行，再点「合并所选」；合并后可用「设为保留」指定保留项"
+                .to_string()
+        } else {
+            format!("已选 {count} 行")
+        }
     }
 
     pub fn summary_text(&self) -> String {
-        let total_groups = self.groups.len();
-        let total_items: usize = self.groups.iter().map(|g| g.group.items.len()).sum();
-        let visually_different = self
+        let Some(result) = &self.result else {
+            return "正在查找疑似重复的视频…".to_string();
+        };
+        if result.video_count == 0 {
+            return "这个文件夹里没有视频。".to_string();
+        }
+        let duplicate_groups = self
             .groups
             .iter()
-            .filter(|group| group.group.visual_kind == DuplicateGroupVisualKind::SinglePicture)
+            .filter(|group| group.group.items.len() >= 2)
             .count();
+        let duplicated: usize = self
+            .groups
+            .iter()
+            .filter(|group| group.group.items.len() >= 2)
+            .map(|group| group.group.items.len())
+            .sum();
+        let alone = self.groups.len().saturating_sub(duplicate_groups);
+        let visual = if result.compared_thumbnails {
+            if result.fingerprint_missing_count > 0 {
+                format!(
+                    " · 画面比对 {} 个（{} 个无缩略图）",
+                    result.fingerprinted_count, result.fingerprint_missing_count
+                )
+            } else {
+                format!(" · 画面比对 {} 个", result.fingerprinted_count)
+            }
+        } else {
+            String::new()
+        };
+        let alone_text = if alone > 0 {
+            format!(" · 画面不同 {alone} 个")
+        } else {
+            String::new()
+        };
         format!(
-            "疑似重复 {total_groups} 组（{total_items} 个视频）· 画面不同 {visually_different} 个"
+            "视频 {} 个 · 已比对 {} 个 · 疑似重复 {duplicate_groups} 组（{duplicated} 个视频）{alone_text}{visual}",
+            result.video_count, result.compared_count
+        )
+    }
+
+    pub fn detail_text(&self) -> String {
+        let Some(result) = &self.result else {
+            return String::new();
+        };
+        let mut skipped = Vec::new();
+        if result.unreadable_count > 0 {
+            skipped.push(format!("{} 个视频读不出时长", result.unreadable_count));
+        }
+        if result.missing_count > 0 {
+            skipped.push(format!("{} 个视频已丢失", result.missing_count));
+        }
+        let hint = if result.compared_thumbnails && result.fingerprinted_count > 0 {
+            "已同时比对缩略图画面；结果仍是“疑似”，请人工确认。"
+        } else {
+            "仅按时长判断，请人工确认。"
+        };
+        if skipped.is_empty() {
+            hint.to_string()
+        } else {
+            format!("未参与比对：{}。{hint}", skipped.join("，"))
+        }
+    }
+
+    pub fn empty_text(&self) -> String {
+        if !self.groups.is_empty() || self.is_scanning {
+            return String::new();
+        }
+        if let Some(error) = &self.scan_error {
+            return format!("查重失败：{error}");
+        }
+        if self.scan_cancelled {
+            return "扫描已取消。".to_string();
+        }
+        let Some(result) = &self.result else {
+            return String::new();
+        };
+        if result.video_count == 0 {
+            return "这个文件夹里没有视频，无法按时长比对。".to_string();
+        }
+        if result.compared_count <= 1 {
+            return if result.compared_count == 0 {
+                "没有读到任何视频的时长，无法按时长比对。".to_string()
+            } else {
+                "只有 1 个视频有可用时长，没有可比对的对象。".to_string()
+            };
+        }
+        let tolerance = if self.tolerance_ms <= 0 {
+            "完全相同".to_string()
+        } else {
+            format!("不到 {} 秒", self.tolerance_ms as f64 / 1000.0)
+        };
+        format!(
+            "没有发现疑似重复的视频（{} 个视频的时长都相差 {tolerance} 以上）。",
+            result.compared_count
         )
     }
 
@@ -549,6 +657,9 @@ impl AppState {
         let Some(duplicate) = self.duplicate.as_mut() else {
             return;
         };
+        if duplicate.is_scanning {
+            return;
+        }
         duplicate.include_subfolders = !duplicate.include_subfolders;
         self.start_duplicate_scan();
     }
@@ -567,10 +678,10 @@ impl AppState {
         let Some(duplicate) = self.duplicate.as_mut() else {
             return;
         };
-        duplicate.compare_thumbnails = !duplicate.compare_thumbnails;
         if duplicate.is_scanning {
             return;
         }
+        duplicate.compare_thumbnails = !duplicate.compare_thumbnails;
         self.start_duplicate_scan();
     }
 
@@ -646,6 +757,36 @@ impl AppState {
         };
         let current = duplicate.checked_for(&group, candidate);
         duplicate.checked.insert(id, !current);
+    }
+
+    pub fn duplicate_select_all_but_keep(&mut self) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let mut updates = Vec::new();
+        for group_state in &duplicate.groups {
+            let alone = group_state.group.visual_kind == DuplicateGroupVisualKind::SinglePicture;
+            for item in &group_state.group.items {
+                updates.push((item.record.id, !alone && !item.is_suggested_keep));
+            }
+        }
+        for (id, checked) in updates {
+            duplicate.checked.insert(id, checked);
+        }
+    }
+
+    pub fn duplicate_clear_checked(&mut self) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let ids: Vec<i64> = duplicate
+            .groups
+            .iter()
+            .flat_map(|group| group.group.items.iter().map(|item| item.record.id))
+            .collect();
+        for id in ids {
+            duplicate.checked.insert(id, false);
+        }
     }
 
     pub fn duplicate_merge_selected(&mut self) {
@@ -823,8 +964,16 @@ impl AppState {
         if !dup.preview.show_video {
             return;
         }
+        let target = dup.preview.position_ms + delta_ms;
+        self.duplicate_preview_seek_to(target);
+    }
+
+    pub fn duplicate_preview_seek_to(&mut self, target_ms: i64) {
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
         let duration = dup.preview.duration_ms.max(0);
-        let position = (dup.preview.position_ms + delta_ms).clamp(0, duration);
+        let position = target_ms.clamp(0, duration.max(0));
         dup.preview.position_ms = position;
         let fraction = if duration > 0 {
             position as f32 / duration as f32
@@ -840,6 +989,57 @@ impl AppState {
             } else {
                 dup.preview.pending_seek_ms = Some(position);
             }
+        }
+    }
+
+    pub fn duplicate_preview_set_speed(&mut self, rate: f64) {
+        let normalized = frameshelf_core::rules::playback_rates::normalize(rate);
+        self.settings.playback_rate = normalized;
+        self.persist_settings();
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
+        dup.preview.playback_rate = normalized;
+        dup.preview.applied_playback_rate = Some(normalized);
+        if let Some(player) = &dup.preview.player {
+            let _ = player.set_speed(normalized);
+        }
+    }
+
+    pub fn duplicate_preview_set_volume(&mut self, volume: i32) {
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
+        let volume = volume.clamp(0, 100);
+        let previous = dup.preview.volume;
+        dup.preview.volume = volume;
+        if volume > previous && dup.preview.is_muted {
+            dup.preview.is_muted = false;
+        }
+        if let Some(player) = &dup.preview.player {
+            let _ = player.set_volume(volume);
+            if volume > previous {
+                let _ = player.set_mute(dup.preview.is_muted);
+            }
+        }
+    }
+
+    pub fn duplicate_preview_adjust_volume(&mut self, delta: i32) {
+        let current = self
+            .duplicate
+            .as_ref()
+            .map(|dup| dup.preview.volume)
+            .unwrap_or(80);
+        self.duplicate_preview_set_volume(current + delta);
+    }
+
+    pub fn duplicate_preview_toggle_mute(&mut self) {
+        let Some(dup) = self.duplicate.as_mut() else {
+            return;
+        };
+        dup.preview.is_muted = !dup.preview.is_muted;
+        if let Some(player) = &dup.preview.player {
+            let _ = player.set_mute(dup.preview.is_muted);
         }
     }
 

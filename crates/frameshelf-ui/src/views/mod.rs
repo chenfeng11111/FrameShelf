@@ -103,6 +103,10 @@ pub fn main_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(middle)
         .child(status);
 
+    if let Some(popup) = browse::build_tag_filter_popup(s, win_w, win_h, t, accent, dark) {
+        root = root.child(popup);
+    }
+
     if let Some(overlay) = dialogs::build_overlay(s, t, accent, dark, win_w, win_h) {
         root = root.child(overlay);
     }

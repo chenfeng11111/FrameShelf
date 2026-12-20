@@ -85,11 +85,17 @@ impl AppState {
 
     pub fn empty_message(&self) -> &'static str {
         if self.is_empty_library() && !self.has_filters() {
-            "资源库为空，点击工具栏「导入」添加媒体。"
+            "资源库中还没有媒体，把文件拖到这里，或点击“导入…”添加。"
         } else if self.has_filters() {
             "没有符合筛选条件的媒体"
         } else {
-            "此文件夹中没有媒体。"
+            match self.folder_tree.selected.location_kind {
+                Some(MediaLocationKind::Referenced) => "这个文件夹还没有媒体。",
+                Some(MediaLocationKind::Library) => {
+                    "这个文件夹还没有媒体，可以把文件拖到这里，或点击“导入…”"
+                }
+                None => "资源库中还没有媒体，把文件拖到这里，或点击“导入…”添加。",
+            }
         }
     }
 
@@ -351,6 +357,14 @@ impl AppState {
         self.reload_browse_async(true);
     }
 
+    pub fn toggle_tag_filter_popup(&mut self) {
+        self.browse.tag_filter_open = !self.browse.tag_filter_open;
+    }
+
+    pub fn close_tag_filter_popup(&mut self) {
+        self.browse.tag_filter_open = false;
+    }
+
     pub fn toggle_filter_tag(&mut self, tag_id: i64) {
         if self.browse.checked_tag_ids.remove(&tag_id).is_none() {
             self.browse.checked_tag_ids.insert(tag_id, ());
@@ -367,6 +381,7 @@ impl AppState {
     }
 
     pub fn clear_filters(&mut self) {
+        self.browse.tag_filter_open = false;
         self.browse.search_edit = TextEdit::default();
         self.browse.search_query.clear();
         self.browse.search_due = None;

@@ -34,6 +34,33 @@ pub fn warning(dark: bool) -> Color {
     }
 }
 
+/// Legacy `StarBrush` (#E8B34B) used for rating stars and the rating-note dot.
+pub fn star(dark: bool) -> Color {
+    if dark {
+        rgba(0.91, 0.70, 0.29, 1.0)
+    } else {
+        rgba(0.78, 0.55, 0.12, 1.0)
+    }
+}
+
+/// Legacy `TileBrush` (#232838 in dark).
+pub fn tile(dark: bool) -> Color {
+    if dark {
+        rgba(0.137, 0.157, 0.220, 1.0)
+    } else {
+        rgba(0.91, 0.925, 0.955, 1.0)
+    }
+}
+
+/// Legacy `TextMutedBrush` (#6B7484 in dark).
+pub fn muted(dark: bool) -> Color {
+    if dark {
+        rgba(0.42, 0.455, 0.52, 1.0)
+    } else {
+        rgba(0.48, 0.51, 0.56, 1.0)
+    }
+}
+
 pub fn success(dark: bool) -> Color {
     if dark {
         rgba(0.42, 0.78, 0.50, 1.0)

@@ -9,9 +9,7 @@ use rune::{
     col, el, row, text, text_input,
 };
 
-use crate::app_state::{
-    AppState, DialogState, FolderKey, ImportDialogState, MessageKind, TextPromptPurpose,
-};
+use crate::app_state::{AppState, DialogState, FolderKey, ImportDialogState, MessageKind};
 use crate::components;
 use crate::layout;
 use crate::theme;
@@ -250,7 +248,7 @@ fn build_dialog(
         DialogState::MoveTo(state) => build_move_to(s, state, t, accent, dark, win_w, win_h),
         DialogState::TagPicker(state) => build_tag_picker(s, state, t, accent, dark, win_w, win_h),
         DialogState::TextPrompt(state) => build_text_prompt(state, t, accent, dark),
-        DialogState::RatingNote(state) => build_rating_note(state, t, accent),
+        DialogState::RatingNote(state) => build_rating_note(state, t, accent, dark),
     }
 }
 
@@ -270,7 +268,7 @@ fn shell(
         .role("dialog")
         .label(title.to_string())
         .w(width)
-        .padding(16.0)
+        .padding(20.0)
         .gap(10.0)
         .radius(12.0)
         .fill(t.card)
@@ -289,7 +287,7 @@ fn shell(
                     .key(format!("{key}-title"))
                     .role("heading")
                     .level(2)
-                    .font(type_::TITLE)
+                    .font(rune::TextStyle::new(16.0, 600.0))
                     .color(t.text)
                     .grow(1.0),
             ),
@@ -394,11 +392,17 @@ fn build_new_library(
     let _ = (s, dark);
     let body = col()
         .w_full()
-        .gap(8.0)
+        .gap(5.0)
+        .child(
+            text("资源库文件夹")
+                .font(type_::LABEL)
+                .color(t.text_secondary)
+                .mb(2.0),
+        )
         .child(
             row()
                 .w_full()
-                .gap(6.0)
+                .gap(8.0)
                 .items_center()
                 .child(
                     text_input(&state.folder_edit, type_::BODY)
@@ -408,12 +412,13 @@ fn build_new_library(
                         .placeholder("选择或输入资源库文件夹", t.text_secondary)
                         .single_line()
                         .align_y(Align::Center)
-                        .h(28.0)
+                        .h(30.0)
                         .px(8.0)
                         .grow(1.0)
                         .radius(radius::SM)
                         .fill(t.bg)
                         .border(1.0, t.card_border)
+                        .focus_border(accent)
                         .color(t.text)
                         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
                             Some(DialogState::NewLibrary(state)) => &mut state.folder_edit,
@@ -425,7 +430,7 @@ fn build_new_library(
                     components::button(
                         "new-library-browse",
                         "选择资源库文件夹",
-                        "选择文件夹…",
+                        "浏览…",
                         false,
                         true,
                         t,
@@ -447,40 +452,41 @@ fn build_new_library(
                 ),
         )
         .child(
-            row()
+            text("资源库名称")
+                .font(type_::LABEL)
+                .color(t.text_secondary)
+                .mt(9.0)
+                .mb(2.0),
+        )
+        .child(
+            text_input(&state.name_edit, type_::BODY)
+                .key("new-library-name")
+                .label("资源库名称")
+                .placeholder("留空则使用文件夹名", t.text_secondary)
+                .single_line()
+                .align_y(Align::Center)
+                .h(30.0)
+                .px(8.0)
                 .w_full()
-                .gap(6.0)
-                .items_center()
-                .child(components::field_label("资源库名称", t))
-                .child(
-                    text_input(&state.name_edit, type_::BODY)
-                        .key("new-library-name")
-                        .label("资源库名称")
-                        .placeholder("留空则使用文件夹名", t.text_secondary)
-                        .single_line()
-                        .align_y(Align::Center)
-                        .h(28.0)
-                        .px(8.0)
-                        .grow(1.0)
-                        .radius(radius::SM)
-                        .fill(t.bg)
-                        .border(1.0, t.card_border)
-                        .focus_border(accent)
-                        .color(t.text)
-                        .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
-                            Some(DialogState::NewLibrary(state)) => &mut state.name_edit,
-                            _ => unreachable!(),
-                        })
-                        .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
-                ),
+                .radius(radius::SM)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
+                .focus_border(accent)
+                .color(t.text)
+                .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
+                    Some(DialogState::NewLibrary(state)) => &mut state.name_edit,
+                    _ => unreachable!(),
+                })
+                .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
         );
     let body = if let Some(error) = &state.error_text {
         body.child(
             text(error.clone())
                 .key("new-library-error")
-                .font(type_::LABEL)
+                .font(rune::TextStyle::new(11.0, 400.0))
                 .color(theme::danger(dark))
-                .wrap(),
+                .wrap()
+                .mt(4.0),
         )
     } else {
         body
@@ -490,26 +496,20 @@ fn build_new_library(
         .items_center()
         .child(
             components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .w(84.0)
                 .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
         )
         .child(
-            components::button(
-                "dialog-ok",
-                "创建资源库",
-                "创建资源库",
-                true,
-                true,
-                t,
-                accent,
-            )
-            .default_button()
-            .autofocus()
-            .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
+            components::button("dialog-ok", "创建", "创建", true, true, t, accent)
+                .w(84.0)
+                .default_button()
+                .autofocus()
+                .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
         );
     shell(
         "dialog-new-library",
         "新建资源库",
-        460.0,
+        520.0,
         None,
         "toolbar-new-library",
         t,
@@ -535,61 +535,70 @@ fn build_import(
     win_w: f32,
     win_h: f32,
 ) -> El {
-    let _ = s;
     let key = AppSettings::DIALOG_SIZE_IMPORT_MEDIA;
     let (dw, dh) = dialog_size_for(s, key, (620.0, 540.0), (720.0, 620.0), win_w, win_h);
 
     let mut sources = col().key("import-sources").w_full().gap(2.0);
     if state.sources.is_empty() {
         sources = sources.child(
-            text("尚未添加来源，可使用下方按钮添加文件或文件夹。")
+            text("尚未添加来源")
                 .font(type_::LABEL)
                 .color(t.text_secondary),
         );
     }
     for (index, source) in state.sources.iter().enumerate() {
-        let name = std::path::Path::new(source)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| source.clone());
+        let selected = state.selected_source == Some(index);
         sources = sources.child(
             row()
                 .key(format!("import-source-{index}"))
                 .w_full()
                 .h(24.0)
+                .px(4.0)
                 .gap(6.0)
                 .items_center()
+                .radius(radius::SM)
+                .fill(if selected {
+                    accent.alpha(0.16)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut AppState, _tx: &mut Tx| s.select_import_source(index))
                 .child(
-                    text(format!("{name}  ·  {source}"))
-                        .font(type_::LABEL)
+                    text(source.clone())
+                        .font(rune::TextStyle::new(11.0, 400.0))
                         .color(t.text)
                         .truncate()
                         .grow(1.0)
                         .help(source.clone()),
-                )
-                .child(
-                    components::button(
-                        "import-source-remove",
-                        "移除来源",
-                        "×",
-                        false,
-                        !state.is_running,
-                        t,
-                        accent,
-                    )
-                    .key(format!("import-source-remove-{index}"))
-                    .h(20.0)
-                    .px(5.0)
-                    .on_press(move |s: &mut AppState, _tx: &mut Tx| s.remove_import_source(index)),
                 ),
         );
     }
 
-    let body = col()
-        .w_full()
+    let left_panel = col()
+        .key("import-sources-panel")
         .grow(1.0)
+        .min_w(0.0)
+        .h_full()
         .min_h(0.0)
+        .padding(12.0)
         .gap(8.0)
+        .radius(8.0)
+        .fill(t.bg)
+        .border(1.0, t.card_border)
+        .child(components::section_heading("导入来源", t))
+        .child(
+            col()
+                .key("import-source-list-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(sources),
+        )
         .child(
             row()
                 .w_full()
@@ -605,6 +614,8 @@ fn build_import(
                         t,
                         accent,
                     )
+                    .h(24.0)
+                    .px(8.0)
                     .on_press(|_s: &mut AppState, tx: &mut Tx| {
                         let exts = media_extensions();
                         tx.open_files(
@@ -635,10 +646,12 @@ fn build_import(
                         t,
                         accent,
                     )
+                    .h(24.0)
+                    .px(8.0)
                     .on_press(|_s: &mut AppState, tx: &mut Tx| {
                         tx.open_folders(
                             FileDialogOptions {
-                                title: "选择媒体文件夹".to_string(),
+                                title: "选择要导入的文件夹".to_string(),
                                 ..Default::default()
                             },
                             |s: &mut AppState, result, _tx| {
@@ -654,43 +667,54 @@ fn build_import(
                     }),
                 )
                 .child(
-                    text(format!(
-                        "目标文件夹：{}",
-                        state
-                            .target_folder
-                            .clone()
-                            .filter(|f| !f.is_empty())
-                            .unwrap_or_else(|| "资源库根目录".to_string())
-                    ))
-                    .key("import-target-folder")
-                    .font(type_::LABEL)
-                    .color(t.text_secondary)
-                    .truncate()
-                    .grow(1.0),
+                    components::button(
+                        "import-remove-source",
+                        "移除来源",
+                        "移除",
+                        false,
+                        !state.is_running && state.selected_source.is_some(),
+                        t,
+                        accent,
+                    )
+                    .h(24.0)
+                    .px(8.0)
+                    .on_press(|s: &mut AppState, _tx: &mut Tx| s.remove_selected_import_source()),
+                )
+                .child(
+                    components::button(
+                        "import-clear-sources",
+                        "清空来源",
+                        "清空",
+                        false,
+                        !state.is_running && !state.sources.is_empty(),
+                        t,
+                        accent,
+                    )
+                    .h(24.0)
+                    .px(8.0)
+                    .on_press(|s: &mut AppState, _tx: &mut Tx| s.clear_import_sources()),
                 ),
-        )
+        );
+
+    let mode_banner_color = if state.mode == ImportMode::Move {
+        theme::danger(dark)
+    } else {
+        accent
+    };
+    let right_panel = col()
+        .key("import-mode-panel")
+        .w(300.0)
+        .h_full()
+        .padding(12.0)
+        .gap(8.0)
+        .radius(8.0)
+        .fill(t.bg)
+        .border(1.0, t.card_border)
+        .child(components::section_heading("导入方式", t))
         .child(
             col()
-                .key("import-source-list-scroll")
                 .w_full()
-                .h(110.0)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(sources),
-        )
-        .child(
-            text(state.candidate_text.clone())
-                .key("import-candidate-text")
-                .font(type_::LABEL)
-                .color(t.text)
-                .truncate(),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(6.0)
-                .items_center()
+                .gap(2.0)
                 .child(mode_radio(
                     "import-mode-copy",
                     "复制到资源库",
@@ -703,8 +727,8 @@ fn build_import(
                 ))
                 .child(mode_radio(
                     "import-mode-move",
-                    "剪切到资源库",
-                    "剪切到资源库",
+                    "剪切到资源库（移动原文件）",
+                    "剪切到资源库（移动原文件）",
                     state.mode == ImportMode::Move,
                     state.is_running,
                     t,
@@ -713,8 +737,8 @@ fn build_import(
                 ))
                 .child(mode_radio(
                     "import-mode-reference",
-                    "仅引用",
-                    "仅引用（保留在原位置）",
+                    "仅登记外部引用（不移动文件）",
+                    "仅登记外部引用（不移动文件）",
                     state.mode == ImportMode::Reference,
                     state.is_running,
                     t,
@@ -723,80 +747,162 @@ fn build_import(
                 )),
         )
         .child(
-            text(match state.display_mode() {
-                ImportMode::Copy => "本次导入：复制到资源库",
-                ImportMode::Move => "本次导入：剪切到资源库（原位置文件将被移动）",
-                ImportMode::Reference => "本次导入：仅登记引用（文件留在原位置）",
-            })
-            .key("import-mode-hint")
-            .font(type_::LABEL)
-            .color(if state.display_mode() == ImportMode::Move {
-                theme::warning(dark)
-            } else {
-                t.text_secondary
-            }),
-        );
-
-    let mut body = body;
-    if state.is_running {
-        body = body
-            .child(
-                text(format!(
-                    "{}{}",
-                    state.progress_text,
-                    if state.current_file_text.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · {}", state.current_file_text)
-                    }
-                ))
-                .key("import-progress-text")
-                .font(type_::LABEL)
-                .color(accent)
-                .truncate(),
+            col()
+                .w_full()
+                .padding(8.0)
+                .radius(6.0)
+                .fill(mode_banner_color.alpha(0.16))
+                .border(1.0, mode_banner_color)
+                .child(
+                    text(state.mode_banner())
+                        .key("import-mode-hint")
+                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .color(t.text)
+                        .wrap(),
+                ),
+        )
+        .child(
+            text(state.target_summary())
+                .key("import-target-folder")
+                .font(rune::TextStyle::new(11.0, 400.0))
+                .color(crate::theme::muted(dark))
+                .wrap(),
+        )
+        .child(components::divider(t))
+        .child(components::section_heading("候选文件", t))
+        .child(
+            text(state.candidate_text.clone())
+                .key("import-candidate-text")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .wrap(),
+        )
+        .children(if state.is_enumerating {
+            Some(
+                text("扫描来源中…")
+                    .key("import-enumerating")
+                    .font(rune::TextStyle::new(11.0, 400.0))
+                    .color(crate::theme::muted(dark)),
             )
-            .child(components::progress_bar(
-                "import-progress",
-                state.progress_value,
-                false,
-                t,
-                accent,
-            ));
-    }
+        } else {
+            None
+        });
+
+    let top = row()
+        .key("import-panels")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(12.0)
+        .child(left_panel)
+        .child(right_panel);
+
+    let progress_fill = if state.is_running || state.was_started {
+        state.progress_percent() as f32 / 100.0
+    } else {
+        0.0
+    };
+    let progress_panel = col()
+        .key("import-progress-panel")
+        .w_full()
+        .padding(12.0)
+        .gap(6.0)
+        .radius(8.0)
+        .fill(t.bg)
+        .border(1.0, t.card_border)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .child(
+                    text(state.progress_text.clone())
+                        .key("import-progress-text")
+                        .font(rune::TextStyle::new(11.0, 600.0))
+                        .color(t.text_secondary)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    text(state.current_file_text.clone())
+                        .key("import-current-file")
+                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .color(crate::theme::muted(dark))
+                        .truncate()
+                        .help(state.current_file_text.clone()),
+                ),
+        )
+        .child(
+            el().key("import-progress")
+                .role("progressbar")
+                .label("导入进度")
+                .range_value(state.progress_percent(), 0.0, 100.0)
+                .w_full()
+                .h(6.0)
+                .radius(3.0)
+                .fill(t.control_track)
+                .child(
+                    el().w_full()
+                        .h(6.0)
+                        .radius(3.0)
+                        .fill(accent)
+                        .origin(0.0, 0.5)
+                        .w_frac(progress_fill.max(0.0)),
+                ),
+        );
+    let mut progress_panel = progress_panel;
     if !state.summary_text.is_empty() {
-        body = body.child(
+        progress_panel = progress_panel.child(
             text(state.summary_text.clone())
                 .key("import-summary")
                 .font(type_::BODY)
                 .color(if state.has_errors {
                     theme::danger(dark)
                 } else {
-                    t.text
+                    t.text_secondary
                 })
                 .wrap(),
         );
     }
     if state.has_errors && !state.errors.is_empty() {
-        body = body.child(
-            text(state.errors.join("\n"))
-                .key("import-errors")
-                .font(type_::LABEL)
-                .color(theme::danger(dark))
-                .wrap(),
+        progress_panel = progress_panel.child(
+            col()
+                .key("import-errors-scroll")
+                .w_full()
+                .max_h(86.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    text(state.errors.join("\n"))
+                        .key("import-errors")
+                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .color(theme::danger(dark))
+                        .wrap(),
+                ),
         );
     }
 
-    let verb = ImportDialogState::mode_verb(state.mode);
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(12.0)
+        .child(top)
+        .child(progress_panel);
+
     let start_caption = match state.mode {
         ImportMode::Copy => "开始复制",
         ImportMode::Move => "开始剪切",
         ImportMode::Reference => "开始登记引用",
     };
-    let start_enabled = !state.is_running && !state.is_enumerating && !state.sources.is_empty();
-    let buttons = row()
-        .gap(8.0)
-        .items_center()
-        .child(if state.is_running {
+    let start_enabled = !state.is_running
+        && !state.is_enumerating
+        && state.candidate_count > 0
+        && !state.sources.is_empty();
+    let mut buttons = row().gap(8.0).items_center();
+    if state.is_running {
+        buttons = buttons.child(
             components::button(
                 "import-cancel",
                 "取消导入",
@@ -806,19 +912,11 @@ fn build_import(
                 t,
                 accent,
             )
-            .on_press(|s: &mut AppState, _tx: &mut Tx| s.cancel_import())
-        } else {
-            components::button(
-                "import-close",
-                "关闭导入窗口",
-                "关闭",
-                false,
-                true,
-                t,
-                accent,
-            )
-            .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_import_dialog())
-        })
+            .w(90.0)
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.cancel_import()),
+        );
+    }
+    buttons = buttons
         .child(
             components::button(
                 "import-start",
@@ -829,10 +927,24 @@ fn build_import(
                 t,
                 accent,
             )
+            .w(110.0)
             .default_button()
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_import()),
+        )
+        .child(
+            components::button(
+                "import-close",
+                "关闭导入窗口",
+                "关闭",
+                false,
+                !state.is_running,
+                t,
+                accent,
+            )
+            .w(90.0)
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_import_dialog()),
         );
-    let _ = verb;
+
     let mut dialog = shell(
         "dialog-import",
         "导入媒体",
@@ -873,23 +985,36 @@ fn mode_radio(
         } else {
             Cursor::Pointer
         })
-        .h(26.0)
-        .px(8.0)
-        .center()
+        .h(24.0)
+        .px(2.0)
+        .gap(6.0)
+        .items_center()
         .radius(radius::SM)
-        .fill(if checked {
-            accent.alpha(0.18)
+        .fill(Color::TRANSPARENT)
+        .hover_fill(if disabled {
+            Color::TRANSPARENT
         } else {
-            t.control_off
+            t.hover
         })
-        .border(1.0, if checked { accent } else { t.card_border })
         .disabled(disabled)
         .on_press(move |s: &mut AppState, tx: &mut Tx| handler(s, tx))
         .child(
-            text(format!("{} {}", if checked { "●" } else { "○" }, caption))
-                .font(type_::LABEL)
-                .color(if checked { accent } else { t.text }),
+            el().size(14.0, 14.0)
+                .radius(7.0)
+                .border(1.0, if checked { accent } else { t.card_border })
+                .fill(t.bg)
+                .center()
+                .child(if checked {
+                    el().size(7.0, 7.0).radius(3.5).fill(accent)
+                } else {
+                    el().size(0.0, 0.0)
+                }),
         )
+        .child(text(caption).font(type_::LABEL).color(if disabled {
+            t.text_secondary
+        } else {
+            t.text
+        }))
 }
 
 fn build_move_to(
@@ -912,11 +1037,13 @@ fn build_move_to(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(6.0)
+        .gap(10.0)
         .child(
-            text("选择目标文件夹：")
-                .font(type_::LABEL)
-                .color(t.text_secondary),
+            text("选择资源库中的目标文件夹，库内文件会被移动到该文件夹。")
+                .key("move-to-hint")
+                .font(rune::TextStyle::new(11.0, 400.0))
+                .color(crate::theme::muted(dark))
+                .wrap(),
         )
         .child(
             col()
@@ -924,23 +1051,22 @@ fn build_move_to(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .padding(6.0)
+                .radius(8.0)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
                 .child(list),
-        )
-        .child(
-            text(format!("将移动 {} 个库内文件", state.media_ids.len()))
-                .key("move-to-count")
-                .font(type_::LABEL)
-                .color(t.text_secondary),
         );
     if let Some(error) = &state.error_text {
         body = body.child(
             text(error.clone())
                 .key("move-to-error")
-                .font(type_::LABEL)
-                .color(theme::danger(dark)),
+                .font(rune::TextStyle::new(11.0, 400.0))
+                .color(theme::danger(dark))
+                .wrap(),
         );
     }
     let buttons = row()
@@ -948,10 +1074,12 @@ fn build_move_to(
         .items_center()
         .child(
             components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .w(84.0)
                 .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
         )
         .child(
             components::button("dialog-ok", "移动", "移动", true, true, t, accent)
+                .w(84.0)
                 .default_button()
                 .autofocus()
                 .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_move_to()),
@@ -1044,13 +1172,8 @@ fn build_move_node(
         })
         .child(toggle)
         .child(
-            text(if depth == 0 { "▣" } else { "▰" })
-                .font(type_::LABEL)
-                .color(if selected { accent } else { t.text_secondary }),
-        )
-        .child(
             text(node.label.clone())
-                .font(type_::BODY)
+                .font(type_::LABEL)
                 .color(if selected { accent } else { t.text })
                 .truncate(),
         );
@@ -1081,12 +1204,12 @@ fn build_tag_picker(
     let search_input = text_input(&state.search_edit, type_::BODY)
         .key("tag-picker-search")
         .label("搜索标签")
-        .placeholder("搜索标签名或分组名", t.text_secondary)
+        .placeholder("搜索标签", t.text_secondary)
         .single_line()
         .align_y(Align::Center)
+        .w_full()
         .h(28.0)
         .px(8.0)
-        .grow(1.0)
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
@@ -1165,9 +1288,9 @@ fn build_tag_picker(
                             .color(t.text_secondary),
                     )
                     .child(
-                        text(format!("{} ({})", section.name, visible_tags.len()))
+                        text(format!("{}（{}）", section.name, visible_tags.len()))
                             .font(type_::LABEL)
-                            .color(t.text)
+                            .color(t.text_secondary)
                             .grow(1.0),
                     ),
             );
@@ -1179,11 +1302,11 @@ fn build_tag_picker(
                 let is_partial = partial.contains(&tag_id);
                 let checked = is_assigned || state.checked_new.contains(&tag_id);
                 let caption = if is_assigned {
-                    format!("{}（已添加）", tag.name)
+                    format!("{}（{}）  已添加", tag.name, tag.media_count)
                 } else if is_partial {
-                    format!("{}（部分已添加）", tag.name)
+                    format!("{}（{}）  部分已添加", tag.name, tag.media_count)
                 } else {
-                    tag.name.clone()
+                    format!("{}（{}）", tag.name, tag.media_count)
                 };
                 let row_el = components::checkbox(
                     format!("tag-picker-item-{tag_id}"),
@@ -1207,45 +1330,64 @@ fn build_tag_picker(
         }
     }
     if !any_match {
+        let empty_text = if s.catalog.tags.is_empty() {
+            "标签库中还没有标签，请先在左下「标签管理」中新建。"
+        } else if !state.show_assigned
+            && s.catalog.tags.iter().all(|tag| assigned.contains(&tag.id))
+        {
+            "所选媒体的标签都已添加。"
+        } else {
+            "没有匹配的标签。"
+        };
         list = list.child(
-            text(if s.catalog.tags.is_empty() {
-                "还没有可用标签，请先在标签管理中创建。"
-            } else if searching {
-                "没有匹配的标签。"
-            } else {
-                "没有可添加的标签。"
-            })
-            .key("tag-picker-empty")
-            .font(type_::LABEL)
-            .color(t.text_secondary)
-            .wrap(),
+            text(empty_text)
+                .key("tag-picker-empty")
+                .font(type_::LABEL)
+                .color(crate::theme::muted(dark))
+                .wrap(),
         );
     }
 
     let count = state.checked_new.len();
+    let hint = if state.media_ids.len() > 1 {
+        format!("勾选要添加到这 {} 项媒体的标签。", state.media_ids.len())
+    } else {
+        "勾选要添加到所选媒体的标签。".to_string()
+    };
     let body = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(8.0)
         .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(8.0)
-                .child(search_input)
-                .child(show_assigned),
+            text(hint)
+                .key("tag-picker-hint")
+                .font(rune::TextStyle::new(11.0, 400.0))
+                .color(crate::theme::muted(dark))
+                .wrap(),
         )
+        .child(search_input)
+        .child(show_assigned)
         .child(
             col()
-                .key("tag-picker-scroll")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(list),
+                .padding(6.0)
+                .radius(8.0)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
+                .child(
+                    col()
+                        .key("tag-picker-scroll")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(list),
+                ),
         )
         .child(
             text(if count == 0 {
@@ -1254,7 +1396,7 @@ fn build_tag_picker(
                 format!("已选择 {count} 个标签")
             })
             .key("tag-picker-summary")
-            .font(type_::LABEL)
+            .font(rune::TextStyle::new(11.0, 500.0))
             .color(if count > 0 { accent } else { t.text_secondary }),
         );
     let body = if let Some(error) = &state.error_text {
@@ -1272,10 +1414,12 @@ fn build_tag_picker(
         .items_center()
         .child(
             components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .w(84.0)
                 .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
         )
         .child(
             components::button("dialog-ok", "添加标签", "添加", true, count > 0, t, accent)
+                .w(84.0)
                 .default_button()
                 .autofocus()
                 .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_tag_picker()),
@@ -1329,51 +1473,43 @@ fn build_text_prompt(
         });
     let mut body = col()
         .w_full()
-        .gap(8.0)
+        .gap(5.0)
         .child(
             text(state.label.clone())
-                .font(type_::LABEL)
-                .color(t.text_secondary),
+                .font(rune::TextStyle::new(11.0, 600.0))
+                .color(crate::theme::muted(dark))
+                .wrap(),
         )
-        .child(input);
+        .child(input.mt(4.0));
     if let Some(error) = &state.error_text {
         body = body.child(
             text(error.clone())
                 .key("dialog-text-prompt-error")
-                .font(type_::LABEL)
+                .font(rune::TextStyle::new(11.0, 400.0))
                 .color(theme::danger(dark))
-                .wrap(),
+                .wrap()
+                .mt(4.0),
         );
     }
-    let is_marker = matches!(
-        state.purpose,
-        TextPromptPurpose::AddMarker { .. } | TextPromptPurpose::EditMarker { .. }
-    );
     let buttons = row()
         .gap(8.0)
         .items_center()
         .child(
             components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .w(84.0)
                 .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
         )
         .child(
-            components::button(
-                "dialog-ok",
-                "确定",
-                if is_marker { "保存" } else { "确定" },
-                true,
-                true,
-                t,
-                accent,
-            )
-            .default_button()
-            .autofocus()
-            .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_text_prompt()),
+            components::button("dialog-ok", "确定", "确定", true, true, t, accent)
+                .w(84.0)
+                .default_button()
+                .autofocus()
+                .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_text_prompt()),
         );
     shell(
         "dialog-text-prompt",
         &state.title,
-        460.0,
+        440.0,
         None,
         "pane-center",
         t,
@@ -1386,7 +1522,9 @@ fn build_rating_note(
     state: &crate::app_state::RatingNoteDialogState,
     t: Theme,
     accent: Color,
+    dark: bool,
 ) -> El {
+    let count_text = format!("{} / 2000", state.edit.text.chars().count().min(2000));
     let input = text_input(&state.edit, type_::BODY)
         .key("dialog-rating-note-input")
         .label("评分备注")
@@ -1396,7 +1534,7 @@ fn build_rating_note(
         )
         .autofocus()
         .w_full()
-        .h(190.0)
+        .h(170.0)
         .px(8.0)
         .py(6.0)
         .radius(radius::SM)
@@ -1412,36 +1550,53 @@ fn build_rating_note(
             if ev.key == rune::Key::Escape {
                 s.close_dialog(tx);
                 true
+            } else if ev.key == rune::Key::Enter && ev.mods.ctrl {
+                s.confirm_rating_note();
+                tx.focus("pane-detail", false);
+                true
             } else {
                 false
             }
         });
     let body = col()
         .w_full()
-        .gap(8.0)
+        .gap(0.0)
         .child(
             text("评分备注按资源库分别保存；留空保存即清除。")
-                .font(type_::LABEL)
+                .font(type_::BODY)
                 .color(t.text_secondary)
-                .wrap(),
+                .wrap()
+                .mb(12.0),
         )
-        .child(input);
+        .child(input)
+        .child(
+            text(count_text)
+                .key("dialog-rating-note-count")
+                .font(rune::TextStyle::new(10.0, 400.0))
+                .color(crate::theme::muted(dark))
+                .ml(0.0)
+                .mt(5.0)
+                .w_full()
+                .justify_end(),
+        );
     let buttons = row()
         .gap(8.0)
         .items_center()
         .child(
             components::button("dialog-cancel", "取消", "取消", false, true, t, accent)
+                .w(84.0)
                 .on_press(|s: &mut AppState, tx: &mut Tx| s.close_dialog(tx)),
         )
         .child(
             components::button("dialog-ok", "保存评分备注", "保存", true, true, t, accent)
+                .w(84.0)
                 .default_button()
                 .on_press(|s: &mut AppState, _tx: &mut Tx| s.confirm_rating_note()),
         );
     shell(
         "dialog-rating-note",
         "评分备注",
-        520.0,
+        500.0,
         None,
         "rating-note-button",
         t,

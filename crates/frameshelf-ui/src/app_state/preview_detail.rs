@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{MediaKind, MediaMetadata, MediaRecord, Tag};
-use frameshelf_core::rules::{media_formats, playback_rates, rating_note};
+use frameshelf_core::rules::{format as format_rules, media_formats, playback_rates, rating_note};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use super::{
@@ -831,9 +831,10 @@ impl AppState {
             return;
         };
         let position_ms = self.preview.position_ms;
+        let time_text = format_rules::format_time(position_ms);
         self.dialog = Some(DialogState::TextPrompt(TextPromptDialogState {
-            title: "添加标记备注".to_string(),
-            label: "备注（可留空）".to_string(),
+            title: "添加进度标记".to_string(),
+            label: format!("当前进度 {time_text}。可以为这个标记添加备注（留空则只记录时间点）："),
             edit: TextEdit::default(),
             error_text: None,
             purpose: TextPromptPurpose::AddMarker {
@@ -856,9 +857,10 @@ impl AppState {
         let Some(media_id) = self.preview.media_id else {
             return;
         };
+        let time_text = format_rules::format_time(marker.position_ms);
         self.dialog = Some(DialogState::TextPrompt(TextPromptDialogState {
             title: "编辑标记备注".to_string(),
-            label: "备注".to_string(),
+            label: format!("编辑 {time_text} 的标记备注（留空则只保留时间点）："),
             edit: TextEdit::new(marker.note),
             error_text: None,
             purpose: TextPromptPurpose::EditMarker {
@@ -981,7 +983,7 @@ impl AppState {
 
     pub fn rating_summary(&self) -> String {
         if self.browse.selection.selected.is_empty() {
-            "—".to_string()
+            "未评分".to_string()
         } else {
             let rating = self.primary_rating();
             if rating <= 0 {
@@ -1168,7 +1170,7 @@ impl AppState {
     pub fn rating_note_hint(&self) -> String {
         let note = self.library.rating_note.trim();
         if note.is_empty() {
-            "点击添加评分备注".to_string()
+            "暂无评分备注，点击添加".to_string()
         } else {
             note.to_string()
         }

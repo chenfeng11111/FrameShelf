@@ -56,6 +56,8 @@ pub struct LayoutProbe {
     pub dialog_size: Cell<(f32, f32)>,
     pub window_size: Cell<(f32, f32)>,
     pub duplicate_left_width: Cell<f32>,
+    /// Actual rect of the browse tag-filter dropdown button, used to anchor its popup.
+    pub tag_filter_rect: Cell<[f32; 4]>,
     /// Available image preview area (logical points), used for zoom/pan clamping.
     pub preview_image_size: Cell<(f32, f32)>,
 }
@@ -272,6 +274,7 @@ pub struct BrowseState {
     pub search_due: Option<f64>,
     pub sort_field: MediaSortField,
     pub sort_descending: bool,
+    pub tag_filter_open: bool,
     pub rating_filter: RatingFilter,
     pub tag_match: TagMatchMode,
     pub checked_tag_ids: BTreeMap<i64, ()>,
@@ -306,6 +309,7 @@ impl Default for BrowseState {
             search_due: None,
             sort_field: MediaSortField::FileName,
             sort_descending: false,
+            tag_filter_open: false,
             rating_filter: RatingFilter::All,
             tag_match: TagMatchMode::All,
             checked_tag_ids: BTreeMap::new(),
@@ -808,6 +812,35 @@ impl ImportDialogState {
             ImportMode::Move => "剪切",
             ImportMode::Reference => "登记引用",
         }
+    }
+
+    /// Legacy `ModeBanner`: explains what the currently selected mode will do.
+    pub fn mode_banner(&self) -> &'static str {
+        match self.mode {
+            ImportMode::Move => "本次导入：剪切到资源库，原文件会从原位置移走，无法撤销。",
+            ImportMode::Reference => "本次导入：仅登记外部引用，文件保留在原位置。",
+            ImportMode::Copy => "本次导入：复制到资源库，原文件保留在原位置。",
+        }
+    }
+
+    /// Legacy `TargetSummary`: target folder description for the selected mode.
+    pub fn target_summary(&self) -> String {
+        if self.mode == ImportMode::Reference {
+            return "文件保留在原位置，仅登记引用。".to_string();
+        }
+        let target = match self.target_folder.as_deref().filter(|f| !f.is_empty()) {
+            Some(folder) => format!("资源库根目录\\{folder}"),
+            None => "资源库根目录".to_string(),
+        };
+        if self.mode == ImportMode::Move {
+            format!("目标文件夹：{target}。原文件会从原位置移走。")
+        } else {
+            format!("目标文件夹：{target}")
+        }
+    }
+
+    pub fn progress_percent(&self) -> f64 {
+        self.progress_value.clamp(0.0, 100.0)
     }
 }
 

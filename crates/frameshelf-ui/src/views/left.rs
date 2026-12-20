@@ -76,8 +76,7 @@ pub fn build_left_column(
 use rune::Color;
 
 fn build_folder_tree(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) -> El {
-    let _ = dark;
-    let mut panel = components::panel("pane-folder-tree", "文件夹树", t)
+    let mut panel = components::panel("pane-folder-tree", "资源库文件夹", t)
         .pane_size(height)
         .padding(8.0)
         .focusable(true)
@@ -95,96 +94,122 @@ fn build_folder_tree(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
             },
         );
 
-    // Header row: title + sort combo + folder actions.
+    // Header row: title + folder actions (legacy 资源库文件夹).
     panel = panel.child(
         row()
             .w_full()
             .items_center()
             .gap(6.0)
-            .child(components::section_heading("文件夹", t).grow(1.0))
             .child(
-                el().key("folder-sort-combo")
-                    .role("combobox")
-                    .label("文件夹排序方式")
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .h(24.0)
-                    .px(8.0)
-                    .center()
-                    .radius(radius::SM)
-                    .fill(t.bg)
-                    .border(1.0, t.card_border)
-                    .help("顶层文件夹排序方式")
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        let entries = vec![
-                            ("name".to_string(), "按名称排序".to_string()),
-                            ("manual".to_string(), "手动排序".to_string()),
-                        ];
-                        let selected = s.folder_tree.sort_mode.as_str();
-                        tx.popup_menu(
-                            PopupMenu::picker(entries, selected),
-                            "folder-sort-combo",
-                            |s: &mut AppState, picked, _| {
-                                let mode = match picked {
-                                    Some("manual") => {
-                                        frameshelf_core::models::FolderSortMode::Manual
-                                    }
-                                    Some("name") => frameshelf_core::models::FolderSortMode::Name,
-                                    _ => return,
-                                };
-                                s.set_folder_sort_mode(mode);
-                            },
-                        );
-                    })
-                    .child(
-                        text(match s.folder_tree.sort_mode {
-                            frameshelf_core::models::FolderSortMode::Name => "按名称排序 ▾",
-                            frameshelf_core::models::FolderSortMode::Manual => "手动排序 ▾",
-                        })
-                        .font(type_::LABEL)
-                        .color(t.text),
-                    ),
+                components::section_heading("资源库文件夹", t)
+                    .grow(1.0)
+                    .help("F2 重命名文件夹 · Delete 删除文件夹 · 右键可置顶、重命名或删除"),
             )
             .child(
                 components::button(
                     "folder-new",
                     "新建文件夹",
-                    "＋",
+                    "新建文件夹",
                     false,
                     s.has_library() && !s.is_busy(),
                     t,
                     accent,
                 )
                 .h(24.0)
+                .px(7.0)
+                .help("在选中的文件夹（或资源库根目录）下新建子文件夹")
                 .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_new_folder_dialog()),
             )
             .child(
-                components::button(
+                components::danger_button(
                     "folder-delete",
                     "删除文件夹",
-                    "－",
-                    false,
+                    "删除文件夹",
                     s.has_library() && !s.is_busy() && s.folder_tree.selected.is_library_folder(),
                     t,
-                    accent,
+                    crate::theme::danger(dark),
                 )
                 .h(24.0)
+                .px(7.0)
+                .help("删除选中的文件夹及其中的所有文件和子文件夹（Delete）")
                 .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_delete_folder_confirm()),
             ),
     );
+
+    if s.folder_tree.has_folders {
+        panel = panel.child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(
+                    text("排序")
+                        .font(type_::LABEL)
+                        .color(crate::theme::muted(dark)),
+                )
+                .child(
+                    el().key("folder-sort-combo")
+                        .role("combobox")
+                        .label("文件夹排序方式")
+                        .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .grow(1.0)
+                        .h(26.0)
+                        .px(8.0)
+                        .center()
+                        .radius(radius::SM)
+                        .fill(t.bg)
+                        .border(1.0, t.card_border)
+                        .help("顶层文件夹可按名称排序，或按「置顶」记录的手动顺序显示；子文件夹始终按名称排序")
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            let entries = vec![
+                                ("name".to_string(), "按名称排序".to_string()),
+                                ("manual".to_string(), "手动排序".to_string()),
+                            ];
+                            let selected = s.folder_tree.sort_mode.as_str();
+                            tx.popup_menu(
+                                PopupMenu::picker(entries, selected),
+                                "folder-sort-combo",
+                                |s: &mut AppState, picked, _| {
+                                    let mode = match picked {
+                                        Some("manual") => {
+                                            frameshelf_core::models::FolderSortMode::Manual
+                                        }
+                                        Some("name") => {
+                                            frameshelf_core::models::FolderSortMode::Name
+                                        }
+                                        _ => return,
+                                    };
+                                    s.set_folder_sort_mode(mode);
+                                },
+                            );
+                        })
+                        .child(
+                            text(match s.folder_tree.sort_mode {
+                                frameshelf_core::models::FolderSortMode::Name => "按名称排序",
+                                frameshelf_core::models::FolderSortMode::Manual => "手动排序",
+                            })
+                            .font(type_::LABEL)
+                            .color(t.text),
+                        ),
+                ),
+        );
+    }
 
     let mut list = col().key("folder-tree-list").w_full().gap(1.0);
     if s.has_library() {
         let selected = &s.folder_tree.selected;
         let expanded = &s.folder_tree.expanded;
         for node in &s.folder_tree.roots {
-            list = list.child(build_folder_node(s, node, 0, selected, expanded, t, accent));
+            list = list.child(build_folder_node(
+                s, node, 0, selected, expanded, t, accent, dark,
+            ));
         }
     } else {
         list = list.child(
-            text("请先新建或打开资源库")
-                .font(type_::BODY)
-                .color(t.text_secondary)
+            text("打开资源库后显示文件夹")
+                .font(type_::LABEL)
+                .color(crate::theme::muted(dark))
                 .wrap(),
         );
     }
@@ -212,6 +237,7 @@ impl PaneSizeExt for El {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_folder_node(
     s: &AppState,
     node: &FolderNode,
@@ -220,6 +246,7 @@ fn build_folder_node(
     expanded: &HashSet<FolderKey>,
     t: Theme,
     accent: Color,
+    dark: bool,
 ) -> El {
     let key = FolderKey::from_node(node);
     let row_key = folder_node_key(&key);
@@ -297,34 +324,25 @@ fn build_folder_node(
         })
         .child(toggle)
         .child(
-            text(if key.is_referenced_root() || key.is_all() {
-                if key.is_all() {
-                    "▣".to_string()
-                } else {
-                    "⇱".to_string()
-                }
-            } else {
-                "▰".to_string()
-            })
-            .font(type_::LABEL)
-            .color(if is_selected {
-                accent
-            } else {
-                t.text_secondary
-            }),
-        )
-        .child(
             text(label)
-                .font(type_::BODY)
+                .font(type_::LABEL)
                 .color(if is_selected { accent } else { t.text })
                 .truncate()
-                .grow(1.0),
+                .grow(1.0)
+                .help(node.folder.clone().unwrap_or_default()),
         )
         .child(
-            text(count.to_string())
-                .key(format!("{row_key}-count"))
-                .font(type_::LABEL)
-                .color(t.text_secondary),
+            el().px(6.0)
+                .h(18.0)
+                .center()
+                .radius(8.0)
+                .fill(t.control_off)
+                .child(
+                    text(count.to_string())
+                        .key(format!("{row_key}-count"))
+                        .font(rune::TextStyle::new(10.0, 500.0))
+                        .color(crate::theme::muted(dark)),
+                ),
         );
 
     let mut output = col().w_full().gap(1.0).child(row_el);
@@ -338,6 +356,7 @@ fn build_folder_node(
                 expanded,
                 t,
                 accent,
+                dark,
             ));
         }
     }
@@ -356,9 +375,9 @@ fn open_folder_context_menu(s: &AppState, key: &FolderKey, press: PointerPress, 
     let menu = PopupMenu::new()
         .item(PopupItem::new("pin", "置顶").enabled(top_level))
         .separator()
+        .item(PopupItem::new("rename", "重命名文件夹"))
         .item(PopupItem::new("new-folder", "新建子文件夹"))
-        .item(PopupItem::new("rename", "重命名"))
-        .item(PopupItem::new("delete", "删除").destructive(true));
+        .item(PopupItem::new("delete", "删除文件夹").destructive(true));
     let key = key.clone();
     tx.popup_menu(
         menu,
@@ -374,7 +393,6 @@ fn open_folder_context_menu(s: &AppState, key: &FolderKey, press: PointerPress, 
 }
 
 fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) -> El {
-    let _ = dark;
     let mut panel = components::panel("pane-tag-manager", "标签管理", t)
         .w_full()
         .h(height)
@@ -386,115 +404,137 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
             .w_full()
             .items_center()
             .gap(6.0)
-            .child(components::section_heading("标签管理", t).grow(1.0))
             .child(
-                components::button(
+                components::section_heading("标签管理", t)
+                    .grow(1.0)
+                    .help("分组只用于整理标签：在这里和「添加标签」时按分组折叠、查找，不影响筛选"),
+            )
+            .child(
+                components::flat_button(
                     "tag-group-add",
                     "新建标签分组",
                     "＋ 分组",
                     false,
-                    s.has_library() && !s.is_busy(),
                     t,
                     accent,
+                    dark,
                 )
-                .h(24.0)
+                .help("新建标签分组，把标签归类，方便查找")
                 .on_press(|s: &mut AppState, _tx: &mut Tx| s.start_new_tag_group_dialog()),
             ),
     );
 
     let has_groups = !s.catalog.groups.is_empty();
-    let mut new_row = row().w_full().gap(6.0).items_center().child(
-        text_input(&s.catalog.new_tag_edit, type_::LABEL)
-            .key("tag-new-name")
-            .label("新标签名称")
-            .placeholder("新标签名称", t.text_secondary)
-            .single_line()
-            .align_y(Align::Center)
-            .h(26.0)
-            .px(8.0)
-            .grow(1.0)
-            .radius(radius::SM)
-            .fill(t.bg)
-            .border(1.0, t.card_border)
-            .focus_border(accent)
-            .color(t.text)
-            .on_edit(|s: &mut AppState| &mut s.catalog.new_tag_edit)
-            .on_submit(|s: &mut AppState, _tx: &mut Tx| s.create_tag_from_input()),
-    );
-    if has_groups {
-        new_row = new_row.child(
-            el().key("tag-target-group")
-                .role("combobox")
-                .label("添加到分组")
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .h(26.0)
-                .px(8.0)
-                .center()
+    let new_row = row()
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .child(
+            text_input(&s.catalog.new_tag_edit, type_::LABEL)
+                .key("tag-new-name")
+                .label("新标签名称")
+                .placeholder("新标签名称", t.text_secondary)
+                .single_line()
+                .align_y(Align::Center)
+                .h(28.0)
+                .px(7.0)
+                .grow(1.0)
                 .radius(radius::SM)
                 .fill(t.bg)
                 .border(1.0, t.card_border)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    let entries: Vec<(String, String)> = s
-                        .tag_group_options()
-                        .into_iter()
-                        .map(|option| {
-                            (
-                                option
-                                    .id
-                                    .map(|id| id.to_string())
-                                    .unwrap_or_else(|| "-1".to_string()),
-                                option.name,
-                            )
-                        })
-                        .collect();
-                    let selected = s
-                        .catalog
-                        .selected_target_group
-                        .map(|id| id.to_string())
-                        .unwrap_or_else(|| "-1".to_string());
-                    tx.popup_menu(
-                        PopupMenu::picker(entries, &selected),
-                        "tag-target-group",
-                        |s: &mut AppState, picked, _| {
-                            if let Some(id) = picked {
-                                s.catalog.selected_target_group = if id == "-1" {
-                                    None
-                                } else {
-                                    id.parse::<i64>().ok()
-                                };
-                            }
-                        },
-                    );
-                })
-                .child(
-                    text(format!(
-                        "添加到：{} ▾",
-                        s.tag_group_options()
-                            .into_iter()
-                            .find(|option| option.id == s.catalog.selected_target_group)
-                            .map(|option| option.name)
-                            .unwrap_or_else(|| "未分组".to_string())
-                    ))
-                    .font(type_::LABEL)
-                    .color(t.text),
-                ),
-        );
-    }
-    new_row = new_row.child(
-        components::button(
-            "tag-add",
-            "添加标签",
-            "添加",
-            true,
-            s.has_library() && !s.is_busy(),
-            t,
-            accent,
+                .focus_border(accent)
+                .color(t.text)
+                .help("输入新标签名称，按 Enter 添加")
+                .on_edit(|s: &mut AppState| &mut s.catalog.new_tag_edit)
+                .on_submit(|s: &mut AppState, _tx: &mut Tx| s.create_tag_from_input()),
         )
-        .h(26.0)
-        .on_press(|s: &mut AppState, _tx: &mut Tx| s.create_tag_from_input()),
-    );
+        .child(
+            components::button(
+                "tag-add",
+                "添加标签",
+                "添加",
+                true,
+                s.has_library() && !s.is_busy(),
+                t,
+                accent,
+            )
+            .h(28.0)
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.create_tag_from_input()),
+        );
     panel = panel.child(new_row);
+
+    if has_groups {
+        let target_row = row()
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .child(
+                text("添加到")
+                    .font(type_::LABEL)
+                    .color(crate::theme::muted(dark)),
+            )
+            .child(
+                el().key("tag-target-group")
+                    .role("combobox")
+                    .label("新标签的分组")
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .grow(1.0)
+                    .h(26.0)
+                    .px(7.0)
+                    .center()
+                    .radius(radius::SM)
+                    .fill(t.bg)
+                    .border(1.0, t.card_border)
+                    .help("新建的标签放入这个分组")
+                    .on_press(|s: &mut AppState, tx: &mut Tx| {
+                        let entries: Vec<(String, String)> = s
+                            .tag_group_options()
+                            .into_iter()
+                            .map(|option| {
+                                (
+                                    option
+                                        .id
+                                        .map(|id| id.to_string())
+                                        .unwrap_or_else(|| "-1".to_string()),
+                                    option.name,
+                                )
+                            })
+                            .collect();
+                        let selected = s
+                            .catalog
+                            .selected_target_group
+                            .map(|id| id.to_string())
+                            .unwrap_or_else(|| "-1".to_string());
+                        tx.popup_menu(
+                            PopupMenu::picker(entries, &selected),
+                            "tag-target-group",
+                            |s: &mut AppState, picked, _| {
+                                if let Some(id) = picked {
+                                    s.catalog.selected_target_group = if id == "-1" {
+                                        None
+                                    } else {
+                                        id.parse::<i64>().ok()
+                                    };
+                                }
+                            },
+                        );
+                    })
+                    .child(
+                        text(
+                            s.tag_group_options()
+                                .into_iter()
+                                .find(|option| option.id == s.catalog.selected_target_group)
+                                .map(|option| option.name)
+                                .unwrap_or_else(|| "未分组".to_string()),
+                        )
+                        .font(type_::LABEL)
+                        .color(t.text),
+                    ),
+            );
+        panel = panel.child(target_row);
+    }
+
     if let Some(error) = &s.catalog.error_text {
         panel = panel.child(
             text(error.clone())
@@ -508,9 +548,9 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
     let mut content = col().key("tag-manager-list").w_full().gap(4.0);
     if s.catalog.tags.is_empty() {
         content = content.child(
-            text("还没有标签，可在上方输入名称后点击「添加」。")
+            text("还没有标签，在上方输入名称后点击“添加”。")
                 .font(type_::LABEL)
-                .color(t.text_secondary)
+                .color(crate::theme::muted(dark))
                 .wrap(),
         );
     } else {
@@ -544,27 +584,26 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                             .color(t.text_secondary),
                     )
                     .child(
-                        text(format!("{} ({})", section_name, section_tag_count))
+                        text(format!("{}（{}）", section_name, section_tag_count))
                             .font(type_::LABEL)
                             .color(t.text)
                             .truncate()
-                            .grow(1.0),
+                            .grow(1.0)
+                            .help(section_name.clone()),
                     );
                 if let Some(group_id) = group_id {
                     header = header
                         .child(
-                            components::button(
-                                "tag-group-rename",
+                            components::flat_button(
+                                format!("tag-group-rename-{group_id}"),
                                 "重命名分组",
-                                "✎",
+                                "重命名",
                                 false,
-                                true,
                                 t,
                                 accent,
+                                dark,
                             )
-                            .key(format!("tag-group-rename-{group_id}"))
-                            .h(20.0)
-                            .px(6.0)
+                            .help("重命名分组")
                             .on_press(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.start_rename_tag_group_dialog(group_id)
@@ -572,18 +611,16 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                             ),
                         )
                         .child(
-                            components::button(
-                                "tag-group-delete",
+                            components::flat_button(
+                                format!("tag-group-delete-{group_id}"),
                                 "删除分组",
-                                "×",
-                                false,
+                                "删除",
                                 true,
                                 t,
                                 accent,
+                                dark,
                             )
-                            .key(format!("tag-group-delete-{group_id}"))
-                            .h(20.0)
-                            .px(6.0)
+                            .help("删除分组（标签会变为未分组）")
                             .on_press(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.request_delete_tag_group(group_id)
@@ -605,37 +642,51 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                         .label(format!("标签 {}", tag_name))
                         .w_full()
                         .h(24.0)
-                        .px(if section.show_header { 16.0 } else { 4.0 })
+                        .pl(if section.show_header { 24.0 } else { 10.0 })
+                        .pr(2.0)
                         .items_center()
-                        .gap(4.0)
+                        .gap(2.0)
                         .radius(radius::SM)
                         .hover_fill(t.hover)
                         .cursor(Cursor::Pointer)
+                        .help("右键可重命名、移动到分组或删除")
                         .on_secondary_press(
                             move |s: &mut AppState, press: PointerPress, tx: &mut Tx| {
                                 open_tag_context_menu(s, &tag_for_row, press, tx);
                             },
                         )
                         .child(
-                            text(format!("{}  {}", tag_name, tag.media_count))
-                                .font(type_::BODY)
+                            text(tag_name.clone())
+                                .font(type_::LABEL)
                                 .color(t.text)
                                 .truncate()
-                                .grow(1.0),
+                                .grow(1.0)
+                                .help(tag_name.clone()),
                         )
                         .child(
-                            components::button(
-                                "tag-rename",
+                            el().px(6.0)
+                                .h(18.0)
+                                .center()
+                                .radius(8.0)
+                                .fill(t.control_off)
+                                .help("使用该标签的媒体数量")
+                                .child(
+                                    text(tag.media_count.to_string())
+                                        .font(rune::TextStyle::new(10.0, 500.0))
+                                        .color(crate::theme::muted(dark)),
+                                ),
+                        )
+                        .child(
+                            components::flat_button(
+                                format!("tag-rename-{tag_id}"),
                                 "重命名标签",
-                                "✎",
+                                "重命名",
                                 false,
-                                true,
                                 t,
                                 accent,
+                                dark,
                             )
-                            .key(format!("tag-rename-{tag_id}"))
-                            .h(20.0)
-                            .px(6.0)
+                            .help("重命名标签")
                             .on_press(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.start_rename_tag_dialog(tag_id)
@@ -643,18 +694,16 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                             ),
                         )
                         .child(
-                            components::button(
-                                "tag-delete",
+                            components::flat_button(
+                                format!("tag-delete-{tag_id}"),
                                 "删除标签",
-                                "×",
-                                false,
+                                "删除",
                                 true,
                                 t,
                                 accent,
+                                dark,
                             )
-                            .key(format!("tag-delete-{tag_id}"))
-                            .h(20.0)
-                            .px(6.0)
+                            .help("删除标签")
                             .on_press(
                                 move |s: &mut AppState, _tx: &mut Tx| s.request_delete_tag(tag_id),
                             ),
@@ -684,17 +733,19 @@ fn open_tag_context_menu(
     press: PointerPress,
     tx: &mut Tx,
 ) {
-    let mut menu = PopupMenu::new()
-        .item(PopupItem::new("rename", "重命名"))
-        .item(PopupItem::new("delete", "删除").destructive(true))
-        .separator();
+    let mut menu = PopupMenu::new().item(PopupItem::new("rename", "重命名标签"));
     let targets = s.tag_move_targets(tag);
-    for (index, target) in targets.iter().enumerate() {
-        menu = menu.item(PopupItem::new(
-            format!("move-{index}"),
-            format!("移到：{}", target.name),
-        ));
+    if !targets.is_empty() {
+        menu = menu.separator();
+        for (index, target) in targets.iter().enumerate() {
+            menu = menu.item(PopupItem::new(
+                format!("move-{index}"),
+                format!("移到：{}", target.name),
+            ));
+        }
     }
+    menu = menu.separator();
+    menu = menu.item(PopupItem::new("delete", "删除标签").destructive(true));
     let tag_id = tag.id;
     let targets_for_pick: Vec<(String, Option<i64>, String)> = targets
         .into_iter()

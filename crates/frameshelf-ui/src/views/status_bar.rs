@@ -1,66 +1,110 @@
-//! Status bar with single progress slot and shortcut hint.
+//! Status bar: single progress slot, status text, import status and shortcut hint.
 
 use rune::tok::{Theme, type_};
-use rune::{Color, El, col, row, text};
+use rune::{Color, El, col, el, row, text};
 
-use crate::app_state::AppState;
-use crate::components;
+use crate::app_state::{AppState, DialogState};
 
-pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
+pub fn build(s: &AppState, t: Theme, accent: Color, _dark: bool) -> El {
     let status = s.status_text();
-    let mut bar = row()
+    let mut left = row()
+        .key("status-left")
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(10.0)
+        .items_center();
+
+    // Progress sits immediately before the status text, sharing the left region.
+    if let Some(progress) = s.progress.active_status() {
+        let width = 96.0_f32;
+        let fill_width = if progress.is_indeterminate {
+            width * 0.35
+        } else {
+            width * (progress.percent().clamp(0.0, 100.0) as f32 / 100.0)
+        };
+        left = left.child(
+            row()
+                .key("status-progress")
+                .gap(7.0)
+                .items_center()
+                .help("后台进度：读取视频时长、移动或移出文件、删除文件夹、读取资源库，都显示在同一处；正在执行的操作优先于后台读取")
+                .child(
+                    el().key("status-progress-bar")
+                        .role("progressbar")
+                        .label("进度")
+                        .range_value(progress.percent().clamp(0.0, 100.0), 0.0, 100.0)
+                        .w(width)
+                        .h(5.0)
+                        .radius(2.5)
+                        .fill(t.control_track)
+                        .child(
+                            el().w(fill_width.max(2.0))
+                                .h(5.0)
+                                .radius(2.5)
+                                .fill(accent),
+                        ),
+                )
+                .child(
+                    text(progress.text.clone())
+                        .key("status-progress-text")
+                        .font(type_::LABEL)
+                        .color(crate::theme::muted(_dark))
+                        .truncate()
+                        .help(progress.text.clone()),
+                ),
+        );
+    }
+
+    left = left.child(
+        text(status.clone())
+            .key("status-text")
+            .font(type_::LABEL)
+            .color(t.text_secondary)
+            .truncate()
+            .grow(1.0)
+            .help(status.clone()),
+    );
+
+    let import_status = match s.dialog.as_ref() {
+        Some(DialogState::Import(state)) if state.is_running => Some(state.progress_text.clone()),
+        _ => None,
+    };
+
+    let mut right = row().gap(14.0).items_center();
+    if let Some(import_status) = import_status {
+        right = right.child(
+            text(import_status.clone())
+                .key("import-status-text")
+                .font(type_::LABEL)
+                .color(accent)
+                .truncate()
+                .help(import_status),
+        );
+    }
+    right = right.child(
+        text("Ctrl+滚轮缩放 · F2 重命名（多选批量） · Delete 移出 · Enter 打开 · 拖入文件导入 · 播放时 ←/→ 快退快进、↑/↓ 音量")
+            .key("shortcut-hint")
+            .font(type_::LABEL)
+            .color(crate::theme::muted(_dark))
+            .truncate(),
+    );
+
+    col()
         .key("status-bar")
         .role("status")
-        .label(status.clone())
+        .label(status)
         .w_full()
         .h(crate::layout::STATUS_H)
-        .px(12.0)
-        .gap(12.0)
-        .items_center()
+        .px(14.0)
         .fill(t.card)
         .border(1.0, t.control_off)
         .child(
-            text(status)
-                .key("status-text")
-                .font(type_::LABEL)
-                .color(t.text_secondary)
-                .truncate()
-                .grow(1.0),
-        );
-
-    if let Some(progress) = s.progress.active_status() {
-        bar = bar
-            .child(components::progress_bar(
-                "status-progress-bar",
-                progress.percent(),
-                progress.is_indeterminate,
-                t,
-                accent,
-            ))
-            .child(
-                text(progress.text.clone())
-                    .key("status-progress-text")
-                    .font(type_::LABEL)
-                    .color(accent)
-                    .truncate(),
-            )
-            .child(
-                text(if progress.is_indeterminate {
-                    String::new()
-                } else {
-                    format!("{:.0}%", progress.percent())
-                })
-                .key("status-progress-percent")
-                .font(type_::LABEL)
-                .color(t.text_secondary),
-            );
-    }
-    let _ = (accent, dark);
-    let _ = col;
-    bar.child(
-        text("F2 重命名 · Delete 移出 · Ctrl+M 移动 · Enter 打开")
-            .key("shortcut-hint")
-            .font(type_::LABEL)
-            .color(t.text_secondary),
-    )
+            row()
+                .w_full()
+                .h_full()
+                .items_center()
+                .gap(12.0)
+                .child(left)
+                .child(right),
+        )
 }

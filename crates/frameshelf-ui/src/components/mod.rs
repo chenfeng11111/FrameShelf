@@ -70,10 +70,34 @@ pub fn danger_button(
     t: Theme,
     danger: Color,
 ) -> El {
-    button(key, label, caption, false, enabled, t, danger)
-        .fill(danger.alpha(0.16))
-        .hover_fill(danger.alpha(0.26))
-        .border(1.0, danger.alpha(0.55))
+    let caption = caption.into();
+    el().key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(enabled)
+        .press_on_return()
+        .cursor(if enabled {
+            Cursor::Pointer
+        } else {
+            Cursor::Default
+        })
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .radius(radius::SM)
+        .fill(t.control_off)
+        .hover_fill(if enabled {
+            danger.alpha(0.14)
+        } else {
+            t.control_off
+        })
+        .press_fill(t.press)
+        .disabled(!enabled)
+        .child(text(caption).font(type_::LABEL).color(if enabled {
+            danger
+        } else {
+            t.text_secondary
+        }))
 }
 
 pub fn section_heading(caption: impl Into<String>, t: Theme) -> El {
@@ -172,6 +196,48 @@ pub fn field_label(caption: impl Into<String>, t: Theme) -> El {
         .font(type_::LABEL)
         .color(t.text_secondary)
         .w(92.0)
+}
+
+/// Compact label column used by the detail panel (legacy width 56).
+pub fn compact_field_label(caption: impl Into<String>, t: Theme) -> El {
+    let caption: String = caption.into();
+    text(caption)
+        .font(type_::LABEL)
+        .color(t.text_secondary)
+        .w(56.0)
+}
+
+/// Flat, borderless text button used by tag manager rows (legacy `FlatButtonStyle`).
+pub fn flat_button(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    caption: impl Into<String>,
+    danger: bool,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+) -> El {
+    let caption = caption.into();
+    let label = label.into();
+    let foreground = if danger {
+        crate::theme::danger(dark)
+    } else {
+        accent
+    };
+    el().key(key.into())
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .h(22.0)
+        .px(5.0)
+        .center()
+        .radius(radius::SM)
+        .fill(Color::TRANSPARENT)
+        .hover_fill(t.hover)
+        .press_fill(t.press)
+        .child(text(caption).font(type_::LABEL).color(foreground))
 }
 
 pub fn info_text(caption: impl Into<String>, t: Theme) -> El {

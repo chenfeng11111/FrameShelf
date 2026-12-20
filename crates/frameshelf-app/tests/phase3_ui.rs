@@ -11,6 +11,7 @@ use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{
     AppSettings, DuplicateCandidate, DuplicateGroupVisualKind, DuplicateScanResult, MediaKind,
     MediaLocationKind, MediaMarker, MediaMetadata, MediaQuery, MediaRecord, Tag, TagGroup,
+    TagMatchMode,
 };
 use frameshelf_core::rules::natural_sort::PortableNaturalComparer;
 use frameshelf_core::services::playback::MediaPlaybackCoordinator;
@@ -526,10 +527,24 @@ fn rating_tag_picker_and_rating_note_flow() {
     });
     assert!(rt.find("dialog-tag-picker").is_none());
 
-    // Tag manager inline filter chip toggles and filters browse.
+    // Tag filter dropdown: open the list, multi-select a tag, and switch AND/OR mode inside it.
+    rt.click("browse-tag-filter");
+    frame(&mut rt);
+    assert!(rt.find("tag-filter-popup").is_some());
     rt.click(&format!("filter-tag-{}", tag.id));
     wait_until(&mut rt, "tag filter", |s| {
         s.browse.checked_tag_ids.contains_key(&tag.id) && s.browse.items.len() == 1
+    });
+    rt.frame(0.0);
+    assert!(rt.find("tag-filter-popup").is_some());
+    rt.click("browse-tag-match-any");
+    wait_until(&mut rt, "tag match any", |s| {
+        s.browse.tag_match == TagMatchMode::Any
+    });
+    rt.frame(0.0);
+    rt.click("browse-tag-match-all");
+    wait_until(&mut rt, "tag match all", |s| {
+        s.browse.tag_match == TagMatchMode::All
     });
 }
 

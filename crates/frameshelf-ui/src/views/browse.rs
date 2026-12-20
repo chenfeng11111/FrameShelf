@@ -40,34 +40,28 @@ pub fn build_center(s: &AppState, width: f32, t: Theme, accent: Color, dark: boo
 }
 
 fn build_empty_state(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
-    let _ = dark;
-    let mut col_el = col()
+    let col_el = col()
         .key("browse-empty")
         .w_full()
         .grow(1.0)
         .center()
-        .gap(12.0)
+        .gap(0.0)
         .child(
-            text("尚未打开资源库")
+            text("尚未打开资源库。")
                 .key("empty-title")
-                .font(type_::TITLE)
-                .color(t.text),
-        )
-        .child(
-            text("新建一个资源库，或打开已有资源库开始整理媒体。")
-                .font(type_::BODY)
-                .color(t.text_secondary)
-                .wrap(),
+                .font(rune::TextStyle::new(14.0, 400.0))
+                .color(t.text_secondary),
         )
         .child(
             row()
                 .gap(8.0)
+                .mt(14.0)
                 .child(
                     components::button(
                         "empty-new-library",
                         "新建资源库",
                         "新建资源库",
-                        true,
+                        false,
                         true,
                         t,
                         accent,
@@ -99,22 +93,7 @@ fn build_empty_state(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                     }),
                 ),
         );
-    if !s.settings.recent_libraries.is_empty() {
-        col_el = col_el.child(
-            text(format!(
-                "最近：{}",
-                s.settings
-                    .recent_libraries
-                    .iter()
-                    .take(3)
-                    .map(|item| item.name.clone())
-                    .collect::<Vec<_>>()
-                    .join("、")
-            ))
-            .font(type_::LABEL)
-            .color(t.text_secondary),
-        );
-    }
+    let _ = (s, dark);
     col_el
 }
 
@@ -127,8 +106,7 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
         .grow(1.0)
         .min_h(0.0)
         .gap(6.0)
-        .child(build_toolbar(s, t, accent, dark))
-        .child(build_filter_chips(s, t, accent));
+        .child(build_toolbar(s, t, accent, dark));
 
     if let Some(rename) = &s.browse.rename {
         let caption = if rename.is_batch {
@@ -200,7 +178,7 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
                 .color(t.text_secondary),
         )
     } else if s.browse.items.is_empty() {
-        build_empty_result(s, t, accent)
+        build_empty_result(s, t, accent, dark)
     } else {
         build_grid(s, cols, t, accent, dark)
     };
@@ -269,8 +247,8 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     let search = text_input(&s.browse.search_edit, type_::BODY)
         .key("search-input")
         .role("searchbox")
-        .label("搜索媒体")
-        .placeholder("搜索文件名（支持中文）", t.text_secondary)
+        .label("搜索文件名")
+        .placeholder("搜索文件名", t.text_secondary)
         .single_line()
         .align_y(Align::Center)
         .w(210.0)
@@ -281,6 +259,7 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .border(1.0, t.card_border)
         .focus_border(accent)
         .color(t.text)
+        .help("按文件名搜索")
         .on_edit(|s: &mut AppState| &mut s.browse.search_edit)
         .on_input_change(|s: &mut AppState, tx: &mut Tx| {
             let clock = tx.clock();
@@ -292,15 +271,17 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     let sort_combo = el()
         .key("browse-sort")
         .role("combobox")
-        .label("排序字段")
+        .label("排序方式")
         .focusable(true)
         .cursor(Cursor::Pointer)
+        .w(112.0)
         .h(28.0)
         .px(8.0)
         .center()
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
+        .help("排序方式")
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             let entries: Vec<(String, String)> = sort_options()
                 .into_iter()
@@ -321,45 +302,45 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
             );
         })
         .child(
-            text(format!(
-                "{} ▾",
+            text(
                 sort_labels
                     .iter()
                     .find(|(field, _)| *field == s.browse.sort_field)
                     .map(|(_, label)| *label)
-                    .unwrap_or("文件名")
-            ))
+                    .unwrap_or("文件名"),
+            )
             .font(type_::LABEL)
             .color(t.text),
         );
 
-    let dir_button = components::button(
+    let dir_enabled = !s.is_random_sort();
+    let dir_button = components::checkbox(
         "browse-sort-dir",
-        "切换升序降序",
-        if s.browse.sort_descending {
-            "↓ 降序"
-        } else {
-            "↑ 升序"
-        },
-        false,
-        !s.is_random_sort(),
+        "按所选字段降序排列（随机排序不使用方向）",
+        "降序",
+        s.browse.sort_descending,
         t,
         accent,
     )
-    .on_press(|s: &mut AppState, _tx: &mut Tx| {
-        let next = !s.browse.sort_descending;
-        s.set_sort_descending(next);
+    .help("按所选字段降序排列（随机排序不使用方向）")
+    .disabled(!dir_enabled)
+    .on_press(move |s: &mut AppState, _tx: &mut Tx| {
+        if !s.is_random_sort() {
+            let next = !s.browse.sort_descending;
+            s.set_sort_descending(next);
+        }
     });
 
     let shuffle = components::button(
         "browse-shuffle",
-        "随机排序（换一个种子）",
+        "随机排序",
         "随机",
         s.is_random_sort(),
         true,
         t,
         accent,
     )
+    .help("随机排序：每点一次换一种顺序")
     .on_press(|s: &mut AppState, _tx: &mut Tx| s.shuffle_random());
 
     let rating_filter = RatingFilter::OPTIONS[s.browse.rating_filter.index()];
@@ -369,12 +350,14 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .label("评分筛选")
         .focusable(true)
         .cursor(Cursor::Pointer)
+        .w(116.0)
         .h(28.0)
         .px(8.0)
         .center()
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
+        .help("评分筛选")
         .on_press(|s: &mut AppState, tx: &mut Tx| {
             let entries: Vec<(String, String)> = RatingFilter::OPTIONS
                 .iter()
@@ -397,58 +380,87 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
             );
         })
         .child(
-            text(format!("评分：{} ▾", rating_filter.label()))
+            text(format!("评分：{}", rating_filter.label()))
                 .font(type_::LABEL)
                 .color(t.text),
         );
 
-    let match_combo = el()
-        .key("browse-tag-match")
-        .role("combobox")
-        .label("标签匹配方式")
+    let checked_tag_count = s.browse.checked_tag_ids.len();
+    let tag_filter_caption = if checked_tag_count == 0 {
+        "标签筛选".to_string()
+    } else {
+        format!("标签筛选（{checked_tag_count}）")
+    };
+    let tag_filter_active = s.browse.tag_filter_open || checked_tag_count > 0;
+    let tag_filter_button = el()
+        .key("browse-tag-filter")
+        .role("button")
+        .label("按标签筛选")
         .focusable(true)
+        .press_on_return()
         .cursor(Cursor::Pointer)
         .h(28.0)
-        .px(8.0)
+        .px(12.0)
         .center()
         .radius(radius::SM)
-        .fill(t.bg)
-        .border(1.0, t.card_border)
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
-            let entries = vec![
-                ("all".to_string(), "同时满足所选标签".to_string()),
-                ("any".to_string(), "满足任一标签".to_string()),
-            ];
-            let selected = s.browse.tag_match.as_str();
-            tx.popup_menu(
-                PopupMenu::picker(entries, selected),
-                "browse-tag-match",
-                |s: &mut AppState, picked, tx| {
-                    let mode = match picked {
-                        Some("any") => TagMatchMode::Any,
-                        Some("all") => TagMatchMode::All,
-                        _ => return,
-                    };
-                    s.set_tag_match(mode);
-                    tx.focus("pane-center", false);
-                },
-            );
+        .fill(if tag_filter_active {
+            accent.alpha(0.16)
+        } else {
+            t.control_off
         })
+        .border(
+            1.0,
+            if tag_filter_active {
+                accent
+            } else {
+                t.card_border
+            },
+        )
+        .hover_fill(t.hover)
+        .help("按标签筛选")
+        .on_layout(|s: &mut AppState, rect: [f32; 4]| {
+            s.layout_probe.tag_filter_rect.set(rect);
+        })
+        .on_press(|s: &mut AppState, _tx: &mut Tx| s.toggle_tag_filter_popup())
         .child(
-            text(format!(
-                "标签：{} ▾",
-                match s.browse.tag_match {
-                    TagMatchMode::All => "全部",
-                    TagMatchMode::Any => "任一",
-                }
-            ))
-            .font(type_::LABEL)
-            .color(t.text),
+            text(format!("{tag_filter_caption} ▾"))
+                .font(type_::LABEL)
+                .color(t.text),
         );
 
     let cols = s.browse.items_per_row;
+    let zoom_value = (10 - cols) as f64;
+    let zoom_fraction = zoom_value / 8.0;
+    let zoom_slider = el()
+        .key("browse-zoom")
+        .role("slider")
+        .label("每行显示数量")
+        .focusable(true)
+        .w(110.0)
+        .h(20.0)
+        .items_center()
+        .range_value(zoom_value, 0.0, 8.0)
+        .range_step(1.0)
+        .help("每行显示数量（每行 2–10 个）")
+        .on_step(|s: &mut AppState, delta: i32, tx: &mut Tx| {
+            let current_value = 10 - s.browse.items_per_row as i32;
+            let next_value = (current_value + delta).clamp(0, 8);
+            s.set_items_per_row_anchored((10 - next_value) as usize, tx);
+        })
+        .child(
+            el().w(110.0)
+                .h(6.0)
+                .radius(3.0)
+                .fill(t.control_track)
+                .child(
+                    el().w((110.0 * zoom_fraction as f32).max(4.0))
+                        .h(6.0)
+                        .radius(3.0)
+                        .fill(accent),
+                ),
+        );
 
-    row()
+    let mut toolbar = row()
         .key("browse-toolbar")
         .w_full()
         .min_h(32.0)
@@ -460,30 +472,39 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .child(dir_button)
         .child(shuffle)
         .child(rating_combo)
-        .child(match_combo)
-        .child(
+        .child(tag_filter_button);
+    if s.has_filters() {
+        toolbar = toolbar.child(
             components::button(
                 "browse-clear-filters",
                 "清除筛选",
                 "清除筛选",
                 false,
-                s.has_filters(),
+                true,
                 t,
                 accent,
             )
+            .help("清除搜索、评分、标签和文件夹筛选")
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.clear_filters()),
+        );
+    }
+    toolbar
+        .child(zoom_slider)
+        .child(
+            text(format!("每行 {} 个", cols))
+                .key("browse-zoom-label")
+                .font(type_::LABEL)
+                .color(crate::theme::muted(dark)),
         )
-        .child(el().grow(1.0))
         .child(
             text(format!(
-                "{} · 每行 {} 个 · 已选 {}",
+                "{} · 已选 {}",
                 s.result_count_text(),
-                cols,
                 s.browse.selection.selected_count()
             ))
             .key("browse-result-count")
             .font(type_::LABEL)
-            .color(t.text_secondary),
+            .color(crate::theme::muted(dark)),
         )
 }
 
@@ -499,58 +520,193 @@ fn sort_options() -> Vec<(MediaSortField, &'static str)> {
     ]
 }
 
-fn build_filter_chips(s: &AppState, t: Theme, accent: Color) -> El {
-    if s.catalog.tags.is_empty() {
-        return row().w_full().h(0.0);
-    }
-    row()
-        .key("browse-filter-tags")
+fn tag_match_option(
+    key: &'static str,
+    label: &'static str,
+    caption: &str,
+    checked: bool,
+    t: Theme,
+    accent: Color,
+    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    el().key(key)
+        .role("radio")
+        .label(label)
+        .checked(checked)
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
         .w_full()
-        .flex_wrap()
+        .h(24.0)
+        .px(2.0)
         .gap(6.0)
-        .children(s.catalog.tags.iter().map(|tag| {
-            let tag_id = tag.id;
-            let checked = s.browse.checked_tag_ids.contains_key(&tag_id);
-            components::checkbox(
-                format!("filter-tag-{tag_id}"),
-                format!("按标签筛选 {}", tag.name),
-                format!("{} ({})", tag.name, tag.media_count),
-                checked,
-                t,
-                accent,
-            )
-            .h(22.0)
-            .on_press(move |s: &mut AppState, _tx: &mut Tx| s.toggle_filter_tag(tag_id))
-        }))
+        .items_center()
+        .radius(radius::SM)
+        .hover_fill(t.hover)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| handler(s, tx))
+        .child(
+            el().size(14.0, 14.0)
+                .radius(7.0)
+                .border(1.0, if checked { accent } else { t.card_border })
+                .fill(t.bg)
+                .center()
+                .child(if checked {
+                    el().size(7.0, 7.0).radius(3.5).fill(accent)
+                } else {
+                    el().size(0.0, 0.0)
+                }),
+        )
+        .child(text(caption.to_string()).font(type_::LABEL).color(t.text))
 }
 
-fn build_empty_result(s: &AppState, t: Theme, accent: Color) -> El {
-    let mut empty = col()
+/// Dropdown panel for tag filtering: multi-select tag list plus AND / OR matching mode.
+pub fn build_tag_filter_popup(
+    s: &AppState,
+    win_w: f32,
+    win_h: f32,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+) -> Option<El> {
+    if !s.browse.tag_filter_open || !s.has_library() {
+        return None;
+    }
+    let rect = s.layout_probe.tag_filter_rect.get();
+    let popup_w = 260.0_f32;
+    let popup_h = 330.0_f32;
+    let x = rect[0].min((win_w - popup_w - 8.0).max(8.0)).max(8.0);
+    let below = rect[1] + rect[3] + 4.0;
+    let y = if below + popup_h + 8.0 <= win_h {
+        below
+    } else {
+        (rect[1] - popup_h - 4.0).max(8.0)
+    };
+
+    let backdrop = el()
+        .key("tag-filter-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(crate::theme::rgba(0.0, 0.0, 0.0, 0.001))
+        .on_press(|s: &mut AppState, _tx: &mut Tx| s.close_tag_filter_popup());
+
+    let mut list = col().key("tag-filter-list").w_full().gap(1.0);
+    if s.catalog.tags.is_empty() {
+        list = list.child(
+            text("还没有标签，请先在标签管理中添加。")
+                .key("tag-filter-empty")
+                .font(rune::TextStyle::new(11.0, 400.0))
+                .color(crate::theme::muted(dark))
+                .wrap(),
+        );
+    } else {
+        for tag in &s.catalog.tags {
+            let tag_id = tag.id;
+            let checked = s.browse.checked_tag_ids.contains_key(&tag_id);
+            list = list.child(
+                components::checkbox(
+                    format!("filter-tag-{tag_id}"),
+                    format!("按标签筛选 {}", tag.name),
+                    format!("{}（{}）", tag.name, tag.media_count),
+                    checked,
+                    t,
+                    accent,
+                )
+                .w_full()
+                .h(26.0)
+                .px(4.0)
+                .radius(radius::SM)
+                .on_press(move |s: &mut AppState, _tx: &mut Tx| s.toggle_filter_tag(tag_id)),
+            );
+        }
+    }
+
+    let panel = col()
+        .key("tag-filter-popup")
+        .role("dialog")
+        .label("选择标签")
+        .pin(Some(x), Some(y), None, None)
+        .w(popup_w)
+        .padding(10.0)
+        .gap(6.0)
+        .radius(7.0)
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .shadow(8.0, 18.0, t.shadow)
+        .child(components::section_heading("选择标签", t))
+        .child(
+            col()
+                .key("tag-filter-scroll")
+                .w_full()
+                .max_h(220.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        )
+        .child(components::divider(t))
+        .child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .items_center()
+                .mb(2.0)
+                .child(components::section_heading("匹配方式", t).grow(1.0))
+                .child(
+                    text(match s.browse.tag_match {
+                        TagMatchMode::All => "且",
+                        TagMatchMode::Any => "或",
+                    })
+                    .font(rune::TextStyle::new(11.0, 500.0))
+                    .color(accent),
+                ),
+        )
+        .child(tag_match_option(
+            "browse-tag-match-all",
+            "同时满足所选标签（且）",
+            "同时满足所选标签（且）",
+            s.browse.tag_match == TagMatchMode::All,
+            t,
+            accent,
+            |s: &mut AppState, _tx: &mut Tx| s.set_tag_match(TagMatchMode::All),
+        ))
+        .child(tag_match_option(
+            "browse-tag-match-any",
+            "满足任一标签（或）",
+            "满足任一标签（或）",
+            s.browse.tag_match == TagMatchMode::Any,
+            t,
+            accent,
+            |s: &mut AppState, _tx: &mut Tx| s.set_tag_match(TagMatchMode::Any),
+        ));
+
+    Some(
+        col()
+            .key("tag-filter-layer")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .child(backdrop)
+            .child(panel),
+    )
+}
+
+fn build_empty_result(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
+    let empty = col()
         .key("browse-empty-result")
         .w_full()
         .grow(1.0)
         .center()
-        .gap(8.0)
+        .gap(6.0)
         .child(
             text(s.empty_message())
                 .key("browse-empty-text")
-                .font(type_::BODY)
+                .font(type_::TITLE)
                 .color(t.text_secondary),
+        )
+        .child(
+            text("使用工具栏的“导入…”，或把文件拖到这里。")
+                .key("browse-empty-hint")
+                .font(type_::LABEL)
+                .color(crate::theme::muted(dark)),
         );
-    if s.has_filters() {
-        empty = empty.child(
-            components::button(
-                "browse-empty-clear",
-                "清除筛选",
-                "清除筛选",
-                false,
-                true,
-                t,
-                accent,
-            )
-            .on_press(|s: &mut AppState, _tx: &mut Tx| s.clear_filters()),
-        );
-    }
+    let _ = accent;
     empty
 }
 
@@ -650,87 +806,139 @@ fn build_card(
     let id = item.record.id;
     let selected = s.browse.selection.selected.contains(&id);
     let name = item.record.file_name.clone();
-
-    let thumb_el = if item.is_missing {
-        col()
-            .key(format!("thumb-{id}"))
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .radius(radius::SM)
-            .fill(crate::theme::missing_fill(dark))
-            .center()
-            .gap(2.0)
-            .child(
-                text("✕")
-                    .font(type_::TITLE)
-                    .color(crate::theme::missing_border(dark)),
-            )
-            .child(
-                text("原文件丢失")
-                    .font(type_::LABEL)
-                    .color(crate::theme::missing_border(dark)),
-            )
-    } else if let Some(pixels) = s.thumbs.get(id) {
-        el().key(format!("thumb-{id}"))
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .radius(radius::SM)
-            .pixels_fit(pixels, SurfaceFit::Fill)
-    } else if s.thumbs.is_failed(id) {
-        el().key(format!("thumb-{id}"))
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .radius(radius::SM)
-            .fill(t.control_track)
-            .center()
-            .child(text("无法预览").font(type_::LABEL).color(t.text_secondary))
+    let extension = item
+        .record
+        .file_name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_uppercase())
+        .unwrap_or_default();
+    let is_referenced =
+        item.record.location_kind == frameshelf_core::models::MediaLocationKind::Referenced;
+    let kind_label = if item.record.kind == frameshelf_core::models::MediaKind::Video {
+        "视频"
     } else {
-        el().key(format!("thumb-{id}"))
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .radius(radius::SM)
-            .fill(t.control_track)
-            .center()
-            .child(text("加载中…").font(type_::LABEL).color(t.text_secondary))
+        "图片"
     };
+    let tile_bg = if item.is_missing {
+        crate::theme::missing_fill(dark)
+    } else {
+        crate::theme::tile(dark)
+    };
+    let mut thumb_content = col()
+        .key(format!("thumb-{id}"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .radius(radius::SM)
+        .clip_rounded(radius::SM)
+        .fill(tile_bg);
 
-    let second_line = format!(
-        "{} · {}{}{}",
-        if item.record.kind == frameshelf_core::models::MediaKind::Video {
-            "视频"
-        } else {
-            "图片"
-        },
-        frameshelf_core::rules::format::format_size(item.record.size_bytes),
-        if item.record.rating > 0 {
-            format!(" · {}★", item.record.rating)
-        } else {
-            String::new()
-        },
-        if item.tags.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " · {}",
-                item.tags
-                    .iter()
-                    .map(|tag| tag.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        }
-    );
+    if item.is_missing {
+        thumb_content = thumb_content.child(
+            col()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .center()
+                .gap(2.0)
+                .child(
+                    text("✕")
+                        .font(type_::TITLE)
+                        .color(crate::theme::danger(dark)),
+                )
+                .child(
+                    text("原文件丢失")
+                        .font(rune::TextStyle::new(10.0, 600.0))
+                        .color(crate::theme::danger(dark)),
+                ),
+        );
+    } else if let Some(pixels) = s.thumbs.get(id) {
+        thumb_content = thumb_content.child(
+            el().pin(Some(3.0), Some(3.0), Some(3.0), Some(3.0))
+                .pixels_fit(pixels, SurfaceFit::Fit),
+        );
+    } else {
+        thumb_content = thumb_content.child(
+            text(extension.clone())
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .center()
+                .font(rune::TextStyle::new(18.0, 600.0))
+                .color(crate::theme::muted(dark)),
+        );
+    }
+
+    let mut top_badges = row().gap(4.0).items_center();
+    if is_referenced {
+        top_badges = top_badges.child(
+            el().px(5.0)
+                .h(15.0)
+                .center()
+                .radius(4.0)
+                .fill(crate::theme::backdrop())
+                .child(
+                    text("引用")
+                        .font(rune::TextStyle::new(9.0, 500.0))
+                        .color(t.text_secondary),
+                ),
+        );
+    }
+    if item.is_missing {
+        top_badges = top_badges.child(
+            el().px(5.0)
+                .h(15.0)
+                .center()
+                .radius(4.0)
+                .fill(crate::theme::danger(dark))
+                .child(
+                    text("丢失")
+                        .font(rune::TextStyle::new(9.0, 600.0))
+                        .color(Color::WHITE),
+                ),
+        );
+    }
+    let overlays = col()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .padding(6.0)
+        .justify_between()
+        .child(top_badges)
+        .child(
+            row().w_full().justify_end().child(
+                el().px(5.0)
+                    .h(15.0)
+                    .center()
+                    .radius(4.0)
+                    .fill(crate::theme::backdrop())
+                    .child(
+                        text(kind_label)
+                            .font(rune::TextStyle::new(9.0, 500.0))
+                            .color(t.text_secondary),
+                    ),
+            ),
+        );
+    thumb_content = thumb_content.child(overlays);
 
     let border_color = if selected {
         accent
     } else if item.is_missing {
-        crate::theme::missing_border(dark)
+        crate::theme::danger(dark)
     } else {
         t.card_border
+    };
+    let card_bg = if item.is_missing {
+        crate::theme::missing_fill(dark)
+    } else if selected {
+        accent.alpha(0.16)
+    } else {
+        t.card
+    };
+    let stars = if item.record.rating > 0 {
+        "★".repeat(item.record.rating.clamp(0, 5) as usize)
+    } else {
+        String::new()
     };
 
     let card = col()
@@ -743,20 +951,25 @@ fn build_card(
         .padding(2.0)
         .gap(2.0)
         .radius(radius::SM)
-        .fill(if item.is_missing {
-            crate::theme::missing_fill(dark)
-        } else {
-            t.card
-        })
-        .border(if selected { 2.0 } else { 1.0 }, border_color)
+        .fill(card_bg)
+        .border(
+            if selected && item.is_missing {
+                2.0
+            } else {
+                1.0
+            },
+            border_color,
+        )
         .cursor(Cursor::Pointer)
-        .child(thumb_el)
+        .help(item.record.stored_path.clone())
+        .child(thumb_content)
         .child(
             col()
                 .w_full()
                 .h(layout::CARD_TEXT_H)
-                .px(4.0)
-                .gap(1.0)
+                .px(5.0)
+                .py(2.0)
+                .gap(2.0)
                 .justify_center()
                 .child(
                     text(name)
@@ -766,10 +979,22 @@ fn build_card(
                         .truncate(),
                 )
                 .child(
-                    text(second_line)
-                        .font(type_::LABEL)
-                        .color(t.text_secondary)
-                        .truncate(),
+                    row()
+                        .w_full()
+                        .items_center()
+                        .child(
+                            text(frameshelf_core::rules::format::format_size(
+                                item.record.size_bytes,
+                            ))
+                            .font(rune::TextStyle::new(10.0, 400.0))
+                            .color(crate::theme::muted(dark))
+                            .grow(1.0),
+                        )
+                        .child(
+                            text(stars)
+                                .font(rune::TextStyle::new(10.0, 500.0))
+                                .color(crate::theme::star(dark)),
+                        ),
                 ),
         )
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
