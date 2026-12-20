@@ -10,7 +10,10 @@ FrameShelf 以 **GitHub Releases** 为发布源，客户端内置检查、下载
 
 ## 1. 版本号规范
 
-- 面向用户、Cargo、tag、更新清单和构建产物统一使用**三段式版本**：`major.minor.patch`，例如 `1.0.0`、`1.1.0`、`1.10.0`。
+- 面向用户、Cargo、tag、更新清单和构建产物统一使用**三段式版本**：`major.minor.patch`（大版本-小版本-修复版本），例如 `1.0.0`、`1.1.0`、`1.10.0`。
+  - **大版本（major）**：不兼容改动或重大里程碑；递增时 `minor` 与 `patch` 归零。
+  - **小版本（minor）**：新增功能，向后兼容；递增时 `patch` 归零。
+  - **修复版本（patch）**：问题修复，不新增功能；仅在 `patch` 位加一。
 - 版本号唯一来源是 `Cargo.toml` 的 `workspace.package.version`；`crates/frameshelf-core/src/version.rs` 负责解析与比较。
 - `crates/frameshelf-app/build.rs` 由 `CARGO_PKG_VERSION` 自动生成 exe 版本资源，不再有硬编码 `app.rc` 版本号。
 - 发布 tag 固定为 `v<major>.<minor>.<patch>`（如 `v1.0.0`）。
