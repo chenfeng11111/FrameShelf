@@ -694,6 +694,7 @@ pub fn delete_media_files(
 
     if !removable_ids.is_empty() {
         store.remove_media(&removable_ids)?;
+        delete_covers(library, &removable_ids);
     }
 
     Ok(MediaRemovalResult {
@@ -909,6 +910,16 @@ fn delete_thumbnails(library: &Library, media_ids: &[i64]) {
     for id in media_ids {
         let thumbnail_path = library.thumbnail_directory().join(format!("{id}.jpg"));
         let _ = fs::remove_file(thumbnail_path);
+        let cover_path = library.cover_directory().join(format!("{id}.jpg"));
+        let _ = fs::remove_file(cover_path);
+    }
+}
+
+/// 媒体记录被永久移出资源库时清理其自定义封面；失败忽略，避免留下无主封面。
+fn delete_covers(library: &Library, media_ids: &[i64]) {
+    for id in media_ids {
+        let cover_path = library.cover_directory().join(format!("{id}.jpg"));
+        let _ = fs::remove_file(cover_path);
     }
 }
 

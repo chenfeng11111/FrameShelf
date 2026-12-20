@@ -78,6 +78,11 @@ pub trait PlaybackController: Send + Sync {
     fn set_speed(&self, speed: f64) -> Result<(), String>;
     fn set_volume(&self, volume: i32) -> Result<(), String>;
     fn set_mute(&self, muted: bool) -> Result<(), String>;
+    /// Capture the currently displayed video frame to `destination` (JPEG).
+    /// Default implementations report unsupported so test fakes keep compiling.
+    fn capture_frame(&self, _destination: &Path) -> Result<(), String> {
+        Err("当前播放器不支持截取当前画面".to_string())
+    }
     fn snapshot(&self) -> PlayerSnapshot;
     fn take_events(&self) -> Vec<PlayerEvent>;
     fn destroy(&self);

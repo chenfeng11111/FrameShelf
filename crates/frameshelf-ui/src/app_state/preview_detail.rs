@@ -1,7 +1,10 @@
 //! Preview, detail metadata, rating, rating note, tags and markers.
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{MediaKind, MediaMetadata, MediaRecord, Tag};
@@ -12,7 +15,7 @@ use super::{
     AnimationPlayback, AppState, BrowseItem, DialogState, PreviewState, RatingNoteDialogState,
     TagPickerDialogState, TextPromptDialogState, TextPromptPurpose, UiMessage,
 };
-use crate::services::{AnimatedBitmap, PlaybackBackend, PlayerEvent};
+use crate::services::{AnimatedBitmap, PlaybackBackend, PlaybackController, PlayerEvent};
 
 pub(super) fn ensure_preview_player(
     preview: &mut PreviewState,
@@ -878,6 +881,76 @@ impl AppState {
         }
     }
 
+    // ── Video cover ─────────────────────────────────────────────────────────
+
+    /// Capture the currently displayed video frame and store it as this media's
+    /// custom cover under `<library>/.frameshelf/covers/<id>.jpg`.
+    pub fn request_set_video_cover(&mut self) {
+        if !self.preview.is_video || !self.preview.show_video || self.preview.is_missing {
+            self.set_status("视频尚未准备好，无法生成封面。");
+            return;
+        }
+        if self.preview.cover_capture_in_progress {
+            return;
+        }
+        let Some(media_id) = self.preview.media_id else {
+            return;
+        };
+        let Some(record) = self
+            .item_by_id(media_id)
+            .map(|item| item.record.clone())
+        else {
+            return;
+        };
+        let Some(services) = self.services() else {
+            return;
+        };
+        let player = self.preview.player.clone();
+        let provider = services.thumbnails.clone();
+        if player.is_none() && provider.is_none() {
+            self.show_error("设置视频封面失败", "播放器尚未准备好。");
+            return;
+        }
+
+        let library = services.library.clone();
+        let position_ms = self.preview.position_ms;
+        let temp_path = unique_capture_path(media_id);
+        self.preview.cover_capture_in_progress = true;
+        self.set_status("正在生成视频封面…");
+
+        let tx = self.make_poster();
+        self.spawn_task("frameshelf-set-video-cover", move || {
+            let result = capture_and_save_cover(
+                player.as_ref(),
+                provider.as_deref(),
+                &library,
+                &record,
+                position_ms,
+                &temp_path,
+            );
+            let _ = fs::remove_file(&temp_path);
+            let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                if s.preview.media_id == Some(media_id) {
+                    s.preview.cover_capture_in_progress = false;
+                }
+                match result {
+                    Ok(_) => {
+                        s.set_status("已设置视频封面");
+                        s.thumbs.invalidate(media_id);
+                        if let Some(record) = s.item_by_id(media_id).map(|item| item.record.clone())
+                        {
+                            s.request_thumbs_for_records(vec![record]);
+                        }
+                    }
+                    Err(error) => {
+                        s.set_status("设置视频封面失败");
+                        s.show_error("设置视频封面失败", error);
+                    }
+                }
+            })));
+        });
+    }
+
     // ── Markers ─────────────────────────────────────────────────────────────
 
     pub fn request_add_marker(&mut self) {
@@ -1245,4 +1318,81 @@ impl AppState {
     pub(crate) fn _preview_marker_state_marker(&self) -> Option<&PreviewState> {
         Some(&self.preview)
     }
+}
+
+static CAPTURE_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn unique_capture_path(media_id: i64) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let sequence = CAPTURE_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "frameshelf-cover-{media_id}-{}-{nanos}-{sequence}.jpg",
+        std::process::id()
+    ))
+}
+
+fn capture_and_save_cover(
+    player: Option<&Arc<dyn PlaybackController>>,
+    provider: Option<&dyn frameshelf_core::traits::ThumbnailProvider>,
+    library: &frameshelf_core::models::Library,
+    record: &MediaRecord,
+    position_ms: i64,
+    temp_path: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(parent) = temp_path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("无法创建临时目录：{error}"))?;
+    }
+    let _ = fs::remove_file(temp_path);
+
+    let mut capture_error = "播放器尚未准备好".to_string();
+    if let Some(player) = player {
+        capture_error = match player.capture_frame(temp_path) {
+            Ok(()) if is_non_empty_file(temp_path) => {
+                return frameshelf_core::services::covers::save_cover(
+                    library,
+                    record.id,
+                    temp_path,
+                )
+                .map_err(|error| error.to_string());
+            }
+            Ok(()) => "播放器未生成封面图像".to_string(),
+            Err(error) => error,
+        };
+    }
+
+    // 当前播放画面无法直接截取时，回退到按当前播放位置独立截帧。
+    let _ = fs::remove_file(temp_path);
+    if let Some(provider) = provider {
+        let cancel = CancelToken::new();
+        match provider.capture_cover_frame(library, record, position_ms, temp_path, &cancel) {
+            Ok(true) if is_non_empty_file(temp_path) => {
+                return frameshelf_core::services::covers::save_cover(
+                    library,
+                    record.id,
+                    temp_path,
+                )
+                .map_err(|error| error.to_string());
+            }
+            Ok(true) => {
+                capture_error = "未生成封面图像".to_string();
+            }
+            Ok(false) => {}
+            Err(frameshelf_core::Error::Cancelled) => {
+                return Err("已取消生成封面。".to_string());
+            }
+            Err(error) => {
+                capture_error = format!("{capture_error}；{error}");
+            }
+        }
+    }
+    Err(format!("无法截取当前画面：{capture_error}"))
+}
+
+fn is_non_empty_file(path: &Path) -> bool {
+    fs::metadata(path)
+        .map(|metadata| metadata.is_file() && metadata.len() > 0)
+        .unwrap_or(false)
 }

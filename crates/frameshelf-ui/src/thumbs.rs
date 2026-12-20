@@ -183,6 +183,14 @@ impl ThumbStore {
         self.pending.clear();
     }
 
+    /// Invalidate one media item so its thumbnail will be requested again
+    /// (used after changing its custom cover).
+    pub fn invalidate(&mut self, media_id: i64) {
+        self.entries.remove(&media_id);
+        self.failed.remove(&media_id);
+        self.pending.remove(&media_id);
+    }
+
     /// Mark a synthetic bitmap as cached (used by snapshot scenes and tests).
     pub fn insert_synthetic(&mut self, media_id: i64, width: u32, height: u32, rgba: Vec<u8>) {
         let pixels = Pixels::from_rgba(width, height, rgba);

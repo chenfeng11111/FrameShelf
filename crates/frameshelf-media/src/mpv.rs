@@ -9,6 +9,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_ulong, c_void};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -543,6 +544,37 @@ impl MpvPlayer {
         self.with_handle(|api, handle| command(api, handle, &["seek", &target, "absolute+exact"]))
     }
 
+    /// Save the currently displayed video frame (the exact playback frame) to
+    /// `destination` as a JPEG image. The filename extension chooses the format,
+    /// so callers should use a `.jpg` path.
+    pub fn screenshot_to_file(&self, destination: &Path) -> Result<(), String> {
+        let destination_text = destination.to_string_lossy().into_owned();
+        let _ = fs::remove_file(destination);
+        self.with_handle(|api, handle| {
+            command(
+                api,
+                handle,
+                &["screenshot-to-file", &destination_text, "video"],
+            )
+        })?;
+
+        // `screenshot-to-file` can complete asynchronously on the video output
+        // thread; wait briefly for the file to appear and become non-empty.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if fs::metadata(destination)
+                .map(|metadata| metadata.is_file() && metadata.len() > 0)
+                .unwrap_or(false)
+            {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err("截取当前画面超时".to_string());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     pub fn get_property_string(&self, name: &str) -> Option<String> {
         self.with_handle(|api, handle| {
             let n = CString::new(name).map_err(|_| "property name contains NUL".to_string())?;
@@ -808,7 +840,7 @@ pub(crate) fn capture_frame_to_image_dir(
     api: &MpvApi,
     source: &Path,
     output_dir: &Path,
-    seek_seconds: u32,
+    seek_seconds: f64,
     timeout: Duration,
     cancel: &CancelToken,
 ) -> CoreResult<bool> {
@@ -822,7 +854,7 @@ pub(crate) fn capture_frame_to_image_dir(
     let mut initialized = false;
     let outcome = (|| -> CoreResult<bool> {
         let output_dir = output_dir.to_string_lossy().into_owned();
-        let seek = seek_seconds.to_string();
+        let seek = format!("{seek_seconds:.3}");
         let options = [
             ("config", "no"),
             ("terminal", "no"),

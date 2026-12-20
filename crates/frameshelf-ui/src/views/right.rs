@@ -624,11 +624,38 @@ fn build_marker_strip(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     .help("在当前播放进度添加标记，可填写备注；一个视频可以添加多个标记")
     .on_press(|s: &mut AppState, _tx: &mut Tx| s.request_add_marker());
 
+    let can_set_cover = s.preview.is_video
+        && s.preview.show_video
+        && !s.preview.is_missing
+        && !s.preview.cover_capture_in_progress;
+    let set_cover_caption = if s.preview.cover_capture_in_progress {
+        "生成中…"
+    } else {
+        "设为封面"
+    };
+    let set_cover = components::button(
+        "set-cover",
+        "将当前播放画面设为视频封面",
+        set_cover_caption,
+        false,
+        can_set_cover,
+        t,
+        accent,
+    )
+    .h(24.0)
+    .px(9.0)
+    .fill(accent.alpha(0.10))
+    .border(1.0, t.card_border)
+    .help("基于视频当前播放帧生成一张图片作为视频封面；单独存放，不会随缩略图缓存自动回收")
+    .on_press(|s: &mut AppState, _tx: &mut Tx| s.request_set_video_cover());
+
     let mut strip = col().key("marker-strip").w_full().gap(6.0).child(
         row()
             .w_full()
             .items_center()
+            .gap(6.0)
             .child(components::section_heading("进度标记", t).grow(1.0))
+            .child(set_cover)
             .child(add_marker),
     );
 
