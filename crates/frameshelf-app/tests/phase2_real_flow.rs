@@ -1,18 +1,17 @@
 //! Phase 2 真实实现冒烟流程测试：使用 `frameshelf-media` 与 `frameshelf-platform-win`
 //! 的真实实现跑通「导入 → 查询 → 重命名 → 缩略图 → 查重 → 移出」主流程。
 //!
-//! - 源媒体用 PATH 中的 `ffmpeg` 生成：两个内容完全相同的短视频（生成一个再复制一份）、
-//!   一个画面不同的视频、一张 JPEG；`ffmpeg` 不存在时打印中文说明并直接返回（视为跳过）。
+//! - 源媒体直接复用仓库内夹具：两个内容完全相同的短视频（复制 `clip.mp4`）、
+//!   一个画面不同的视频（`media/smptebars.mp4`）、一张 JPEG（`IMG_0003.jpg`）。
 //! - `MediaInfoReader` 的动态库路径取环境变量 `FRAMESHELF_MEDIAINFO_DLL`，没有时尝试本机
 //!   NuGet 缓存（`%USERPROFILE%\.nuget\packages\mediainfo.core.native\**\runtimes\win-x64\native\libmediainfo.dll`）；
 //!   找不到时打印中文说明并跳过。
-//! - 缩略图生成器按旧版顺序接线：Shell → 视频 ffmpeg / 图片 Skia。
+//! - 缩略图生成器按旧版顺序接线：Shell → 视频 libmpv / 图片 Skia。
 //! - `delete_media_files` 使用真实 `WindowsRecycleBin`：只把临时目录中的文件送入本机回收站，
 //!   绝不触碰仓库文件或用户数据。
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use frameshelf_core::CancelToken;
@@ -27,46 +26,23 @@ use frameshelf_core::services::organizer;
 use frameshelf_core::services::playback::MediaPlaybackCoordinator;
 use frameshelf_core::services::thumbnails::ThumbnailService;
 use frameshelf_core::traits::LibraryBackend;
+use frameshelf_media::mpv::MpvApi;
 use frameshelf_media::{
-    FfmpegThumbnailGenerator, MEDIAINFO_DLL_ENV, MediaInfoReader, SkiaImageThumbnailGenerator,
+    MEDIAINFO_DLL_ENV, MediaInfoReader, MpvThumbnailGenerator, SkiaImageThumbnailGenerator,
     SkiaThumbnailFingerprinter,
 };
 use frameshelf_platform_win::{ShellThumbnailGenerator, WindowsRecycleBin};
 
-fn ffmpeg_available() -> bool {
-    Command::new("ffmpeg")
-        .arg("-version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
-}
-
-/// 用 PATH 中的 ffmpeg 生成一个文件；失败时带上 stderr 直接 panic（ffmpeg 缺失已提前跳过）。
-fn run_ffmpeg(output: &Path, args: &[&str]) {
-    let result = Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-y"])
-        .args(args)
-        .arg(output)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("应能启动 PATH 中的 ffmpeg");
-    assert!(
-        result.status.success(),
-        "ffmpeg 生成 {} 失败（{}）：{}",
-        output.display(),
-        result.status,
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert!(
-        output.is_file(),
-        "ffmpeg 未写出预期的文件：{}",
-        output.display()
-    );
+fn fixture_path(relative: &[&str]) -> PathBuf {
+    let mut path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("tests")
+        .join("fixtures");
+    for segment in relative {
+        path = path.join(segment);
+    }
+    path
 }
 
 /// 判断路径是否为 NuGet 包里的 `runtimes\win-x64\native\libmediainfo.dll`。
@@ -191,11 +167,6 @@ fn group_names(group: &DuplicateGroup) -> Vec<String> {
 
 #[test]
 fn real_implementations_smoke_the_phase2_flow() {
-    if !ffmpeg_available() {
-        eprintln!("跳过 phase2_real_flow：PATH 中未找到可用的 ffmpeg，无法生成测试媒体");
-        return;
-    }
-
     let Some(mediainfo_dll) = find_mediainfo_dll() else {
         eprintln!(
             "跳过 phase2_real_flow：未在环境变量 {MEDIAINFO_DLL_ENV} 或本机 NuGet 缓存中找到 libmediainfo.dll"
@@ -204,6 +175,13 @@ fn real_implementations_smoke_the_phase2_flow() {
     };
     eprintln!("使用 MediaInfo 动态库：{}", mediainfo_dll.display());
     let media_info = MediaInfoReader::new(&mediainfo_dll).expect("应能加载找到的 libmediainfo.dll");
+    let mpv_api = match MpvApi::load_default() {
+        Ok(api) => Arc::new(api),
+        Err(error) => {
+            eprintln!("跳过 phase2_real_flow：libmpv 不可用：{error}");
+            return;
+        }
+    };
 
     // ===== 准备临时资源库与真实媒体源文件 =====
     let workspace = tempfile::tempdir().unwrap();
@@ -215,55 +193,21 @@ fn real_implementations_smoke_the_phase2_flow() {
     fs::create_dir_all(&source_folder).unwrap();
 
     let identical_source = source_folder.join("identical.mp4");
-    run_ffmpeg(
-        &identical_source,
-        &[
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=320x240:rate=25:duration=2",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-pix_fmt",
-            "yuv420p",
-        ],
-    );
+    let fixture_clip = fixture_path(&["legacy-library", "视频", "clip.mp4"]);
+    fs::copy(&fixture_clip, &identical_source)
+        .unwrap_or_else(|error| panic!("复制夹具 {} 失败：{error}", fixture_clip.display()));
     let identical_copy_source = source_folder.join("identical-copy.mp4");
     fs::copy(&identical_source, &identical_copy_source).unwrap();
 
     let different_source = source_folder.join("different.mp4");
-    run_ffmpeg(
-        &different_source,
-        &[
-            "-f",
-            "lavfi",
-            "-i",
-            "smptebars=size=320x240:rate=25:duration=2",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-pix_fmt",
-            "yuv420p",
-        ],
-    );
+    let fixture_different = fixture_path(&["media", "smptebars.mp4"]);
+    fs::copy(&fixture_different, &different_source)
+        .unwrap_or_else(|error| panic!("复制夹具 {} 失败：{error}", fixture_different.display()));
 
     let photo_source = source_folder.join("photo.jpg");
-    run_ffmpeg(
-        &photo_source,
-        &[
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=800x600:rate=1:duration=1",
-            "-frames:v",
-            "1",
-            "-q:v",
-            "2",
-        ],
-    );
+    let fixture_photo = fixture_path(&["legacy-library", "2月", "2024", "春游", "IMG_0003.jpg"]);
+    fs::copy(&fixture_photo, &photo_source)
+        .unwrap_or_else(|error| panic!("复制夹具 {} 失败：{error}", fixture_photo.display()));
 
     // ===== 导入 =====
     let import_request = ImportRequest {
@@ -374,10 +318,10 @@ fn real_implementations_smoke_the_phase2_flow() {
     assert_eq!(renamed_photo.file_name, "封面.jpg");
     assert_eq!(renamed_photo.stored_path, expected_relative);
 
-    // ===== 缩略图（旧版接线顺序：Shell → 视频 ffmpeg / 图片 Skia） =====
+    // ===== 缩略图（旧版接线顺序：Shell → 视频 libmpv / 图片 Skia） =====
     let thumbnails = ThumbnailService::new_with_kind_generators(
         Arc::new(ShellThumbnailGenerator::new()),
-        Arc::new(FfmpegThumbnailGenerator::new()),
+        Arc::new(MpvThumbnailGenerator::new(Arc::clone(&mpv_api))),
         Arc::new(SkiaImageThumbnailGenerator::new()),
         Arc::new(MediaPlaybackCoordinator::new()),
         0,

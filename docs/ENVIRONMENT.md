@@ -17,32 +17,11 @@
 | NuGet 访问 | ✅ | 可正常查询与还原 nuget.org |
 | winget | ✅ | 1.30.320 |
 | VC++ 2015–2022 x64 运行库 | ✅ | 14.51.36247.00（libVLC / 原生库依赖） |
-| ffmpeg | ✅ | 9.1-full_build（Gyan.FFmpeg） |
-| ffprobe | ✅ | 9.1-full_build（Gyan.FFmpeg） |
 | MediaInfo CLI | ✅ | 26.10（MediaArea.MediaInfo） |
 
 ## 2. 已执行的安装与配置
 
-### 2.1 ffmpeg / ffprobe
-
-```powershell
-winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
-```
-
-安装位置：
-
-```text
-C:\Users\chenf\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\
-```
-
-验证：
-
-```text
-ffmpeg version 9.1-full_build-www.gyan.dev
-ffprobe version 9.1-full_build-www.gyan.dev
-```
-
-### 2.2 MediaInfo CLI（开发期验证用）
+### 2.1 MediaInfo CLI（开发期验证用）
 
 ```powershell
 winget install --id MediaArea.MediaInfo -e --accept-source-agreements --accept-package-agreements
@@ -57,7 +36,7 @@ MediaInfoLib - v26.10
 
 > 应用运行时仍使用 `MediaInfo.Wrapper.Core` / `MediaInfo.Core.Native` 随包分发的原生库，不依赖系统 CLI。
 
-### 2.3 Git 用户身份
+### 2.2 Git 用户身份
 
 ```powershell
 git config --global user.name "chenfeng"
@@ -102,7 +81,5 @@ dotnet build legacy/wpf/FrameShelf.sln -c Debug
 dotnet --info
 dotnet new list wpf
 git --version
-ffmpeg -version
-ffprobe -version
 MediaInfo --Version
 ```

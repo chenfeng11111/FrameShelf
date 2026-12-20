@@ -27,7 +27,7 @@
 //! # 错误语义
 //!
 //! 无法生成缩略图（路径不存在、Shell 不支持、编码/写入失败、超时等）返回 `Ok(false)`，由上层
-//! 缩略图管线继续尝试 ffmpeg/Skia/占位图；仅当调用方请求取消时返回 [`Error::Cancelled`]。
+//! 缩略图管线继续尝试 libmpv/Skia/占位图；仅当调用方请求取消时返回 [`Error::Cancelled`]。
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -509,7 +509,6 @@ mod tests {
     use image::codecs::jpeg::JpegEncoder;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     /// 用 `image` 生成一张临时 JPEG。
     fn write_test_jpeg(path: &Path, width: u32, height: u32) {
@@ -530,7 +529,6 @@ mod tests {
             source_path: source,
             destination_path: destination,
             kind,
-            ffmpeg_path: None,
         }
     }
 
@@ -609,45 +607,23 @@ mod tests {
     }
 
     #[test]
-    fn generates_jpeg_thumbnail_for_video_with_ffmpeg_asset() {
+    fn generates_jpeg_thumbnail_for_video_asset() {
         let dir = tempfile::tempdir().expect("create temp dir");
         let source = dir.path().join("测试 视频.mp4");
 
-        // 生成视频素材需要 PATH 中的 ffmpeg；没有时跳过并注明。
-        let ffmpeg_available = Command::new("ffmpeg")
-            .arg("-version")
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false);
-        if !ffmpeg_available {
-            eprintln!("跳过视频缩略图测试：PATH 中未找到可用的 ffmpeg");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("tests")
+            .join("fixtures")
+            .join("legacy-library")
+            .join("视频")
+            .join("clip.mp4");
+        if !fixture.is_file() {
+            eprintln!("跳过视频缩略图测试：缺少测试夹具 {}", fixture.display());
             return;
         }
-
-        let status = Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=size=640x360:rate=10:duration=1",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:v",
-                "mpeg4",
-            ])
-            .arg(&source)
-            .status();
-        match status {
-            Ok(status) if status.success() && source.exists() => {}
-            _ => {
-                eprintln!("跳过视频缩略图测试：ffmpeg 无法生成测试视频");
-                return;
-            }
-        }
+        fs::copy(&fixture, &source).expect("copy video fixture");
 
         let destination = dir.path().join("video-thumb.jpg");
         let generator = ShellThumbnailGenerator::new();

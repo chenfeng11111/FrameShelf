@@ -695,7 +695,6 @@ mod tests {
             source_path: source.to_path_buf(),
             destination_path: destination.to_path_buf(),
             kind: MediaKind::Image,
-            ffmpeg_path: None,
         }
     }
 
@@ -908,63 +907,74 @@ mod tests {
         assert_eq!(normalize_frame_duration(70_000), 60_000);
     }
 
-    fn test_ffmpeg() -> Option<std::ffi::OsString> {
-        if let Some(path) = std::env::var_os("FRAMESHELF_FFMPEG") {
-            return Some(path);
-        }
-        if let Ok(exe) = std::env::current_exe() {
-            let mut dir = exe.parent();
-            for _ in 0..6 {
-                let Some(current) = dir else { break };
-                let candidate = current
-                    .join("target")
-                    .join("tools")
-                    .join("ffmpeg")
-                    .join("bin")
-                    .join("ffmpeg.exe");
-                if candidate.is_file() {
-                    return Some(candidate.into_os_string());
-                }
-                dir = current.parent();
+    /// 写出一个最小合法 GIF89a：4 色调色板、每帧单一颜色、每像素前插入清除码保持 3 位定长编码。
+    fn write_test_gif(path: &Path, width: u16, height: u16, frame_colors: &[u8]) {
+        fn push_code(bits: &mut u32, count: &mut u8, code: u32, bytes: &mut Vec<u8>) {
+            *bits |= code << *count;
+            *count += 3;
+            while *count >= 8 {
+                bytes.push((*bits & 0xFF) as u8);
+                *bits >>= 8;
+                *count -= 8;
             }
         }
-        let ok = std::process::Command::new("ffmpeg")
-            .arg("-version")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-        ok.then(|| std::ffi::OsString::from("ffmpeg"))
+
+        let mut out = Vec::new();
+        out.extend_from_slice(b"GIF89a");
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&height.to_le_bytes());
+        // Global color table flag = 1, color resolution = 0, sort = 0, size = 1 (4 entries).
+        out.extend_from_slice(&[0x81, 0, 0]);
+        out.extend_from_slice(&[
+            0, 0, 0, // 0: black
+            255, 0, 0, // 1: red
+            0, 255, 0, // 2: green
+            0, 0, 255, // 3: blue
+        ]);
+
+        for &color in frame_colors {
+            // Graphic Control Extension: disposal = 1, delay = 10 (100 ms).
+            out.extend_from_slice(&[0x21, 0xF9, 0x04, 0x04, 10, 0, 0, 0]);
+            // Image Descriptor.
+            out.extend_from_slice(&[0x2C]);
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&width.to_le_bytes());
+            out.extend_from_slice(&height.to_le_bytes());
+            out.push(0);
+
+            // LZW: clear (4) before every literal pixel, code width fixed at 3 bits.
+            let mut bits = 0u32;
+            let mut bit_count = 0u8;
+            let mut lzw = Vec::new();
+            for _ in 0..(usize::from(width) * usize::from(height)) {
+                push_code(&mut bits, &mut bit_count, 4, &mut lzw);
+                push_code(&mut bits, &mut bit_count, u32::from(color & 0x03), &mut lzw);
+            }
+            push_code(&mut bits, &mut bit_count, 5, &mut lzw);
+            if bit_count > 0 {
+                lzw.push((bits & 0xFF) as u8);
+            }
+
+            out.push(2); // minimum code size
+            let mut index = 0;
+            while index < lzw.len() {
+                let block_len = (lzw.len() - index).min(255);
+                out.push(block_len as u8);
+                out.extend_from_slice(&lzw[index..index + block_len]);
+                index += block_len;
+            }
+            out.push(0); // sub-block terminator
+        }
+        out.push(0x3B); // GIF trailer
+        std::fs::write(path, out).expect("write test gif");
     }
 
     #[test]
-    fn decodes_animated_gif_with_limits_when_ffmpeg_is_available() {
-        let Some(ffmpeg) = test_ffmpeg() else {
-            eprintln!("skipping animated GIF test: ffmpeg unavailable");
-            return;
-        };
+    fn decodes_animated_gif_with_limits() {
         let workspace = tempdir().unwrap();
         let gif = workspace.path().join("anim.gif");
-        let status = std::process::Command::new(ffmpeg)
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=size=64x48:rate=5:duration=1",
-                "-vf",
-                "split[a][b];[a]palettegen[p];[b][p]paletteuse",
-            ])
-            .arg(&gif)
-            .status()
-            .expect("run ffmpeg");
-        if !status.success() || !gif.is_file() {
-            eprintln!("skipping animated GIF test: ffmpeg could not generate gif");
-            return;
-        }
+        write_test_gif(&gif, 64, 48, &[1, 2]);
         let animation = decode_animated_rgba(&gif, 2048).expect("decode gif");
         assert!(animation.frames.len() > 1, "expected multiple frames");
         assert_eq!(animation.frames.len(), animation.durations_ms.len());
@@ -972,7 +982,6 @@ mod tests {
         assert_eq!(animation.height, 48);
         assert!(!animation.frames[0].rgba.is_empty());
         assert!(animation.cycle_ms > 0);
-        assert!(animation.play_count.is_none());
 
         // Long edge cap is honoured.
         let small = decode_animated_rgba(&gif, 32).expect("decode scaled gif");

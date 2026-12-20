@@ -11,15 +11,15 @@ use std::sync::{Arc, Mutex};
 
 use frameshelf_core::models::AppSettings;
 use frameshelf_core::rules::window_size;
+use frameshelf_core::services::null::NullThumbnailGenerator;
 use frameshelf_core::services::playback::MediaPlaybackCoordinator;
 use frameshelf_core::services::settings::AppSettingsService;
 use frameshelf_core::services::thumbnails::ThumbnailService;
-use frameshelf_core::traits::ThumbnailProvider;
+use frameshelf_core::traits::{ThumbnailGenerator, ThumbnailProvider};
 use frameshelf_media::image::{decode_animated_rgba, decode_image_rgba};
 use frameshelf_media::mpv::{MpvApi, MpvPlayer, PlayerEvent as MediaPlayerEvent, PlayerState};
 use frameshelf_media::{
-    FfmpegThumbnailGenerator, MediaInfoReader, SkiaImageThumbnailGenerator,
-    SkiaThumbnailFingerprinter,
+    MediaInfoReader, MpvThumbnailGenerator, SkiaImageThumbnailGenerator, SkiaThumbnailFingerprinter,
 };
 use frameshelf_platform_win::{
     ChildHostWindow, ShellThumbnailGenerator, WindowsNameComparer, WindowsRecycleBin,
@@ -224,7 +224,9 @@ impl ImageBitmapLoader for AppImageLoader {
     }
 }
 
-struct AppLibraryFactory;
+struct AppLibraryFactory {
+    mpv_api: Option<Arc<MpvApi>>,
+}
 
 impl LibraryFactory for AppLibraryFactory {
     fn open_or_create(
@@ -256,18 +258,18 @@ impl LibraryFactory for AppLibraryFactory {
         };
         let playback = Arc::new(MediaPlaybackCoordinator::new());
         let shell = Arc::new(ShellThumbnailGenerator::new());
-        let video = Arc::new(FfmpegThumbnailGenerator::new());
+        let video: Arc<dyn ThumbnailGenerator> = match &self.mpv_api {
+            Some(api) => Arc::new(MpvThumbnailGenerator::new(Arc::clone(api))),
+            None => Arc::new(NullThumbnailGenerator),
+        };
         let image = Arc::new(SkiaImageThumbnailGenerator::new());
-        let thumbnail_service = Arc::new(
-            ThumbnailService::new_with_kind_generators(
-                shell,
-                video,
-                image,
-                playback.clone(),
-                settings.thumbnail_cache_limit_bytes,
-            )
-            .with_ffmpeg_path(settings.ffmpeg_path.clone()),
-        );
+        let thumbnail_service = Arc::new(ThumbnailService::new_with_kind_generators(
+            shell,
+            video,
+            image,
+            playback.clone(),
+            settings.thumbnail_cache_limit_bytes,
+        ));
         let thumbnails: Arc<dyn ThumbnailProvider> = thumbnail_service.clone();
         let metadata_reader = MediaInfoReader::from_env()
             .ok()
@@ -348,11 +350,14 @@ fn main() {
     if let Err(error) = &mpv_api {
         eprintln!("FrameShelf: libmpv unavailable: {error}");
     }
+    let factory_mpv_api = mpv_api.as_ref().ok().cloned();
     let main_hwnd = Arc::new(Mutex::new(None::<isize>));
     let services = AppServices {
         settings_store: settings_service,
         name_comparer: Arc::new(WindowsNameComparer),
-        factory: Some(Arc::new(AppLibraryFactory)),
+        factory: Some(Arc::new(AppLibraryFactory {
+            mpv_api: factory_mpv_api,
+        })),
         playback_backend: Some(Arc::new(AppPlaybackBackend { api: mpv_api })),
         window_activator: Some(Arc::new(AppWindowActivator {
             hwnd: Arc::clone(&main_hwnd),

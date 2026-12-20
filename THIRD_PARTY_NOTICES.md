@@ -52,7 +52,7 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 | **thiserror** | 2.0.21（`Cargo.lock`） | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror | 核心层错误类型派生 | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/thiserror/` |
 | **libloading** | 0.9.1（`Cargo.lock`） | ISC | https://github.com/nagisa/rust_libloading | 动态加载 `libmpv-2.dll` / `libmediainfo.dll` | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/libloading/LICENSE` |
 
-缩略图兜底使用的 `ffmpeg` / `ffprobe` 由用户自行安装（PATH 或设置中的 `ffmpegPath`），不随 FrameShelf 分发。
+视频缩略图兜底复用随包分发的 `libmpv-2.dll`（内置 FFmpeg）截帧，不再依赖用户自行安装的外部 `ffmpeg` / `ffprobe`。
 
 ## 许可证原文索引（`licenses/`）
 

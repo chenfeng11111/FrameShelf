@@ -14,6 +14,9 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use frameshelf_core::{CancelToken, Result as CoreResult};
 
 pub type MpvHandle = *mut c_void;
 
@@ -789,10 +792,115 @@ pub fn read_option(player: &MpvPlayer, name: &str) -> Option<String> {
     player.get_property_string(&format!("options/{name}"))
 }
 
+/// Scale filter matching the legacy thumbnail box: fit into 480×480 without upscaling.
+const THUMBNAIL_SCALE_FILTER: &str =
+    "scale=w=[min(480,iw)]:h=[min(480,ih)]:force_original_aspect_ratio=decrease";
+
+/// Capture one video frame into an image file under `output_dir` using mpv's `image` VO.
+///
+/// The mpv instance is headless (`vo=image`, `ao=null`, audio disabled) and configured to
+/// seek to `seek_seconds` and output exactly one JPEG frame at JPEG quality 85, scaled into
+/// the 480×480 thumbnail box. Returns `Ok(true)` when mpv finished the file without error;
+/// the caller checks the produced file in `output_dir`. Returns `Ok(false)` when the
+/// instance cannot be configured/initialized, loadfile fails, or playback ends with an
+/// error or the timeout expires. Cancellation returns [`Error::Cancelled`].
+pub(crate) fn capture_frame_to_image_dir(
+    api: &MpvApi,
+    source: &Path,
+    output_dir: &Path,
+    seek_seconds: u32,
+    timeout: Duration,
+    cancel: &CancelToken,
+) -> CoreResult<bool> {
+    cancel.check()?;
+
+    let handle = unsafe { (api.create)() };
+    if handle.is_null() {
+        return Ok(false);
+    }
+
+    let mut initialized = false;
+    let outcome = (|| -> CoreResult<bool> {
+        let output_dir = output_dir.to_string_lossy().into_owned();
+        let seek = seek_seconds.to_string();
+        let options = [
+            ("config", "no"),
+            ("terminal", "no"),
+            ("input-terminal", "no"),
+            ("osc", "no"),
+            ("osd-level", "0"),
+            ("ao", "null"),
+            ("audio", "no"),
+            ("vo", "image"),
+            ("vo-image-outdir", output_dir.as_str()),
+            ("vo-image-format", "jpg"),
+            ("vo-image-jpeg-quality", "85"),
+            ("vf", THUMBNAIL_SCALE_FILTER),
+            ("hwdec", "no"),
+            ("start", seek.as_str()),
+            ("frames", "1"),
+        ];
+        for (name, value) in options {
+            if set_option(api, handle, name, value).is_err() {
+                return Ok(false);
+            }
+        }
+
+        let rc = unsafe { (api.initialize)(handle) };
+        if rc < 0 {
+            return Ok(false);
+        }
+        initialized = true;
+
+        let source_text = source.to_string_lossy();
+        if command(api, handle, &["loadfile", &source_text, "replace"]).is_err() {
+            return Ok(false);
+        }
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            cancel.check()?;
+
+            let event_ptr = unsafe { (api.wait_event)(handle, 0.02) };
+            if !event_ptr.is_null() {
+                // SAFETY: the event pointer stays valid until the next wait_event call.
+                let event = unsafe { &*event_ptr };
+                match event.event_id {
+                    MPV_EVENT_END_FILE => {
+                        let succeeded = if event.data.is_null() {
+                            true
+                        } else {
+                            // SAFETY: data points to mpv_event_end_file for this event id.
+                            let end = unsafe { &*(event.data as *const MpvEventEndFile) };
+                            end.reason == END_FILE_REASON_EOF && end.error == 0
+                        };
+                        return Ok(succeeded);
+                    }
+                    MPV_EVENT_SHUTDOWN => return Ok(false),
+                    _ => {}
+                }
+            }
+
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+        }
+    })();
+
+    // SAFETY: the handle is still owned here; the local event loop has stopped.
+    unsafe {
+        if initialized {
+            (api.terminate_destroy)(handle);
+        } else {
+            (api.destroy)(handle);
+        }
+    }
+    outcome
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     fn api_or_skip() -> Option<Arc<MpvApi>> {
         match MpvApi::load_default() {
@@ -868,31 +976,17 @@ mod tests {
         let Some(api) = api_or_skip() else {
             return;
         };
-        let temp = std::env::temp_dir().join("frameshelf-mpv-test");
-        let _ = std::fs::create_dir_all(&temp);
-        let clip = temp.join("clip.mp4");
+        let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("tests")
+            .join("fixtures")
+            .join("legacy-library")
+            .join("视频")
+            .join("clip.mp4");
         if !clip.is_file() {
-            // Generate a tiny test clip with ffmpeg when available.
-            let ffmpeg = std::env::var_os("FRAMESHELF_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
-            let status = std::process::Command::new(ffmpeg)
-                .args([
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-y",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "testsrc2=size=160x90:rate=15:duration=4",
-                    "-pix_fmt",
-                    "yuv420p",
-                ])
-                .arg(&clip)
-                .status();
-            if !matches!(status, Ok(s) if s.success()) {
-                eprintln!("skipping playback test: ffmpeg unavailable");
-                return;
-            }
+            eprintln!("skipping playback test: missing fixture {}", clip.display());
+            return;
         }
         let player = MpvPlayer::new_headless(api).unwrap();
         player.loadfile(&clip.to_string_lossy()).unwrap();
@@ -907,9 +1001,9 @@ mod tests {
         wait_for(&player, Duration::from_secs(3), |state| {
             state.paused == Some(true)
         });
-        player.seek_exact(2.0).unwrap();
+        player.seek_exact(1.0).unwrap();
         wait_for(&player, Duration::from_secs(3), |state| {
-            state.time_pos.is_some_and(|t| (t - 2.0).abs() < 0.35)
+            state.time_pos.is_some_and(|t| (t - 1.0).abs() < 0.35)
         });
         player.set_speed(1.5).unwrap();
         player.set_volume(55).unwrap();

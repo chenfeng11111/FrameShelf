@@ -68,7 +68,7 @@
 | `TagPickerDialogViewModelTests.cs` | 18 | `rules::tag_group`、`phase3_ui::rating_tag_picker_and_rating_note_flow` | headless 迁移 | 已分配标签、搜索、分组展开、确认计数 |
 | `ThumbnailCacheTests.cs` | 9 | `services::thumbnails` 缓存相关测试 | 直接迁移 | LRU、访问时间、跟踪写入、无上限 |
 | `ThumbnailFingerprintTests.cs` | 6 | `rules::thumbnail_fingerprint`、`frameshelf-media::fingerprint` | 直接迁移 | dHash、相似度、无结构帧、未知图片 |
-| `ThumbnailGeneratorTests.cs` | 4 | `frameshelf-media::image`、`frameshelf-media::ffmpeg`、`frameshelf-platform-win::shell_thumbnails` | 直接迁移 | 图片/视频缩略图生成与失败返回 |
+| `ThumbnailGeneratorTests.cs` | 4 | `frameshelf-media::image`、`frameshelf-media::mpv_thumbnail`、`frameshelf-platform-win::shell_thumbnails` | 直接迁移 | 图片/视频缩略图生成与失败返回 |
 | `ThumbnailServiceTests.cs` | 13 | `services::thumbnails`、`legacy_library_compat::legacy_fixture_thumbnail_cache_is_reused_without_generating` | 直接迁移 | 新鲜命中、过期重建、原子替换、并发合并、播放占用延后、旧版缓存复用 |
 | `WindowSizeRulesTests.cs` | 12 | `rules::window_size`、`frameshelf-ui::layout::dialog_clamp_*` | 直接迁移 | 尺寸校验、夹取、最小/最大值、默认值 |
 

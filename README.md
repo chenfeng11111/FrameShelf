@@ -11,7 +11,7 @@ FrameShelf/
 ├─ Cargo.toml                     # Rust workspace
 ├─ crates/
 │  ├─ frameshelf-core/            # 领域模型、纯规则、SQLite 存储、业务服务（无 UI / 平台依赖）
-│  ├─ frameshelf-media/           # libmpv、MediaInfo、skia 图片/动图、ffmpeg
+│  ├─ frameshelf-media/           # libmpv（播放与截帧）、MediaInfo、skia 图片/动图
 │  ├─ frameshelf-platform-win/    # Windows Shell / 回收站 / 自然排序 / 窗口辅助
 │  ├─ frameshelf-ui/              # Rune 界面层：AppState、主题、组件、视图、弹窗、快捷键
 │  └─ frameshelf-app/             # 可执行入口与组合根

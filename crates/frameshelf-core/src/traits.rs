@@ -213,8 +213,6 @@ pub struct ThumbnailRequest {
     pub destination_path: PathBuf,
     /// 媒体文件的类型。
     pub kind: MediaKind,
-    /// 配置的 ffmpeg 可执行文件；为 `None` 时从 `PATH` 中查找。
-    pub ffmpeg_path: Option<String>,
 }
 
 /// 缩略图生成管线中的一个步骤：生成器把一个 JPEG 文件写入目标路径，并报告是否成功；

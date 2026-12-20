@@ -16,7 +16,7 @@
    - `Tracked<T>` / `region` / `memo`：把大块派生视图或缩略图卡片的重建限制在局部；
    - 后台任务私有：SQLite 连接与游标、缩略图生成队列、MediaInfo 句柄、mpv 核心句柄与事件线程、查重/导入任务的中间状态，不进 `AppState`；
    - 共享服务（`Arc`）：SQLite 工作线程句柄、缩略图服务、`MediaPlaybackCoordinator`、mpv 工厂/动态库等长生命周期对象，由 `frameshelf-app` 组合根创建并传给 `AppState`。
-4. **所有磁盘 IO 离开 UI 线程**：数据库、文件枚举、缩略图生成、MediaInfo、ffmpeg、查重、导入、回收站都在后台执行；UI 线程只做状态更新和 Rune 布局/渲染（`docs/ARCHITECTURE.md` §7、`BackgroundWork.cs` 注释、计划 §2.4）。
+4. **所有磁盘 IO 离开 UI 线程**：数据库、文件枚举、缩略图生成、MediaInfo、libmpv 截帧、查重、导入、回收站都在后台执行；UI 线程只做状态更新和 Rune 布局/渲染（`docs/ARCHITECTURE.md` §7、`BackgroundWork.cs` 注释、计划 §2.4）。
 5. **文件操作前先停止播放**：重命名、移动、移出、删除文件夹、关闭查重窗口都必须先确保预览不再占用目标文件（旧版 `MainViewModel.cs` 在四类操作前调用 `Preview.Stop()`，查重窗口在 `finally` 中 `viewModel.Dispose()` 后才处理移出结果；mpv spike 实测 `stop` 后文件可独占打开/重命名）。
 
 ---
@@ -277,7 +277,7 @@ pub enum DialogState {
 
 ### 1.11 设置与布局（来源：`AppSettings.cs`、`AppSettingsService.cs`、`MainWindow.xaml.cs`、`DialogSizeMemory.cs`、`WindowSizeRules.cs`、`ColumnRatios.cs`）
 
-`AppState.settings` 保存与 `settings.json` **20 个顶层字段**一一对应的数据（模型在 `frameshelf-core::models::AppSettings`，serde 字段名严格 camelCase；加载/清洗/旧字段换算在 core 的 settings 服务，见 `docs/DATA_COMPATIBILITY.md` §4）。UI 直接读写这份内存副本，并在变更点请求持久化（建议经串行写入任务原子替换临时文件，见 §2.2；旧版为同步 `Save()`）。
+`AppState.settings` 保存与 `settings.json` **19 个顶层字段**一一对应的数据（旧版 `ffmpegPath` 已废弃，读取时忽略、保存时不再写出；模型在 `frameshelf-core::models::AppSettings`，serde 字段名严格 camelCase；加载/清洗/旧字段换算在 core 的 settings 服务，见 `docs/DATA_COMPATIBILITY.md` §4）。UI 直接读写这份内存副本，并在变更点请求持久化（建议经串行写入任务原子替换临时文件，见 §2.2；旧版为同步 `Save()`）。
 
 | 设置字段（JSON 名） | 在 AppState / UI 中的对应 | 持久化时机与规则 |
 | --- | --- | --- |
@@ -285,7 +285,6 @@ pub enum DialogState {
 | `leftColumnRatio` / `rightColumnRatio` | `layout.left_ratio/right_ratio`（中间栏 = 1−两者）；比例归一化 `ColumnRatios.Normalize`：默认 260/1296、380/1296，有限且>0 夹 [0.02,0.85]，两者和>0.90 等比缩小 | 拖动分隔线 Move 时写状态、Up 时保存；旧像素字段 `leftColumnWidth/rightColumnWidth` 只在 core 加载时换算（`shared = max(1, windowWidth-10)`，覆盖比例字段后清空，保存不再写） |
 | `leftTopRatio` / `rightTopRatio` | `layout.left_top_ratio/right_top_ratio`（默认 0.6，夹 [0.15,0.85]，非有限回退 0.6） | 拖动结束/关闭时保存；恢复时 `ApplyRatio` 同样夹取 |
 | `itemsPerRow` | `browse.items_per_row`（2..=10，默认 5；`BrowseZoom.Clamp`） | 缩放变化时立即保存（旧版 `SetItemsPerRow(persist:true)`） |
-| `ffmpegPath` | `settings.ffmpeg_path: Option<String>`（空串→None；仅空白保留；使用时空则从 PATH 找 ffmpeg） | 由设置服务/界面修改后保存；缩略图服务读取生成命令 |
 | `playbackRate` | `preview.video.playback_rate`（档位吸附，默认 1.0） | 选择变化时保存（`PreviewViewModel.PersistPlaybackRate`） |
 | `ratingNote` | `detail.rating_note`（trim，≤2000，默认空串） | 评分备注弹窗确认后保存 |
 | `thumbnailCacheLimitBytes` | `settings.thumbnail_cache_limit_bytes`（默认 1 GiB；0 不限；负数回退默认） | 设置变更保存；缩略图服务检查上限时读取 |
@@ -319,7 +318,7 @@ pub enum DialogState {
 | **`Tracked<T>` / `region` / `memo`** | 动画当前可见帧、缩略图卡片/行、标签分区、详情区文本块、虚拟行内容 | `region` 只追踪闭包内读取的 `Tracked`/布局读；`memo(id, version, build)` 由 id+version 决定重建；`Pixels` 变化通过版本或 `Tracked` 触发绑定更新（§5） |
 | **`TextEdit`** | 搜索框、标签管理新标签名、各对话框输入、重命名/备注输入 | Rune `text_input(&TextEdit, ...)` 需要受控模型在视图重建后保持（spike 2.4）；IME 组合态只显示 preedit，Commit 才写模型并触发 `on_input_change` |
 | **非响应式探针** | 滚动偏移/视口尺寸/网格布局测量（`Rc<Cell<...>>`/`LayoutProbe`） | 在视图/布局回调中写入，不触发重建（`rune-ui` spike §2.1/2.2） |
-| **后台任务私有** | SQLite 连接/事务/游标/worker 线程与队列；缩略图生成队列、串行 gate、STA 线程/COM、`inFlight` 去重表；MediaInfo 句柄；ffmpeg 进程；mpv 核心句柄、事件线程、属性订阅表与命令通道；MetadataIndexer 运行态/游标/批大小 24；DuplicateScan 运行态/游标/阶段；Import 复制/移动中间状态与进度；Settings 写入队列；回收站/Shell 操作工作线程 | UI 只持有可克隆的服务句柄、当前 token/generation、最新进度与结果快照；长任务状态机不放进 `AppState`，避免把 I/O 中间态与界面渲染耦合 |
+| **后台任务私有** | SQLite 连接/事务/游标/worker 线程与队列；缩略图生成队列、串行 gate、STA 线程/COM、`inFlight` 去重表；MediaInfo 句柄；libmpv 截帧实例；mpv 核心句柄、事件线程、属性订阅表与命令通道；MetadataIndexer 运行态/游标/批大小 24；DuplicateScan 运行态/游标/阶段；Import 复制/移动中间状态与进度；Settings 写入队列；回收站/Shell 操作工作线程 | UI 只持有可克隆的服务句柄、当前 token/generation、最新进度与结果快照；长任务状态机不放进 `AppState`，避免把 I/O 中间态与界面渲染耦合 |
 | **共享服务（`RuntimeMeta`）** | `Arc<dyn LibraryBackendFactory/LibraryService>`、`Arc<ThumbnailService>`、`Arc<MetadataService>`、`Arc<MediaPlaybackCoordinator>`、`Arc<ImportService>`、`Arc<LibraryOrganizer>`、`Arc<DuplicateScanService>`、mpv 动态库句柄；`Waker`、主窗口 `WindowHandle`、`SettingsStore` | 组合根创建并注入；`MediaPlaybackCoordinator` 与 mpv `MpvApi` 提供跨线程同步；后台任务与服务共享 `Arc`，状态只保留引用 |
 
 ---
@@ -378,7 +377,7 @@ pub enum DialogState {
 - 播放状态机持有 `PlaybackLease`：开始播放前获取；暂停保留；**停止、EOF、出错、切换媒体、关闭查重窗口/应用退出时释放**。两个预览实例播同一文件时计数叠加，只有在无人占用时才唤醒等待者。
 - **缩略图生成**（`ThumbnailService`）：`GetThumbnail` 先命中缓存检查（文件存在性/mtime 新鲜度，最多 ±1 s 容差），命中则后台 `touch`（同一文件每分钟最多写一次）；未命中时单飞合并（同 key `inFlight`），生成循环：
   1. `wait_while_playing(media_path, cancel)`；
-  2. 取得全局串行生成锁（同一时刻只生成一张，含 Shell/ffmpeg/Skia 回退）；
+  2. 取得全局串行生成锁（同一时刻只生成一张，含 Shell/libmpv/Skia 回退）；
   3. 再检查 `is_playing(media_path)`，若在等锁期间又开始播放则释放锁回到第 1 步（旧版 `ThumbnailService.GenerateCoreAsync` 语义）；
   4. 生成成功先写同目录 `<id>.<guid>.tmp` 再原子 `File.Move(overwrite)` 为 `<id>.jpg`；随后检查缓存上限（1 GiB → 清到 90%，上限 0 不限）。
 - **元数据读取**：`VideoDurationReader.EnsureMetadata` 统一实现（索引器与查重共用）：先 `wait_while_playing(path, cancel)` → `File::exists` 否不写行 → MediaInfo 提取（每个文件独立手柄）→ 失败/空结果仍写一行除 `extracted_at` 外全空的“已分析”记录；文件存在但无可用信息写空行，文件缺失不写。旧版 `DetailViewModel` 直接调用 `IMetadataService` 未经过协调器，新实现统一走协调器/同一读取器（差异见 §9）。
@@ -573,7 +572,7 @@ frameshelf-core ──► 仅标准库 + rusqlite/serde 等纯 Rust 依赖（无
 - **请求流程**：`on_visible_rows` 中为未缓存、非缺失、未在途的条目分配单调递增 `token`，更新 `thumbnails.pending[media_id] = Some(token)`，通过缩略图作业通道发请求（`(media_key, token, library_generation, cancel_flag)`）；后台任务负责获取/生成库内缓存文件并解码为 RGBA，回传 `(media_id, token, width, height, rgba)`；UI 在 `poll` 或 `AppHandle::update_if` 中校验 `pending[media_id] == Some(token)` 且条目仍存在/资源库 generation 匹配且库 token 未取消，才接受；否则丢弃（`stale_dropped` 计数）。滚出范围/释放卡片时清除 pending 并取消在途（旧 `BrowseViewModel.ReleaseThumbnail` 行为）；失败记入 `without_thumbnail`（key 与旧版 `ThumbnailLoader.BuildKey`: `"{location_kind}:{id}:{stored_path}"`）防止重复请求，资源库切换/刷新清空。
 - **生成流水线不变**（`docs/ARCHITECTURE.md` §5.2、`DATA_COMPATIBILITY.md` §1.2、shell spike、image-preview spike）：
   1. 缓存路径 `<library>/.frameshelf/thumbnails/<media.id>.jpg`；缓存新鲜判定：媒体文件存在、缩略图存在且 `media_modified - thumbnail_modified <= 1s`；媒体缺失直接返回 None；命中后台 `touch` 文件访问时间（每分钟最多写一次）。
-  2. 未命中：全局串行 gate + 播放占用等待/二次检查（§2.5）→ Windows Shell **常驻单 STA 工作线程**（`IShellItemImageFactory`，`SIIGBF_THUMBNAILONLY`，30s 调用方超时；保留旧版两遍策略：先缓存专用失败后不带 THUMBNAILONLY 且排除宽==高图标；shell spike 的单遍与 alpha 实测结论：直通 alpha 原样保留、全 0 alpha 才强制不透明、BGRA→RGBA、失败与无缩略图用 `WTS_E_FAILEDEXTRACTION` 区分）→ 视频用 ffmpeg 截帧（`-ss 1` 失败 `-ss 0`，480 框，`-f image2 -update 1` 写临时文件）→ 图片用 skia-safe 缩放 480 框内（白底不透明 JPEG）→ 失败占位；生成结果 JPEG（质量 85），写临时 `<id>.<guid>.tmp` 后原子改名。
+  2. 未命中：全局串行 gate + 播放占用等待/二次检查（§2.5）→ Windows Shell **常驻单 STA 工作线程**（`IShellItemImageFactory`，`SIIGBF_THUMBNAILONLY`，30s 调用方超时；保留旧版两遍策略：先缓存专用失败后不带 THUMBNAILONLY 且排除宽==高图标；shell spike 的单遍与 alpha 实测结论：直通 alpha 原样保留、全 0 alpha 才强制不透明、BGRA→RGBA、失败与无缩略图用 `WTS_E_FAILEDEXTRACTION` 区分）→ 视频用 libmpv 截帧（无窗口实例 `vo=image`，先 `start=1` 失败 `start=0`，`scale` 限制 480 方框且不放大，JPEG 质量 85，写临时文件）→ 图片用 skia-safe 缩放 480 框内（白底不透明 JPEG）→ 失败占位；生成结果 JPEG（质量 85），写临时 `<id>.<guid>.tmp` 后原子改名。
   3. 缓存上限：`settings.thumbnailCacheLimitBytes`（默认 1 GiB，0 不限，负数回退默认）；目录大小内存累计、打开资源库/生成后/命中后后台检查；超出时按 `LastAccessUtc` 升序删除 `.jpg` 直到 ≤ 90%，IO 错误保留；仅统计顶层 `.jpg`。
   4. 解码与上传：缩略图服务以文件路径/JPEG 字节交接；UI 侧解码为 RGBA（直通 alpha，straight alpha 需确认 Rune `Pixels` 期望格式，见 §9）后构造 `Pixels`。旧版 `ThumbnailLoader` 有 4 路并发解码与约 300 张 LRU；新实现把“显示层缓存”放 `AppState.thumbnails`，解码/生成并发受控（解码 ≤4，生成全局串行 1）。
 - **UI 显示缓存与 LRU（`AppState.thumbnails`）**：
@@ -692,7 +691,7 @@ frameshelf-core ──► 仅标准库 + rusqlite/serde 等纯 Rust 依赖（无
 | `BackgroundWork.cs` | `frameshelf-core::store` 的串行 worker / `frameshelf-core::services` 通用串行执行器 | 纯并发工具 | 单队列串行执行磁盘/DB 操作；不在 UI 线程执行 |
 | `DialogService.cs`（+`IDialogService.cs`） | 弹窗/消息框状态与方法在 `frameshelf-ui::app_state::dialogs` + `dialogs/*`；文件/文件夹选择用 Rune `Tx::open_file/open_files/open_folder/open_folders`（`native-file-dialog` feature） | UI + 平台（原生对话框） | 不再由服务层直接创建窗口；`NewLibraryRequest/MoveToRequest/DuplicateDialogResult` 变为状态结果 |
 | `DuplicateScanService.cs`（+`IDuplicateScanService.cs`） | `frameshelf-core::services::duplicate_scan` | 核心服务（编排；依赖元数据/缩略图 trait） | 四步流程：补齐时长（批 24、暂停 10ms、与索引共用读取器）→ 查询过滤缺失/不可读 → 缩略图 dHash（画面比对可关，只对可能匹配的候选）→ 分组（结果含候选供 UI 重分组）；进度回调由 UI 节流/按 generation 过滤 |
-| `FfmpegThumbnailGenerator.cs`（+`IThumbnailGenerator.cs`） | `frameshelf-media::ffmpeg` | 媒体/平台子进程 | 命令行保持一致，超时/取消杀进程；PATH 或 `settings.ffmpegPath` 查找；Windows 实现，其他平台后续替换 |
+| `MpvThumbnailGenerator` | `frameshelf-media::mpv_thumbnail` | 媒体（libmpv） | 无窗口 libmpv 实例 `vo=image` 截帧，start=1 失败回退 start=0，480 框不放大、JPEG q85，30s 超时与取消；复用随包 `libmpv-2.dll`，不依赖外部 ffmpeg |
 | `FolderScanner.cs`（+`IFolderScanner.cs`） | `frameshelf-core::services::folder_scanner` 或 `import` 内模块 | 纯逻辑（std fs） | 按媒体扩展名枚举、跳过 `.frameshelf`、权限错误吞掉、按文件名 CurrentCultureIgnoreCase 排序 |
 | `ImportService.cs`（+`IImportService.cs`） | `frameshelf-core::services::import` | 核心服务（文件系统，无平台 API） | 候选枚举、复制/剪切/引用、冲突自动重命名、重复跳过、事务批量入库、取消保留已导入、空目录清理 |
 | `LibraryOrganizer.cs`（+`ILibraryOrganizer.cs`） | `frameshelf-core::services::organizer`；回收站调用 `core` trait → `frameshelf-platform-win::recycle_bin` | 核心服务 + 平台（回收站） | 文件夹列举/新建/重命名/删除、移动、单个/批量重命名（`BatchRenameRules`）、移出；失败时文件/记录回滚语义 |
@@ -700,7 +699,7 @@ frameshelf-core ──► 仅标准库 + rusqlite/serde 等纯 Rust 依赖（无
 | `MediaInfoMetadataService.cs`（+`IMetadataService.cs`） | `frameshelf-media::mediainfo`；trait 定义在 `core::traits` | 媒体（平台 DLL 加载） | `libloading` + `LOAD_WITH_ALTERED_SEARCH_PATH`、UTF-16 路径、`FileSize`/Duration ms/帧率优先 Num/Den、码率 `round_ties_even`、每次新建/销毁句柄；图片宽高由 Skia 兜底 |
 | `MediaPlaybackCoordinator.cs` | `frameshelf-core::services::playback_coordinator` | 纯逻辑（同步原语） | 路径引用计数、RAII lease、异步等待与取消通知；无 Rune/平台依赖 |
 | `MetadataIndexer.cs` | `frameshelf-core::services::metadata_indexer` | 核心服务（后台编排） | 仅按 scope 遍历未元数据视频、批 24、id 游标、暂停 10ms、进度/结束回调带 Indexed；scope 切换/停止语义由 UI 状态配合 |
-| `ThumbnailService.cs`（+`IThumbnailService.cs`） | `frameshelf-core::services::thumbnail_service` | 核心服务（编排；调用生成器 trait、缓存、播放协调） | 缓存检查（mtime 新鲜度/缺失）、单飞去重、播放占用延后+取得串行锁后复查、Shell→ffmpeg/Skia 回退、临时文件原子改名、触达与上限检查 |
+| `ThumbnailService.cs`（+`IThumbnailService.cs`） | `frameshelf-core::services::thumbnail_service` | 核心服务（编排；调用生成器 trait、缓存、播放协调） | 缓存检查（mtime 新鲜度/缺失）、单飞去重、播放占用延后+取得串行锁后复查、Shell→libmpv/Skia 回退、临时文件原子改名、触达与上限检查 |
 | `ThumbnailCache.cs` | `frameshelf-core::services::thumbnail_cache` | 纯逻辑（fs） | 顶层 `.jpg` 枚举、容量累计、按 LastAccessUtc 升序删到 90%、access time touch 节流、上限 0/负数语义 |
 | `ThumbnailFingerprint.cs` | 算法 `frameshelf-core::rules::thumbnail_fingerprint`（9×8 灰度/汉明距离/阈值）；解码由 `frameshelf-media::image` 提供 | 纯规则 + 媒体解码 | dHash 与旧版 39 行输出逐字节一致；距离 ≤10（84%）相似；不应用 EXIF 方向 |
 | `ShellThumbnailGenerator.cs` | `frameshelf-platform-win::shell_thumbnails`（`IShellItemImageFactory` 常驻 STA 队列） | 平台（Windows COM） | `SIIGBF_THUMBNAILONLY` 优先/图标排除两遍策略、30s 超时、HBITMAP→GetDIBits(top-down 32bpp BGRA)→RGBA 直通 alpha（全 0 才强制不透明）、失败 vs 无缩略图分类 |
@@ -733,7 +732,7 @@ frameshelf-core ──► 仅标准库 + rusqlite/serde 等纯 Rust 依赖（无
 | `Views/MainWindow.xaml.cs`（窗口布局/几何） | `frameshelf-ui::views::main_window`/`theme` + `layout` 状态 + `frameshelf-app` 窗口注册/placement | UI + 平台（窗口） | 比例布局/分隔条/最小尺寸/窗口几何恢复与保存；`Window_PreviewKeyDown` 路由迁到 `shortcuts.rs` |
 
 **纯规则、可直接下沉（无平台依赖）清单**：`BatchRenameRules`、`FolderTreeRules`、`DuplicateScanRules`、`TagGroupRules`、`RevealRules`、`WindowSizeRules`、`MetadataIndexRules`、`BrowseDropRules`、`MediaFormats`、`RatingNoteRules`、`PlaybackRates`、`BrowseZoom`、`ColumnRatios`、`ThumbnailFingerprint` 算法、`AppSettings` 清洗/旧字段换算、`FormatHelpers`、`MediaQuery`/模型。
-**依赖平台（放 media/platform crate 或通过 trait 注入）**：Shell 缩略图（COM STA）、回收站（IFileOperation/SHFileOperationW）、自然排序（StrCmpLogicalW）、默认程序打开/资源管理器定位（ShellExecuteEx/壳 API；Rune `Tx::open_path/reveal_path` 可用时优先）、窗口置顶激活兜底、libmpv（动态库/子 HWND/GPU 输出）、MediaInfo 原生 DLL 加载、ffmpeg 子进程（PATH/Windows 进程）、skia-safe 预编译二进制（跨平台但各平台构建不同）。
+**依赖平台（放 media/platform crate 或通过 trait 注入）**：Shell 缩略图（COM STA）、回收站（IFileOperation/SHFileOperationW）、自然排序（StrCmpLogicalW）、默认程序打开/资源管理器定位（ShellExecuteEx/壳 API；Rune `Tx::open_path/reveal_path` 可用时优先）、窗口置顶激活兜底、libmpv（动态库/子 HWND/GPU 输出/截帧）、MediaInfo 原生 DLL 加载、skia-safe 预编译二进制（跨平台但各平台构建不同）。
 
 ---
 
@@ -741,7 +740,7 @@ frameshelf-core ──► 仅标准库 + rusqlite/serde 等纯 Rust 依赖（无
 
 本期只交付 Windows，但从现在遵守以下约束：
 
-1. **Crate 边界**：`frameshelf-core` 不依赖 Windows crate、Rune 或任何 UI 类型；平台能力通过 `core::traits` 注入（`ShellThumbnails`、`RecycleBin`、`NaturalSort`、`ShellOpen`、`WindowControl`、`MediaPlayerFactory` 等）；Windows 实现全部在 `frameshelf-platform-win`（后续 `frameshelf-platform-android`）。`frameshelf-media` 的 mpv/mediainfo/ffmpeg 实现可用 `#[cfg(target_os = ...)]` 隔离，核心接口/数据模型不依赖它们。
+1. **Crate 边界**：`frameshelf-core` 不依赖 Windows crate、Rune 或任何 UI 类型；平台能力通过 `core::traits` 注入（`ShellThumbnails`、`RecycleBin`、`NaturalSort`、`ShellOpen`、`WindowControl`、`MediaPlayerFactory` 等）；Windows 实现全部在 `frameshelf-platform-win`（后续 `frameshelf-platform-android`）。`frameshelf-media` 的 mpv/mediainfo 实现可用 `#[cfg(target_os = ...)]` 隔离，核心接口/数据模型不依赖它们。
 2. **`LibraryBackend` 抽象**：
    - `LibraryBackend` 是 `frameshelf-ui` 访问当前资源库的唯一入口：查询媒体/计数/文件夹/标签/分组/元数据/标记/评分/标签写操作/文件夹顺序/视频时长查询等（见 `ILibraryStore` 方法面）；本地实现 `LocalLibraryBackend` 包装 `SqliteLibraryStore` + 本地服务；后续远端实现通过 `RemoteLibraryBackend` 提供同一组方法（分页查询条件/结果、媒体详情、缩略图标识、进度标记、标签/评分更新等模型全部 `serde` 可序列化）。
    - 可写操作（导入/整理/移出/重命名/回收站）在 trait 上明确“仅本地支持/返回不支持的语义”，避免 UI 假设本地路径；UI 调用的 `lookup_media_path` / `resolve_url` 由 backend 给出。

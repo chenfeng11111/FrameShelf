@@ -12,6 +12,8 @@
 | `tests/fixtures/legacy-library-manual/` | 已提交（由 `FrameShelf.FixtureGen` 生成） | 同一生成器生成的第二份夹具，覆盖 `folder_sort_mode = 'manual'` 与顶层文件夹置顶（`folder_order` 4 行） |
 | `tests/fixtures/legacy-library.manifest.json` | 已提交 | `legacy-library` 的生成清单：库信息、每张表的读回值、行数、缩略图 SHA-256 |
 | `tests/fixtures/legacy-library-manual.manifest.json` | 已提交 | `legacy-library-manual` 的生成清单，格式同上 |
+| `tests/fixtures/media/smptebars.mp4` | 已提交（由 libmpv 生成） | 与夹具视频画面明显不同的小视频，供真实流程测试验证查重分组 |
+| `tests/fixtures/media/wide.mp4` | 已提交（由 libmpv 生成） | 640×360 练习素材，用于验证 libmpv 缩略图缩放至 480×270 |
 
 > 说明：§1.1 原先要求主夹具同时体现「置顶 / 手动排序」；为同时覆盖 `folder_sort_mode` 的 `name` 与 `manual` 两种取值，现在拆成两份夹具：`legacy-library` 为 `name`，`legacy-library-manual` 为 `manual` 且带置顶顺序。其余内容两份夹具一致。自动生成方式见 §4。
 
@@ -179,7 +181,7 @@ dotnet test FrameShelf.sln -c Release --filter "FullyQualifiedName~FixtureGenera
 | `leftTopRatio` | `0.6` | 左栏内“文件夹树”占左栏高度的比例（默认 0.6，范围 0.15–0.85） | `0.6` |
 | `rightTopRatio` | `0.6` | 右栏内“预览”占右栏高度的比例（默认 0.6，范围 0.15–0.85） | `0.6` |
 | `itemsPerRow` | `6` | 缩略图网格每行显示数量（范围 2–10，默认 5） | `6` |
-| `ffmpegPath` | `"C:\\tools\\ffmpeg\\bin\\ffmpeg.exe"` | 缩略图兜底用 ffmpeg 可执行文件路径；`null` 或空表示用 `PATH` 中的 `ffmpeg`（该路径无需真实存在） | 保持该字符串（非空不校验存在性） |
+| `ffmpegPath` | `"C:\\tools\\ffmpeg\\bin\\ffmpeg.exe"` | 旧版缩略图兜底用 ffmpeg 可执行文件路径（旧版语义：`null` 或空表示用 `PATH` 中的 `ffmpeg`） | 旧版保持该字符串；Rust 实现已废弃该字段：读取时忽略、保存时不再写出 |
 | `playbackRate` | `1.5` | 视频预览倍速，合法档位 `{0.5, 0.75, 1, 1.25, 1.5, 2}`，默认 `1` | 精确匹配 `1.5` |
 | `ratingNote` | `"周末重看清单：优先保留导演剪辑版"` | 全局唯一评分备注（启用时去首尾空白，最长 2000 字，留空清除） | 保持该字符串 |
 | `thumbnailCacheLimitBytes` | `1073741824` | 每个资源库缩略图缓存上限（字节），默认 1 GiB；`0` = 不限，负数回退默认 | `1073741824` |
@@ -201,7 +203,7 @@ dotnet test FrameShelf.sln -c Release --filter "FullyQualifiedName~FixtureGenera
   - `rightColumnRatio ≈ 420/1310 = 0.32061068702290074`
   - `leftColumnWidth == null`、`rightColumnWidth == null`
   - 中间栏比例 = `1 - left - right`，不落盘。
-- 重新保存后断言：输出 JSON **不包含** `leftColumnWidth` / `rightColumnWidth` 两个键，但包含 `leftColumnRatio` / `rightColumnRatio` 及其它全部字段；其余字段往返后与上表期望一致。
+- 重新保存后断言：输出 JSON **不包含** `leftColumnWidth` / `rightColumnWidth` / `ffmpegPath` 键，但包含 `leftColumnRatio` / `rightColumnRatio` 及其它全部字段；其余字段往返后与上表期望一致。
 - 该文件是**合法配置**测试样本；损坏文件（`settings.json.bad` 路径）、越界值、未知字段、非法 dialogSizes 等负向用例由 Rust 单元测试用内联 JSON 构造（参考旧测试 `legacy/wpf/tests/FrameShelf.App.Tests/AppSettingsServiceTests.cs`），不必再往本目录堆多个小文件。
 
 ---

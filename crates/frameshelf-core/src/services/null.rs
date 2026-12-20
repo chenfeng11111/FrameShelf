@@ -52,7 +52,6 @@ mod tests {
             source_path: PathBuf::from("clip.mp4"),
             destination_path: PathBuf::from("1.jpg"),
             kind: MediaKind::Video,
-            ffmpeg_path: None,
         };
         let cancel = CancelToken::new();
         assert!(

@@ -468,9 +468,7 @@ mod tests {
     use super::*;
     use frameshelf_core::models::MediaKind;
     use skia_safe::{AlphaType, Color, ColorType, EncodedImageFormat, ImageInfo, Paint, surfaces};
-    use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::process::{Command, Stdio};
     use tempfile::tempdir;
 
     /// 在环境变量或本机 NuGet 缓存中查找 `libmediainfo.dll`（不复制进仓库）。
@@ -517,79 +515,15 @@ mod tests {
         Some(MediaInfoReader::new(&dll).expect("应能加载找到的 libmediainfo.dll"))
     }
 
-    fn command_available(program: &str) -> bool {
-        Command::new(program)
-            .arg("-version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-    }
-
-    fn generate_test_video(path: &Path) -> bool {
-        Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=size=320x240:rate=25:duration=1.5",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440:sample_rate=48000:duration=1.5",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "64k",
-                "-shortest",
-            ])
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-    }
-
-    fn ffprobe_video(path: &Path) -> Option<HashMap<String, String>> {
-        let output = Command::new("ffprobe")
-            .args([
-                "-v",
-                "error",
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "stream=width,height,r_frame_rate:format=duration,bit_rate,size",
-                "-of",
-                "default=nw=1",
-            ])
-            .arg(path)
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let text = String::from_utf8_lossy(&output.stdout);
-        let mut map = HashMap::new();
-        for line in text.lines() {
-            if let Some((key, value)) = line.split_once('=') {
-                map.insert(key.trim().to_string(), value.trim().to_string());
-            }
-        }
-        Some(map)
+    fn test_fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("tests")
+            .join("fixtures")
+            .join("legacy-library")
+            .join("视频")
+            .join(name)
     }
 
     fn write_png(path: &Path, width: i32, height: i32) {
@@ -630,7 +564,7 @@ mod tests {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<MediaInfoReader>();
         assert_send_sync::<crate::image::SkiaImageThumbnailGenerator>();
-        assert_send_sync::<crate::ffmpeg::FfmpegThumbnailGenerator>();
+        assert_send_sync::<crate::mpv_thumbnail::MpvThumbnailGenerator>();
         assert_send_sync::<crate::fingerprint::SkiaThumbnailFingerprinter>();
     }
 
@@ -655,75 +589,33 @@ mod tests {
     }
 
     #[test]
-    fn reads_video_properties_matching_ffprobe() {
-        let Some(reader) = reader_or_skip("reads_video_properties_matching_ffprobe") else {
+    fn reads_video_properties_from_fixture() {
+        let Some(reader) = reader_or_skip("reads_video_properties_from_fixture") else {
             return;
         };
-        if !command_available("ffmpeg") || !command_available("ffprobe") {
+        let path = test_fixture("clip.mp4");
+        if !path.is_file() {
             eprintln!(
-                "跳过 reads_video_properties_matching_ffprobe：PATH 中没有 ffmpeg 或 ffprobe"
+                "跳过 reads_video_properties_from_fixture：缺少测试夹具 {}",
+                path.display()
             );
             return;
         }
-
-        let workspace = tempdir().unwrap();
-        let path = workspace.path().join("sample.mp4");
-        assert!(generate_test_video(&path), "ffmpeg 应能生成测试视频");
 
         let metadata = reader
             .extract(&path, MediaKind::Video, &CancelToken::new())
             .unwrap()
             .expect("应读出视频元数据");
 
-        let probe = ffprobe_video(&path).expect("ffprobe 应能读取样本");
-        let probe_width: i32 = probe["width"].parse().unwrap();
-        let probe_height: i32 = probe["height"].parse().unwrap();
-        let probe_duration_s: f64 = probe["duration"].parse().unwrap();
-        let probe_duration_ms = probe_duration_s * 1000.0;
-        let probe_size: u64 = probe["size"].parse().unwrap();
-        let probe_bitrate: i64 = probe["bit_rate"].parse().unwrap();
-        let (rate_num, rate_den) = probe["r_frame_rate"].split_once('/').unwrap();
-        let probe_frame_rate: f64 =
-            rate_num.parse::<f64>().unwrap() / rate_den.parse::<f64>().unwrap();
-
-        assert_eq!(metadata.width, Some(probe_width));
-        assert_eq!(metadata.height, Some(probe_height));
-
-        let duration_ms = metadata.duration_ms.expect("应有毫秒时长");
-        assert!(
-            (duration_ms as f64 - probe_duration_ms).abs() <= 100.0,
-            "MediaInfo 时长 {duration_ms} ms 与 ffprobe {probe_duration_ms} ms 相差过大"
-        );
-
-        assert!(
-            metadata
-                .video_codec
-                .as_deref()
-                .is_some_and(|v| !v.is_empty())
-        );
-        assert!(
-            metadata
-                .audio_codec
-                .as_deref()
-                .is_some_and(|v| !v.is_empty())
-        );
-
-        let frame_rate = metadata.frame_rate.expect("应有帧率");
-        assert!(
-            (frame_rate - probe_frame_rate).abs() < 0.01,
-            "MediaInfo 帧率 {frame_rate} 与 ffprobe {probe_frame_rate} 不一致"
-        );
-
-        let bitrate = metadata.bitrate.expect("应有整体码率");
-        let expected_from_size =
-            (probe_size as f64 * 8.0 / probe_duration_s).round_ties_even() as i64;
-        let relative_error =
-            (bitrate - expected_from_size).abs() as f64 / expected_from_size as f64;
-        assert!(
-            relative_error < 0.02,
-            "MediaInfo 码率 {bitrate} 与按文件大小/时长计算的 {expected_from_size} \
-             （ffprobe format.bit_rate={probe_bitrate}）偏差过大"
-        );
+        // 期望值来自旧版夹具清单（tests/fixtures/legacy-library.manifest.json）。
+        assert_eq!(metadata.width, Some(160));
+        assert_eq!(metadata.height, Some(120));
+        assert_eq!(metadata.duration_ms, Some(2000));
+        assert_eq!(metadata.video_codec.as_deref(), Some("AVC"));
+        assert_eq!(metadata.audio_codec.as_deref(), Some("AAC"));
+        assert_eq!(metadata.frame_rate, Some(10.0));
+        assert_eq!(metadata.bitrate, Some(23_860));
+        assert!(metadata.extracted_at.is_empty());
     }
 
     #[test]

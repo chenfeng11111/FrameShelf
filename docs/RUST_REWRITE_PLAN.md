@@ -20,12 +20,12 @@
 - 导入：复制 / 剪切 / 仅引用、拖放导入、冲突与重复处理、进度与取消、空目录清理
 - 整理：文件夹树（自然排序、手动排序、置顶）、新建 / 重命名 / 删除文件夹、移动、单个与批量重命名（Windows 资源管理器规则）、移出到回收站、丢失文件标记
 - 浏览：三栏布局与比例记忆、缩略图虚拟化网格（每行 2–10 个、Ctrl+滚轮缩放）、搜索 / 排序（含随机）/ 评分 / 标签筛选、键盘导航、多选
-- 缩略图：Windows Shell 优先 → ffmpeg 视频兜底 / SkiaSharp 图片兜底、库内缓存、1 GB LRU 上限、播放期间延后同文件生成
+- 缩略图：Windows Shell 优先 → libmpv 视频截帧兜底 / Skia 图片兜底、库内缓存、1 GB LRU 上限、播放期间延后同文件生成
 - 元数据：MediaInfo 读取（分辨率、时长、编码、码率、帧率）、后台时长索引（仅「时长」排序时按当前文件夹触发）
 - 预览：图片大图（缩放、平移、适应、EXIF 方向）、GIF/WebP/APNG/AVIF 动图逐帧播放（含暂停/继续、帧数与内存上限）、视频播放（倍速、音量、进度、停止恢复封面、进度标记）
 - 评分与标签：星级、标签、标签分组、全局评分备注、添加标签选择框
 - 查重：按时长锚点聚类（4 档容差并持久化）、包含子文件夹、dHash 画面比对与二级分组、手动合并 / 设为保留 / 取消合并、结果窗口内嵌预览、移出资源库
-- 应用级配置：`%LOCALAPPDATA%\FrameShelf\settings.json` 字段兼容（窗口与分栏比例、弹窗尺寸、缩放、播放倍速、最近资源库、ffmpeg 路径、缓存上限、查重容差、评分备注）
+- 应用级配置：`%LOCALAPPDATA%\FrameShelf\settings.json` 字段兼容（窗口与分栏比例、弹窗尺寸、缩放、播放倍速、最近资源库、缓存上限、查重容差、评分备注；旧版 `ffmpegPath` 读取时忽略）
 - 系统集成：默认程序打开、定位文件夹（左树展开并滚动到可见）、置顶激活窗口、自然排序、回收站
 
 ### 1.2 不在本次（Windows 等价）重写范围
@@ -61,7 +61,7 @@
 | 图片解码 | `skia-safe`（或 Rune `rune-image` 解码 + `Pixels` 上传） | 静态图缩放/EXIF/动图逐帧合成、dHash 计算；解码结果以 RGBA `Pixels` 交给 Rune 绘制；Rune/`skia-safe` 在 Windows 与 Android 均可用 |
 | 视频播放 | **libmpv（第三方预编译 GPL 构建）+ `El::native_view` 嵌入 HWND**（Windows，已定） | FFmpeg 覆盖全部现有容器/编码；`speed` + `audio-pitch-correction`（scaletempo2）实现 0.5×–2× 保音调变速；精确 seek、属性观察与事件模型清晰；项目已调整为 GPLv2+，可直接使用第三方 GPL 构建的 libmpv（预编译包内的 FFmpeg 以 `--enable-version3` 构建，组合作品按 GPLv3 分发）；Android 阶段采用对应 libmpv Android 构建与平台播放视图封装 |
 | 元数据 | MediaInfo C API（`mediainfo` 动态库） | 或 CLI 兜底，接口保持原有语义；Android 阶段改用可移植方案或服务端返回的元数据 |
-| 缩略图兜底 | `ffmpeg` 子进程 | 与旧版命令行一致；Android 阶段改为内置解码或服务端缩略图 |
+| 缩略图兜底 | libmpv 截帧（`vo=image`） | 复用随包 `libmpv-2.dll` 内置的 FFmpeg 解码能力，不再依赖外部 ffmpeg 可执行文件；Android 阶段改为平台/服务端缩略图 |
 | Windows 集成 | `windows` crate + Rune 原生能力 | Shell COM 缩略图、回收站、自然排序、默认程序打开、置顶激活；拖放/文件对话框/右键菜单/窗口位置记忆优先用 Rune 内置 API；全部封装在 `frameshelf-platform-win` |
 | 远端与移动端（后续 Phase 6） | `frameshelf-core` 的本地/远端数据源抽象 + 桌面端内嵌局域网服务 | 预留 `LibraryBackend` / `MediaSource` 抽象、可序列化协议模型、响应式 UI；本期不实现，详见 2.5 |
 | 打包与更新 | **源码构建 + 便携输出目录**（主要方式） | 一键脚本 `scripts/build.ps1` 输出 `dist/FrameShelf/`（含主程序、`libmpv-2.dll` 等原生 DLL、`licenses/`、`THIRD_PARTY_NOTICES.md` 等）；更新 = 拉取新源码/tag 后重新构建并运行构建产物（用户资源库与 `%LOCALAPPDATA%\FrameShelf\settings.json` 不变）；另可打 zip 分发；MSIX/安装器非必需，未来可加 |
@@ -103,7 +103,7 @@ FrameShelf/
 │  │  ├─ src/mpv.rs               # libmpv C API 薄 FFI、Player 状态机、属性观察与事件桥接
 │  │  ├─ src/mediainfo.rs         # MediaInfo C API 绑定
 │  │  ├─ src/image.rs             # skia-safe 静态图/动图解码与缩放、RGBA 输出
-│  │  └─ src/ffmpeg.rs            # 截帧子进程
+│  │  ├─ src/mpv_thumbnail.rs     # libmpv 视频截帧缩略图生成器
 │  ├─ frameshelf-platform-win/    # Windows 原生能力
 │  │  ├─ src/shell_thumbnails.rs  # IShellItemImageFactory（专用 STA 线程，RGBA 输出）
 │  │  ├─ src/recycle_bin.rs       # IFileOperation / SHFileOperation 移入回收站
@@ -194,7 +194,7 @@ FrameShelf/
 
 #### 缩略图与元数据
 
-- 流水线顺序不变：缓存命中（检查 mtime）→ Windows Shell（专用 STA 线程、`SIIGBF_THUMBNAILONLY`、30s 超时，`HBITMAP` 读回 RGBA）→ ffmpeg 截帧（视频）/ Skia 缩放（图片）→ 占位图。全局串行生成，目标文件正在播放时延后。
+- 流水线顺序不变：缓存命中（检查 mtime）→ Windows Shell（专用 STA 线程、`SIIGBF_THUMBNAILONLY`、30s 超时，`HBITMAP` 读回 RGBA）→ libmpv 截帧（视频）/ Skia 缩放（图片）→ 占位图。全局串行生成，目标文件正在播放时延后。
 - 缓存路径、文件格式（`.frameshelf/thumbnails/<id>.jpg`）、LRU 访问时间写文件、上限清理（降至 90%）保持一致，旧缓存可直接复用。
 - 加载调度：虚拟化网格只对可见卡片请求；后台计算/写缓存后通过 `AppHandle::update_if` 把 RGBA 写入对应 `Pixels`；保留约 300 张的 LRU 与取消/过期请求丢弃逻辑。
 - MediaInfo 绑定 C API（与 NuGet 随附的原生库同源），保持 `MediaInfoMetadataService` / `VideoDurationReader` 语义：读到但无时长写空行、文件缺失不写行、图片兜底用 Skia 读宽高；后台索引批次 24、id 游标、只读当前文件夹视频、读取让位于播放占用。
@@ -317,7 +317,7 @@ FrameShelf/
 - 兼容性（单向）：旧版创建资源库 → 新版打开、读取并修改（不要求旧版回读新版改动）；旧版 `settings.json` 直接读取；旧版缩略图缓存复用。
 - UI 自动化：Rune headless 场景覆盖启动、打开资源库、浏览筛选、批量重命名规则、查重分组与手动合并、导入对话框校验、快捷键路由；原生拖放/文件对话框/libmpv 实际画面与音频保留人工回归脚本。
 - 性能基准：10k+ 媒体库打开、滚动、筛选、查重耗时与内存对比旧版（允许 ±20%，不应明显回退）；检查普通 GPU 与仅有软件渲染（CpuPainter/WARP）环境的可用性。
-- 打包发布：提供 `scripts/build.ps1`（一键构建并组装 `dist/FrameShelf/`，包含主程序、`libmpv-2.dll` 及所需 FFmpeg/依赖 DLL、MediaInfo 原生库、`LICENSE`、`licenses/`、`THIRD_PARTY_NOTICES.md`、对应 mpv/FFmpeg 源码包与构建说明、版本信息）与 `scripts/run.ps1`；原生 DLL 由 `scripts/fetch-libmpv.ps1` 按 `third_party/versions.lock` 下载并校验第三方预编译包，源码包由 `scripts/package-sources.ps1` 按同版本生成；更新流程为 `git pull`（或切换 tag）后重新执行构建脚本并运行构建产物，用户资源库与 `%LOCALAPPDATA%` 配置保持不变；另可提供便携 zip 作为分发产物；图标与版本信息；ffmpeg 缩略图兜底仍由用户 PATH 或配置提供；验证 `rune_notify::adopt`/`__COMPAT_LAYER` 等打包注意事项（如用到通知/启动器）；MSIX/安装器留作后续可选。
+- 打包发布：提供 `scripts/build.ps1`（一键构建并组装 `dist/FrameShelf/`，包含主程序、`libmpv-2.dll` 及所需 FFmpeg/依赖 DLL、MediaInfo 原生库、`LICENSE`、`licenses/`、`THIRD_PARTY_NOTICES.md`、对应 mpv/FFmpeg 源码包与构建说明、版本信息）与 `scripts/run.ps1`；原生 DLL 由 `scripts/fetch-libmpv.ps1` 按 `third_party/versions.lock` 下载并校验第三方预编译包，源码包由 `scripts/package-sources.ps1` 按同版本生成；更新流程为 `git pull`（或切换 tag）后重新执行构建脚本并运行构建产物，用户资源库与 `%LOCALAPPDATA%` 配置保持不变；另可提供便携 zip 作为分发产物；图标与版本信息；视频缩略图兜底已改用 libmpv 截帧，不再需要外部 ffmpeg；验证 `rune_notify::adopt`/`__COMPAT_LAYER` 等打包注意事项（如用到通知/启动器）；MSIX/安装器留作后续可选。
 - 在副本资源库上 dogfood 一段时间，修复回归后切换默认版本，归档 WPF 代码。
 
 **退出门禁**：便携构建目录（`dist/FrameShelf/`）在干净环境直接运行；更新路径（拉取源码/标签后重新构建）验证通过；验收清单 100% 勾选或遗留项有明确说明。

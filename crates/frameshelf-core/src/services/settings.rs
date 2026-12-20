@@ -2,7 +2,8 @@
 //!
 //! 对应旧版 `Services/AppSettingsService.cs`（以及 `IAppSettingsService.cs` 的职责）。
 //! 设置文件默认位于 `%LOCALAPPDATA%\FrameShelf\settings.json`，字段与
-//! [`AppSettings`] 的 20 个顶层字段一一对应（严格 camelCase）。
+//! [`AppSettings`] 的 19 个顶层字段一一对应（严格 camelCase）；旧版 `ffmpegPath`
+//! 字段已废弃，读取时忽略、保存时不再写出。
 //!
 //! 本模块把文件 IO 与纯逻辑分开：
 //!
@@ -266,12 +267,11 @@ fn normalize_legacy_nulls(object: &mut Map<String, Value>) {
 /// 6. 查重容差吸附到 `{0, 200, 500, 1000}`；
 /// 7. 上下比例夹到 `[0.15, 0.85]`，非有限值回退 `0.6`；
 /// 8. 每行数量夹到 `[2, 10]`；
-/// 9. `ffmpegPath` 空字符串 → `None`（仅空白保留）；
-/// 10. 播放速度吸附到可用档位；
-/// 11. 评分备注去首尾空白并截断到 2000 个 UTF-16 码元；
-/// 12. 缩略图缓存上限负值回退默认值，`0` 保留为不限；
-/// 13. 最近资源库跳过空 `path` 条目并最多保留前 10 条；
-/// 14. 弹窗尺寸丢弃空键与不可用尺寸（有限、`> 0`、`≤ 100000`），键去首尾空白，
+/// 9. 播放速度吸附到可用档位；
+/// 10. 评分备注去首尾空白并截断到 2000 个 UTF-16 码元；
+/// 11. 缩略图缓存上限负值回退默认值，`0` 保留为不限；
+/// 12. 最近资源库跳过空 `path` 条目并最多保留前 10 条；
+/// 13. 弹窗尺寸丢弃空键与不可用尺寸（有限、`> 0`、`≤ 100000`），键去首尾空白，
 ///     大小写不敏感地覆盖重复键并保留原键写法。
 pub fn sanitize(settings: &mut AppSettings) {
     settings.window_width = sanitize_size(
@@ -307,10 +307,6 @@ pub fn sanitize(settings: &mut AppSettings) {
     settings.left_top_ratio = sanitize_ratio(settings.left_top_ratio);
     settings.right_top_ratio = sanitize_ratio(settings.right_top_ratio);
     settings.items_per_row = browse_zoom::clamp(settings.items_per_row);
-
-    if settings.ffmpeg_path.as_deref() == Some("") {
-        settings.ffmpeg_path = None;
-    }
 
     settings.playback_rate = playback_rates::normalize(settings.playback_rate);
     let normalized_note = rating_note::normalize(Some(&settings.rating_note));
@@ -641,7 +637,6 @@ mod tests {
         assert_eq!(defaults.window_height, 840.0);
         assert_eq!(defaults.left_top_ratio, 0.6);
         assert_eq!(defaults.right_top_ratio, 0.6);
-        assert_eq!(defaults.ffmpeg_path, None);
         assert_eq!(defaults.rating_note, "");
     }
 
@@ -664,7 +659,6 @@ mod tests {
         settings.right_top_ratio = 0.4;
         settings.items_per_row = 8;
         settings.playback_rate = 1.5;
-        settings.ffmpeg_path = Some(r"C:\tools\ffmpeg.exe".to_string());
         settings.thumbnail_cache_limit_bytes = 512 * 1024 * 1024;
         add_recent_library(&mut settings, &library, NOW_ISO);
 
@@ -683,7 +677,6 @@ mod tests {
         assert_eq!(second.right_top_ratio, 0.4);
         assert_eq!(second.items_per_row, 8);
         assert_eq!(second.playback_rate, 1.5);
-        assert_eq!(second.ffmpeg_path.as_deref(), Some(r"C:\tools\ffmpeg.exe"));
         assert_eq!(second.thumbnail_cache_limit_bytes, 512 * 1024 * 1024);
 
         assert_eq!(second.recent_libraries.len(), 1);
@@ -859,7 +852,6 @@ mod tests {
         assert_eq!(loaded.right_top_ratio, 0.85);
         assert_eq!(loaded.items_per_row, browse_zoom::MAX_ITEMS_PER_ROW);
         assert_eq!(loaded.playback_rate, 2.0);
-        assert_eq!(loaded.ffmpeg_path, None);
         assert_eq!(
             loaded.thumbnail_cache_limit_bytes,
             AppSettings::DEFAULT_THUMBNAIL_CACHE_LIMIT_BYTES
@@ -1270,7 +1262,7 @@ mod tests {
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let object = saved.as_object().unwrap();
         assert!(!object.contains_key("unknownFutureField"));
-        assert_eq!(object.len(), 18);
+        assert_eq!(object.len(), 17);
         assert_eq!(saved["duplicatePreviewRatio"].as_f64(), Some(0.4));
 
         assert_eq!(service.load(), loaded);
@@ -1301,10 +1293,6 @@ mod tests {
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 6);
-        assert_eq!(
-            settings.ffmpeg_path.as_deref(),
-            Some(r"C:\tools\ffmpeg\bin\ffmpeg.exe")
-        );
         assert_eq!(settings.playback_rate, 1.5);
         assert_eq!(settings.rating_note, "周末重看清单：优先保留导演剪辑版");
         assert_eq!(settings.thumbnail_cache_limit_bytes, 1_073_741_824);
@@ -1369,9 +1357,10 @@ mod tests {
 
         let saved: Value = serde_json::from_str(&saved_text).unwrap();
         let object = saved.as_object().unwrap();
-        assert_eq!(object.len(), 18);
+        assert_eq!(object.len(), 17);
         assert!(!object.contains_key("leftColumnWidth"));
         assert!(!object.contains_key("rightColumnWidth"));
+        assert!(!object.contains_key("ffmpegPath"));
         assert_eq!(saved["windowWidth"].as_f64(), Some(1320.0));
         assert_eq!(saved["windowHeight"].as_f64(), Some(840.0));
         assert_eq!(saved["windowLeft"].as_f64(), Some(120.0));
@@ -1384,10 +1373,7 @@ mod tests {
         assert_eq!(saved["leftTopRatio"].as_f64(), Some(0.6));
         assert_eq!(saved["rightTopRatio"].as_f64(), Some(0.6));
         assert_eq!(saved["itemsPerRow"].as_i64(), Some(6));
-        assert_eq!(
-            saved["ffmpegPath"],
-            json!(r"C:\tools\ffmpeg\bin\ffmpeg.exe")
-        );
+        assert!(!object.contains_key("ffmpegPath"));
         assert_eq!(saved["playbackRate"].as_f64(), Some(1.5));
         assert_eq!(
             saved["ratingNote"],
@@ -1465,7 +1451,6 @@ mod tests {
             left_top_ratio: f64::INFINITY,
             right_top_ratio: f64::NAN,
             items_per_row: 1,
-            ffmpeg_path: Some(String::new()),
             playback_rate: 1.9,
             rating_note: "  备注  ".to_string(),
             thumbnail_cache_limit_bytes: -5,
@@ -1486,7 +1471,6 @@ mod tests {
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 2);
-        assert_eq!(settings.ffmpeg_path, None);
         assert_eq!(settings.playback_rate, 2.0);
         assert_eq!(settings.rating_note, "备注");
         assert_eq!(
@@ -1504,7 +1488,6 @@ mod tests {
             left_top_ratio: -1.0,
             right_top_ratio: 9.0,
             items_per_row: 99,
-            ffmpeg_path: Some("   ".to_string()),
             playback_rate: 0.0,
             thumbnail_cache_limit_bytes: 0,
             ..AppSettings::default()
@@ -1521,7 +1504,6 @@ mod tests {
         assert_eq!(settings.left_top_ratio, 0.15);
         assert_eq!(settings.right_top_ratio, 0.85);
         assert_eq!(settings.items_per_row, 10);
-        assert_eq!(settings.ffmpeg_path.as_deref(), Some("   "));
         assert_eq!(settings.playback_rate, 1.0);
         assert_eq!(settings.thumbnail_cache_limit_bytes, 0);
     }
@@ -1552,7 +1534,7 @@ mod tests {
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(saved["windowLeft"].is_null());
         assert!(saved["windowTop"].is_null());
-        assert!(saved["ffmpegPath"].is_null());
+        assert!(!saved.as_object().unwrap().contains_key("ffmpegPath"));
         assert!(!saved.as_object().unwrap().contains_key("leftColumnWidth"));
         assert!(!saved.as_object().unwrap().contains_key("rightColumnWidth"));
 

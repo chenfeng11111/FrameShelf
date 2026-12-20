@@ -68,7 +68,6 @@ function Get-StableSettings([string]$Path) {
         leftTopRatio = [double]$raw.leftTopRatio
         rightTopRatio = [double]$raw.rightTopRatio
         itemsPerRow = [int]$raw.itemsPerRow
-        ffmpegPath = if ($null -eq $raw.ffmpegPath) { $null } else { [string]$raw.ffmpegPath }
         playbackRate = [double]$raw.playbackRate
         ratingNote = [string]$raw.ratingNote
         thumbnailCacheLimitBytes = [long]$raw.thumbnailCacheLimitBytes
@@ -133,7 +132,7 @@ if ($Phase -eq 'Prepare') {
         leftColumnRatio = 0.20061728395061729; rightColumnRatio = 0.2932098765432099
         duplicatePreviewRatio = 0.3134; duplicateToleranceMs = 500
         leftTopRatio = 0.6; rightTopRatio = 0.6
-        itemsPerRow = 6; ffmpegPath = $null; playbackRate = 1.5
+        itemsPerRow = 6; playbackRate = 1.5
         ratingNote = 'P5-15 update path check'
         thumbnailCacheLimitBytes = 1073741824
         recentLibraries = @([ordered]@{ path = $Library; name = 'UpdatePathLibrary'; lastOpened = '2026-12-20T07:00:00+00:00' })

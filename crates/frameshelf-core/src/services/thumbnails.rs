@@ -11,7 +11,7 @@
 //! 某条记录的缩略图保存为
 //! `<资源库根>/.frameshelf/thumbnails/<id>.jpg`，当媒体文件在缩略图生成之后被修改
 //! （超过 1 秒容差）时会重新生成。处理流程遵循旧版：先请求 Windows Shell，视频回退到
-//! ffmpeg 抽帧，图片回退到 SkiaSharp，第一个成功的生成器胜出。缓存通过优先删除最久未使用
+//! libmpv 截帧，图片回退到 Skia，第一个成功的生成器胜出。缓存通过优先删除最久未使用
 //! 的缩略图，保持在配置的大小上限之内。
 //!
 //! 与旧版的差异仅在并发模型：旧版是异步 API，这里全部是同步阻塞 API；缓存命中后的访问
@@ -373,7 +373,7 @@ fn has_jpg_extension(path: &Path) -> bool {
 enum GeneratorPipeline {
     /// 按注入顺序依次尝试全部生成器（不区分媒体类型）。
     Ordered(Vec<Arc<dyn ThumbnailGenerator>>),
-    /// 与旧版一致：先 Shell（适用所有类型），失败后视频用 ffmpeg、图片用 Skia。
+    /// 与旧版一致：先 Shell（适用所有类型），失败后视频用 libmpv 截帧、图片用 Skia。
     Typed {
         shell: Arc<dyn ThumbnailGenerator>,
         video: Arc<dyn ThumbnailGenerator>,
@@ -415,14 +415,13 @@ pub struct ThumbnailService {
     cache_limit_bytes: i64,
     generation_gate: Gate,
     in_flight: Mutex<HashMap<String, Arc<InFlight>>>,
-    ffmpeg_path: Mutex<Option<String>>,
 }
 
 impl ThumbnailService {
     /// 创建使用给定生成器的服务，生成器按注入顺序依次尝试。
     ///
     /// 每个生成器都会收到包含媒体类型（[`ThumbnailRequest::kind`]）的请求；不适用于该类型的
-    /// 生成器应返回 `Ok(false)` 以便回退到下一个。需要严格复刻旧版「Shell → ffmpeg（视频）/
+    /// 生成器应返回 `Ok(false)` 以便回退到下一个。需要严格复刻旧版「Shell → libmpv（视频）/
     /// Skia（图片）」按类型选择生成器的行为时，请使用
     /// [`new_with_kind_generators`](Self::new_with_kind_generators)。
     ///
@@ -441,7 +440,7 @@ impl ThumbnailService {
     }
 
     /// 按旧版 `ThumbnailService` 的三个生成器槽位创建服务：
-    /// 先尝试 `shell`，失败后视频使用 `video`（ffmpeg）、图片使用 `image`（Skia）。
+    /// 先尝试 `shell`，失败后视频使用 `video`（libmpv 截帧）、图片使用 `image`（Skia）。
     ///
     /// 这是旧版构造函数的等价形态：`ProduceAsync` 绝不会把视频交给图片生成器，也不会把图片
     /// 交给视频生成器。
@@ -475,19 +474,7 @@ impl ThumbnailService {
             cache_limit_bytes,
             generation_gate: Gate::new(),
             in_flight: Mutex::new(HashMap::new()),
-            ffmpeg_path: Mutex::new(None),
         }
-    }
-
-    /// 配置传给生成器的 ffmpeg 可执行文件路径（对应旧版 `settings.Current.FfmpegPath`）。
-    pub fn with_ffmpeg_path(self, ffmpeg_path: Option<String>) -> Self {
-        self.set_ffmpeg_path(ffmpeg_path);
-        self
-    }
-
-    /// 更新传给生成器的 ffmpeg 可执行文件路径；`None` 表示从 `PATH` 中查找。
-    pub fn set_ffmpeg_path(&self, ffmpeg_path: Option<String>) {
-        *lock(&self.ffmpeg_path) = ffmpeg_path;
     }
 
     /// 本服务使用的缩略图缓存状态。
@@ -623,7 +610,7 @@ impl ThumbnailService {
     /// 播放占用延后与全局串行化循环。
     ///
     /// 正向该文件播放时先等待，播放暂停或结束后再生成；随后取得串行化锁，保证整个服务同一
-    /// 时刻只生成一张缩略图（包括 ffmpeg 回退）。等待锁期间可能又开始了播放，此时释放锁后
+    /// 时刻只生成一张缩略图（包括 libmpv 截帧）。等待锁期间可能又开始了播放，此时释放锁后
     /// 重新等待。
     fn generate_core(
         &self,
@@ -732,12 +719,10 @@ impl ThumbnailService {
         kind: MediaKind,
         cancel: &CancelToken,
     ) -> Result<bool> {
-        let ffmpeg_path = lock(&self.ffmpeg_path).clone();
         let request = ThumbnailRequest {
             source_path: media_path.to_path_buf(),
             destination_path: temp_path.to_path_buf(),
             kind,
-            ffmpeg_path,
         };
 
         match &self.pipeline {
@@ -2011,7 +1996,7 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::new()));
 
         let first = Arc::new(FakeGenerator::new("shell").with_log(Arc::clone(&log)));
-        let second = Arc::new(FakeGenerator::new("ffmpeg").with_log(Arc::clone(&log)));
+        let second = Arc::new(FakeGenerator::new("libmpv").with_log(Arc::clone(&log)));
         let service = service_with(
             vec![Arc::clone(&first), Arc::clone(&second)],
             &playback(),
@@ -2032,7 +2017,7 @@ mod tests {
 
         // Shell 失败时回退到下一个注入的生成器。
         let shell = Arc::new(FakeGenerator::failing("shell").with_log(Arc::clone(&log)));
-        let fallback = Arc::new(FakeGenerator::new("ffmpeg").with_log(Arc::clone(&log)));
+        let fallback = Arc::new(FakeGenerator::new("libmpv").with_log(Arc::clone(&log)));
         let service = service_with(
             vec![Arc::clone(&shell), Arc::clone(&fallback)],
             &playback(),
@@ -2052,7 +2037,7 @@ mod tests {
             vec![
                 "shell".to_string(),
                 "shell".to_string(),
-                "ffmpeg".to_string()
+                "libmpv".to_string()
             ],
             *log.lock().unwrap()
         );
@@ -2065,7 +2050,7 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::new()));
 
         let shell = Arc::new(FakeGenerator::failing("shell").with_log(Arc::clone(&log)));
-        let video = Arc::new(FakeGenerator::new("ffmpeg").with_log(Arc::clone(&log)));
+        let video = Arc::new(FakeGenerator::new("libmpv").with_log(Arc::clone(&log)));
         let image = Arc::new(FakeGenerator::new("skia").with_log(Arc::clone(&log)));
         let coordinator = playback();
         let service = typed_service(&shell, &video, &image, &coordinator, 0);
@@ -2100,14 +2085,14 @@ mod tests {
         assert_eq!(1, video.calls());
         assert_eq!(1, image.calls());
         assert_eq!(
-            vec!["shell".to_string(), "ffmpeg".to_string()],
+            vec!["shell".to_string(), "libmpv".to_string()],
             *log.lock().unwrap()
         );
 
         // Shell 成功时不会运行任何备用生成器。
         log.lock().unwrap().clear();
         let shell = Arc::new(FakeGenerator::new("shell").with_log(Arc::clone(&log)));
-        let video = Arc::new(FakeGenerator::new("ffmpeg"));
+        let video = Arc::new(FakeGenerator::new("libmpv"));
         let image = Arc::new(FakeGenerator::new("skia"));
         let service = typed_service(&shell, &video, &image, &coordinator, 0);
         let image_record = create_record(34, "c.jpg", MediaKind::Image);
@@ -2132,7 +2117,7 @@ mod tests {
         create_media_file(&library, &record);
 
         let shell = Arc::new(FakeGenerator::new("shell").with_behavior(FakeBehavior::Error));
-        let video = Arc::new(FakeGenerator::new("ffmpeg"));
+        let video = Arc::new(FakeGenerator::new("libmpv"));
         let image = Arc::new(FakeGenerator::new("skia"));
         let service = typed_service(&shell, &video, &image, &playback(), 0);
 
@@ -2236,15 +2221,14 @@ mod tests {
     }
 
     #[test]
-    fn thumbnail_request_carries_kind_ffmpeg_path_and_source() {
+    fn thumbnail_request_carries_kind_and_source() {
         let workspace = tempdir().unwrap();
         let library = library_in(&workspace);
         let record = create_record(38, "clip.mp4", MediaKind::Video);
         let media_path = create_media_file(&library, &record);
 
         let generator = Arc::new(FakeGenerator::new("shell"));
-        let service = service_with(vec![Arc::clone(&generator)], &playback(), 0)
-            .with_ffmpeg_path(Some(r"C:\tools\ffmpeg.exe".to_string()));
+        let service = service_with(vec![Arc::clone(&generator)], &playback(), 0);
 
         let result = service
             .get_thumbnail(&library, &record, &CancelToken::new())
@@ -2256,22 +2240,17 @@ mod tests {
         let request = &requests[0];
         assert_eq!(media_path, request.source_path);
         assert_eq!(MediaKind::Video, request.kind);
-        assert_eq!(
-            Some(r"C:\tools\ffmpeg.exe".to_string()),
-            request.ffmpeg_path
-        );
 
-        // set_ffmpeg_path 同样影响后续请求。
-        service.set_ffmpeg_path(None);
         let record = create_record(39, "other.mp4", MediaKind::Video);
-        create_media_file(&library, &record);
+        let other_media_path = create_media_file(&library, &record);
         service
             .get_thumbnail(&library, &record, &CancelToken::new())
             .unwrap();
 
         let requests = generator.requests();
         assert_eq!(2, requests.len());
-        assert_eq!(None, requests[1].ffmpeg_path);
+        assert_eq!(other_media_path, requests[1].source_path);
+        assert_eq!(MediaKind::Video, requests[1].kind);
     }
 
     #[test]

@@ -37,6 +37,8 @@
 
 ### 1.2 缩略图缓存
 
+> 注：下表描述旧版 WPF 基线（`legacy/wpf`）的契约；Rust 实现已将视频缩略图兜底从外部 ffmpeg 改为复用随包 `libmpv-2.dll` 截帧，并在读取旧版 `settings.json` 时忽略 `ffmpegPath`、保存时不再写出该字段。
+
 | 项目 | 契约 | 源码依据 |
 | --- | --- | --- |
 | 目录 | `<资源库根>/.frameshelf/thumbnails/` | `App/Models/Library.cs:13,38` |
@@ -262,7 +264,7 @@
 | 12 | `leftTopRatio` | `LeftTopRatio` | `double` | `0.6` | 有限值夹到 `[0.15, 0.85]`，非有限值回退 `0.6` | `App/Models/AppSettings.cs:62`；`App/Services/AppSettingsService.cs:182,317-318` |
 | 13 | `rightTopRatio` | `RightTopRatio` | `double` | `0.6` | 同 `leftTopRatio` | `App/Models/AppSettings.cs:65`；`App/Services/AppSettingsService.cs:183,317-318` |
 | 14 | `itemsPerRow` | `ItemsPerRow` | `int` | `5` | 夹到 `[2, 10]`（每行 2–10 个） | `App/Models/AppSettings.cs:67`；`App/Models/BrowseZoom.cs:9-16`；`App/Services/AppSettingsService.cs:184` |
-| 15 | `ffmpegPath` | `FfmpegPath` | `string?` | `null` | 空字符串 `""` → `null`；其它（包括仅空白）保留；使用时若为空则回退从 `PATH` 找 `ffmpeg` | `App/Models/AppSettings.cs:69`；`App/Services/AppSettingsService.cs:186-189`；`App/Services/FfmpegThumbnailGenerator.cs:41-49` |
+| 15 | `ffmpegPath` | `FfmpegPath` | `string?` | `null` | 旧版：空字符串 `""` → `null`；其它（包括仅空白）保留；使用时若为空则回退从 `PATH` 找 `ffmpeg`。Rust 实现已废弃该字段：读取时忽略、保存时不再写出 | `App/Models/AppSettings.cs:69`；`App/Services/AppSettingsService.cs:186-189`；`App/Services/FfmpegThumbnailGenerator.cs:41-49` |
 | 16 | `playbackRate` | `PlaybackRate` | `double` | `1.0` | 经 `PlaybackRates.Normalize` 吸附到 `{0.5, 0.75, 1, 1.25, 1.5, 2}` 中最接近的一档（等距取靠前档）；`NaN`/`∞`/`≤ 0` → `1.0`（如 1.9→2、0.4→0.5） | `App/Models/AppSettings.cs:75`；`App/Models/PlaybackRates.cs:12,15,21-43`；`App/Services/AppSettingsService.cs:191` |
 | 17 | `ratingNote` | `RatingNote` | `string` | `""` | 全局唯一评分备注；去首尾空白，长度 ≤ 2000 字符，超出截断；空表示无备注 | `App/Models/AppSettings.cs:77-80`；`App/Models/RatingNoteRules.cs:10,16-21`；`App/Services/AppSettingsService.cs:192` |
 | 18 | `thumbnailCacheLimitBytes` | `ThumbnailCacheLimitBytes` | `long` | `1073741824`（1 GiB，`DefaultThumbnailCacheLimitBytes`） | 负数 → 回退默认值 `1073741824`；`0` 保留为“不限制”；正数原样保留 | `App/Models/AppSettings.cs:11,82-87`；`App/Services/AppSettingsService.cs:194-197` |

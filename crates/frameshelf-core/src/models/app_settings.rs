@@ -1,9 +1,11 @@
 //! 应用级偏好设置（对应旧版 `Models/AppSettings.cs`）。
 //!
-//! 字段与 `settings.json` 的 20 个顶层字段一一对应，JSON 名称严格 camelCase。
+//! 字段与 `settings.json` 的 19 个顶层字段一一对应，JSON 名称严格 camelCase
+//! （旧版额外的 `ffmpegPath` 字段已废弃）。
 //! 旧版 `leftColumnWidth` / `rightColumnWidth` 标有
 //! `[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]`，因此为 `None`
-//! 时不序列化；其余可空字段（`windowLeft`、`windowTop`、`ffmpegPath`）保持写出 `null`。
+//! 时不序列化；其余可空字段（`windowLeft`、`windowTop`）保持写出 `null`。
+//! 旧版 `ffmpegPath` 字段已废弃：读取时忽略，写出时不再包含。
 //! 清洗边界、旧字段换算等属于设置服务（`AppSettingsService`）的职责，不在本模型内实现。
 
 use std::collections::BTreeMap;
@@ -79,8 +81,6 @@ pub struct AppSettings {
     ///
     /// 默认值来源：旧版 `BrowseZoom.DefaultItemsPerRow = 5`。
     pub items_per_row: i32,
-    /// ffmpeg 可执行文件路径；`None` 时回退到从 `PATH` 查找。
-    pub ffmpeg_path: Option<String>,
     /// 视频预览的播放速度，以正常速度的倍数表示。
     ///
     /// 默认值来源：旧版 `PlaybackRates.Normal = 1.0`。
@@ -194,7 +194,6 @@ impl Default for AppSettings {
             right_top_ratio: 0.6,
             // 旧版 BrowseZoom.DefaultItemsPerRow = 5
             items_per_row: 5,
-            ffmpeg_path: None,
             // 旧版 PlaybackRates.Normal = 1.0
             playback_rate: 1.0,
             rating_note: String::new(),
@@ -257,7 +256,6 @@ mod tests {
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 5);
-        assert_eq!(settings.ffmpeg_path, None);
         assert_eq!(settings.playback_rate, 1.0);
         assert_eq!(settings.rating_note, "");
         assert_eq!(settings.thumbnail_cache_limit_bytes, 1024 * 1024 * 1024);
@@ -281,8 +279,8 @@ mod tests {
         let value = serde_json::to_value(&settings).unwrap();
 
         let object = value.as_object().unwrap();
-        // 20 个顶层字段中 leftColumnWidth / rightColumnWidth 为 None，不写出。
-        assert_eq!(object.len(), 18);
+        // 19 个顶层字段中 leftColumnWidth / rightColumnWidth 为 None，不写出。
+        assert_eq!(object.len(), 17);
         assert_eq!(object["windowWidth"], json!(1320.0));
         assert_eq!(object["windowHeight"], json!(840.0));
         assert!(object.contains_key("windowLeft"));
@@ -299,8 +297,7 @@ mod tests {
         assert_eq!(object["leftTopRatio"], json!(0.6));
         assert_eq!(object["rightTopRatio"], json!(0.6));
         assert_eq!(object["itemsPerRow"], json!(5));
-        assert!(object.contains_key("ffmpegPath"));
-        assert!(object["ffmpegPath"].is_null());
+        assert!(!object.contains_key("ffmpegPath"));
         assert_eq!(object["playbackRate"], json!(1.0));
         assert_eq!(object["ratingNote"], json!(""));
         assert_eq!(object["thumbnailCacheLimitBytes"], json!(1_073_741_824i64));
@@ -361,10 +358,6 @@ mod tests {
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 6);
-        assert_eq!(
-            settings.ffmpeg_path.as_deref(),
-            Some(r"C:\tools\ffmpeg\bin\ffmpeg.exe")
-        );
         assert_eq!(settings.playback_rate, 1.5);
         assert!(!settings.rating_note.is_empty());
         assert_eq!(settings.thumbnail_cache_limit_bytes, 1_073_741_824);
