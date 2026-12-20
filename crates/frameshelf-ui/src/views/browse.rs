@@ -267,81 +267,52 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         })
         .on_submit(|s: &mut AppState, _tx: &mut Tx| s.submit_search());
 
-    let sort_labels = sort_options();
+    let sort_label = sort_display_label(s.browse.sort_field, s.browse.sort_descending);
     let sort_combo = el()
         .key("browse-sort")
         .role("combobox")
         .label("排序方式")
         .focusable(true)
         .cursor(Cursor::Pointer)
-        .w(112.0)
+        .w(176.0)
         .h(28.0)
         .px(8.0)
-        .center()
+        .gap(4.0)
+        .justify_between()
+        .items_center()
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
-        .help("排序方式")
+        .hover(t.hover)
+        .press(t.press)
+        .help("排序方式（含升序/降序）；选择“随机”会重新打乱顺序")
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            let entries: Vec<(String, String)> = sort_options()
-                .into_iter()
-                .map(|(field, label)| (field.as_str().to_string(), label.to_string()))
-                .collect();
-            let selected = s.browse.sort_field.as_str();
+            let entries = sort_entries();
+            let selected = sort_choice_id(s.browse.sort_field, s.browse.sort_descending);
             tx.popup_menu(
-                PopupMenu::picker(entries, selected),
+                PopupMenu::picker(entries, &selected),
                 "browse-sort",
                 |s: &mut AppState, picked, tx| {
                     if let Some(id) = picked
-                        && let Ok(field) = id.parse::<MediaSortField>()
+                        && let Some((field, descending)) = parse_sort_choice(&id)
                     {
-                        s.set_sort_field(field);
+                        s.set_sort(field, descending);
                         tx.focus("pane-center", false);
                     }
                 },
             );
         })
         .child(
-            text(
-                sort_labels
-                    .iter()
-                    .find(|(field, _)| *field == s.browse.sort_field)
-                    .map(|(_, label)| *label)
-                    .unwrap_or("文件名"),
-            )
-            .font(type_::LABEL)
-            .color(t.text),
+            text(format!("排序：{sort_label}"))
+                .font(type_::LABEL)
+                .color(t.text)
+                .truncate(),
+        )
+        .child(
+            text("▾")
+                .font(crate::theme::CAPTION)
+                .color(t.text_secondary),
         );
-
-    let dir_enabled = !s.is_random_sort();
-    let dir_button = components::checkbox(
-        "browse-sort-dir",
-        "按所选字段降序排列（随机排序不使用方向）",
-        "降序",
-        s.browse.sort_descending,
-        t,
-        accent,
-    )
-    .help("按所选字段降序排列（随机排序不使用方向）")
-    .disabled(!dir_enabled)
-    .on_press(move |s: &mut AppState, _tx: &mut Tx| {
-        if !s.is_random_sort() {
-            let next = !s.browse.sort_descending;
-            s.set_sort_descending(next);
-        }
-    });
-
-    let shuffle = components::button(
-        "browse-shuffle",
-        "随机排序",
-        "随机",
-        s.is_random_sort(),
-        true,
-        t,
-        accent,
-    )
-    .help("随机排序：每点一次换一种顺序")
-    .on_press(|s: &mut AppState, _tx: &mut Tx| s.shuffle_random());
 
     let rating_filter = RatingFilter::OPTIONS[s.browse.rating_filter.index()];
     let rating_combo = el()
@@ -350,13 +321,17 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .label("评分筛选")
         .focusable(true)
         .cursor(Cursor::Pointer)
-        .w(116.0)
+        .w(156.0)
         .h(28.0)
         .px(8.0)
-        .center()
+        .gap(4.0)
+        .justify_between()
+        .items_center()
         .radius(radius::SM)
         .fill(t.bg)
         .border(1.0, t.card_border)
+        .hover(t.hover)
+        .press(t.press)
         .help("评分筛选")
         .on_press(|s: &mut AppState, tx: &mut Tx| {
             let entries: Vec<(String, String)> = RatingFilter::OPTIONS
@@ -382,7 +357,13 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .child(
             text(format!("评分：{}", rating_filter.label()))
                 .font(type_::LABEL)
-                .color(t.text),
+                .color(t.text)
+                .truncate(),
+        )
+        .child(
+            text("▾")
+                .font(crate::theme::CAPTION)
+                .color(t.text_secondary),
         );
 
     let checked_tag_count = s.browse.checked_tag_ids.len();
@@ -439,8 +420,6 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .items_center()
         .child(search)
         .child(sort_combo)
-        .child(dir_button)
-        .child(shuffle)
         .child(rating_combo)
         .child(tag_filter_button);
     if s.has_filters() {
@@ -470,16 +449,81 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     )
 }
 
+fn sort_field_label(field: MediaSortField) -> &'static str {
+    match field {
+        MediaSortField::FileName => "文件名",
+        MediaSortField::Size => "大小",
+        MediaSortField::Duration => "时长",
+        MediaSortField::LastWriteTime => "修改时间",
+        MediaSortField::Rating => "评分",
+        MediaSortField::ImportedAt => "导入时间",
+        MediaSortField::Random => "随机",
+    }
+}
+
 fn sort_options() -> Vec<(MediaSortField, &'static str)> {
-    vec![
-        (MediaSortField::FileName, "文件名"),
-        (MediaSortField::Size, "大小"),
-        (MediaSortField::Duration, "时长"),
-        (MediaSortField::LastWriteTime, "修改时间"),
-        (MediaSortField::Rating, "评分"),
-        (MediaSortField::ImportedAt, "导入时间"),
-        (MediaSortField::Random, "随机"),
+    [
+        MediaSortField::FileName,
+        MediaSortField::Size,
+        MediaSortField::Duration,
+        MediaSortField::LastWriteTime,
+        MediaSortField::Rating,
+        MediaSortField::ImportedAt,
+        MediaSortField::Random,
     ]
+    .into_iter()
+    .map(|field| (field, sort_field_label(field)))
+    .collect()
+}
+
+fn sort_display_label(field: MediaSortField, descending: bool) -> String {
+    if field == MediaSortField::Random {
+        "随机".to_string()
+    } else {
+        format!(
+            "{}（{}）",
+            sort_field_label(field),
+            if descending { "降序" } else { "升序" }
+        )
+    }
+}
+
+fn sort_choice_id(field: MediaSortField, descending: bool) -> String {
+    if field == MediaSortField::Random {
+        "random".to_string()
+    } else {
+        format!(
+            "{}:{}",
+            field.as_str(),
+            if descending { "desc" } else { "asc" }
+        )
+    }
+}
+
+fn parse_sort_choice(id: &str) -> Option<(MediaSortField, bool)> {
+    if id == "random" {
+        return Some((MediaSortField::Random, false));
+    }
+    let (field, direction) = id.split_once(':')?;
+    let field = field.parse::<MediaSortField>().ok()?;
+    match direction {
+        "asc" => Some((field, false)),
+        "desc" => Some((field, true)),
+        _ => None,
+    }
+}
+
+fn sort_entries() -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    for (field, label) in sort_options() {
+        if field == MediaSortField::Random {
+            entries.push(("random".to_string(), "随机".to_string()));
+        } else {
+            entries.push((sort_choice_id(field, false), format!("{label}（升序）")));
+            entries.push((sort_choice_id(field, true), format!("{label}（降序）")));
+        }
+    }
+    entries
 }
 
 fn tag_match_option(

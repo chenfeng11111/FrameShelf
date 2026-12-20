@@ -390,15 +390,15 @@ fn open_library_browse_folder_filter_search_sort_zoom_selection_and_thumbs() {
     rt.click("browse-clear-filters");
     wait_until(&mut rt, "clear filters", |s| s.browse.items.len() == 3);
 
-    // Sort combo picker.
+    // Sort combo picker: field and direction are chosen in the same dropdown.
     rt.click("browse-sort");
     frame(&mut rt);
-    rt.resolve_popup(Some("size")).unwrap();
-    wait_until(&mut rt, "sort size", |s| {
+    rt.resolve_popup(Some("size:desc")).unwrap();
+    wait_until(&mut rt, "sort size descending", |s| {
         s.browse.sort_field == frameshelf_core::models::MediaSortField::Size
+            && s.browse.sort_descending
     });
-    rt.click("browse-sort-dir");
-    wait_until(&mut rt, "descending", |s| s.browse.sort_descending);
+    assert!(rt.find("browse-sort-dir").is_none());
 
     // Zoom updates items per row and persists into settings.
     rt.update(|s, tx| s.set_items_per_row_anchored(3, tx));
@@ -843,7 +843,7 @@ fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
     assert!(!fx.root.join("a.jpg").exists());
     let _ = (a_id, b_id, c_id, clip_id);
 
-    // 随机排序：选择 random 字段并切换种子。
+    // 随机排序：排序下拉框中选择随机，再次选择会切换种子。
     rt.click("browse-sort");
     frame(&mut rt);
     rt.resolve_popup(Some("random")).unwrap();
@@ -853,9 +853,13 @@ fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
     });
     rt.frame(0.0);
     let first_seed = rt.state.browse.random_seed;
-    assert!(rt.find("browse-shuffle").is_some());
-    rt.click("browse-shuffle");
+    assert!(rt.find("browse-shuffle").is_none());
+    rt.click("browse-sort");
     frame(&mut rt);
+    rt.resolve_popup(Some("random")).unwrap();
+    wait_until(&mut rt, "reshuffle random", |s| {
+        s.browse.random_seed != first_seed && !s.browse.is_loading
+    });
     assert_ne!(rt.state.browse.random_seed, first_seed);
     assert_eq!(
         rt.state.browse.sort_field,

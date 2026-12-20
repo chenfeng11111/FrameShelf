@@ -314,6 +314,22 @@ impl AppState {
         self.reload_browse_async(true);
     }
 
+    pub fn set_sort(&mut self, field: MediaSortField, descending: bool) {
+        if field == MediaSortField::Random {
+            self.browse.sort_field = MediaSortField::Random;
+            self.browse.sort_descending = false;
+            self.new_random_seed();
+            self.reload_browse_async(true);
+            return;
+        }
+        if self.browse.sort_field == field && self.browse.sort_descending == descending {
+            return;
+        }
+        self.browse.sort_field = field;
+        self.browse.sort_descending = descending;
+        self.reload_browse_async(true);
+    }
+
     pub fn set_sort_descending(&mut self, descending: bool) {
         if self.browse.sort_field == MediaSortField::Random {
             self.browse.sort_descending = false;
