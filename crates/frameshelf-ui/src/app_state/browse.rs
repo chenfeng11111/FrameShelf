@@ -429,26 +429,26 @@ impl AppState {
 
     pub fn grid_metrics(&self) -> crate::layout::CardMetrics {
         crate::layout::card_metrics(
-            self.layout_probe.center_width.get(),
+            self.grid_available_width(),
             self.browse.items_per_row.max(1),
         )
     }
 
-    /// Actual number of fixed-size card columns in the auto-flowing grid.
+    /// Column count of the browse grid: locked to the Ctrl+wheel zoom level.
     pub fn grid_columns(&self) -> usize {
-        crate::layout::grid_columns(self.grid_available_width(), self.grid_metrics().card_width)
+        crate::layout::clamp_items_per_row(self.browse.items_per_row.max(1))
     }
 
     fn zoom_scroll_anchor(&self, old_cols: usize, new_cols: usize) -> f64 {
         let width = self.grid_available_width();
+        let old_cols = crate::layout::clamp_items_per_row(old_cols);
+        let new_cols = crate::layout::clamp_items_per_row(new_cols);
         let old_metrics = crate::layout::card_metrics(width, old_cols);
         let new_metrics = crate::layout::card_metrics(width, new_cols);
-        let old_columns = crate::layout::grid_columns(width, old_metrics.card_width);
-        let new_columns = crate::layout::grid_columns(width, new_metrics.card_width);
         let (_, target_y) = crate::layout::zoom_anchor(
             self.scroll_probe.y.get(),
-            old_columns,
-            new_columns,
+            old_cols,
+            new_cols,
             old_metrics.row_pitch,
             new_metrics.row_pitch,
             self.browse.items.len(),

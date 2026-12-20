@@ -1611,14 +1611,29 @@ fn detail_panel_scrolls_when_height_is_limited() {
 }
 
 #[test]
-fn cards_have_fixed_width_independent_of_file_names_and_resize() {
-    let mut fx = Fixture::new("fixed-card-size");
+fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
+    let mut fx = Fixture::new("fill-card-size");
     let short_id = fx.add_file("short.jpg", MediaKind::Image, b"a");
     let long_name = format!("A{}.jpg", "x".repeat(120));
     let long_id = fx.add_file(&long_name, MediaKind::Image, b"bb");
     let mut rt = runtime_with(fx.state());
     frame(&mut rt);
-    let expected_w = rt.state.grid_metrics().card_width;
+
+    let metrics = rt.state.grid_metrics();
+    let grid_width = rt.state.grid_available_width();
+    let cols = rt.state.grid_columns() as f32;
+    assert_eq!(cols as usize, rt.state.browse.items_per_row);
+    assert!(
+        (cols * metrics.card_width + frameshelf_ui::layout::GRID_GAP * (cols - 1.0) - grid_width)
+            .abs()
+            < 0.75,
+        "cards and inter-column gaps must span the grid width"
+    );
+    let expected_w = metrics.card_width;
+    let expected_h = (expected_w * frameshelf_ui::layout::CARD_THUMB_RATIO).round()
+        + frameshelf_ui::layout::CARD_TEXT_H;
+    assert!((metrics.card_height - expected_h).abs() < 0.01);
+
     let short = rt.presented(&format!("card-{short_id}")).expect("short card").0;
     let long = rt.presented(&format!("card-{long_id}")).expect("long card").0;
     assert!(
@@ -1632,20 +1647,38 @@ fn cards_have_fixed_width_independent_of_file_names_and_resize() {
         long[2]
     );
     assert!((short[2] - long[2]).abs() < 0.5);
+    assert!(
+        (short[3] - expected_h).abs() < 0.5,
+        "card height {} != {expected_h}",
+        short[3]
+    );
 
+    // Resizing the window keeps the column count and stretches cards to fill it.
+    let narrow_w = expected_w;
     rt.set_viewport((1600.0, 900.0), 1.0);
     for _ in 0..8 {
         rt.frame(DT);
     }
     let expected_w = rt.state.grid_metrics().card_width;
+    assert!(
+        expected_w > narrow_w,
+        "card width should grow with the wider window: {narrow_w} -> {expected_w}"
+    );
     let short = rt.presented(&format!("card-{short_id}")).expect("short card after resize").0;
     assert!(
         (short[2] - expected_w).abs() < 0.5,
-        "card width must stay fixed after resize: {} != {expected_w}",
+        "card width must fill the resized grid: {} != {expected_w}",
         short[2]
     );
+    let expected_h = (expected_w * frameshelf_ui::layout::CARD_THUMB_RATIO).round()
+        + frameshelf_ui::layout::CARD_TEXT_H;
+    assert!(
+        (short[3] - expected_h).abs() < 0.5,
+        "card height must follow the fixed aspect ratio: {} != {expected_h}",
+        short[3]
+    );
 
-    // Ctrl+wheel down increases items per row (max 10); Ctrl+wheel up decreases it (min 2).
+    // Ctrl+wheel down increases columns (max 10); Ctrl+wheel up decreases them (min 2).
     let (x, y) = rt.find("browse-grid-scroll").expect("grid viewport");
     let wheel = |rt: &mut Runtime<AppState>, dy: f32| {
         rt.wheel_event(
@@ -1658,19 +1691,43 @@ fn cards_have_fixed_width_independent_of_file_names_and_resize() {
         );
         rt.frame(DT);
     };
-    let before = rt.state.browse.items_per_row;
+    let before_cols = rt.state.browse.items_per_row;
+    let before_width = rt.state.grid_metrics().card_width;
     wheel(&mut rt, -120.0);
     assert!(
-        rt.state.browse.items_per_row > before,
-        "wheel down must increase items per row: {before} -> {}",
+        rt.state.browse.items_per_row > before_cols,
+        "wheel down must increase items per row: {before_cols} -> {}",
         rt.state.browse.items_per_row
+    );
+    let after_width = rt.state.grid_metrics().card_width;
+    assert!(
+        after_width < before_width,
+        "more columns must shrink cards to keep filling the width: {before_width} -> {after_width}"
     );
     for _ in 0..12 {
         wheel(&mut rt, -120.0);
     }
     assert_eq!(rt.state.browse.items_per_row, 10);
+    let ten_col_width = rt.state.grid_metrics().card_width;
+    assert_eq!(rt.state.grid_columns(), 10);
+    let grid_width = rt.state.grid_available_width();
+    assert!(
+        (10.0 * ten_col_width + frameshelf_ui::layout::GRID_GAP * 9.0 - grid_width).abs() < 0.75,
+        "ten columns must still span the grid width"
+    );
     for _ in 0..12 {
         wheel(&mut rt, 120.0);
     }
     assert_eq!(rt.state.browse.items_per_row, 2);
+    let two_col_width = rt.state.grid_metrics().card_width;
+    assert_eq!(rt.state.grid_columns(), 2);
+    assert!(
+        two_col_width > ten_col_width,
+        "fewer columns must enlarge cards: {ten_col_width} -> {two_col_width}"
+    );
+    let grid_width = rt.state.grid_available_width();
+    assert!(
+        (2.0 * two_col_width + frameshelf_ui::layout::GRID_GAP - grid_width).abs() < 0.75,
+        "two columns must still span the grid width"
+    );
 }

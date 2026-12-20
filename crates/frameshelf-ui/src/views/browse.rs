@@ -698,6 +698,7 @@ fn build_empty_result(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
 
 fn build_grid(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     let metrics = s.grid_metrics();
+    let cols = s.grid_columns();
 
     let row_list = col()
         .key("browse-grid-rows")
@@ -726,6 +727,7 @@ fn build_grid(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 }
             },
         )
+        .virtual_grid_cols(cols)
         .virtual_overscan(0.5, 0.25)
         .on_visible_rows(|s: &mut AppState, range: std::ops::Range<usize>| {
             s.on_visible_rows(range);

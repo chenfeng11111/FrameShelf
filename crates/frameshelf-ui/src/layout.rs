@@ -40,11 +40,9 @@ pub const DEFAULT_ITEMS_PER_ROW: usize = 5;
 
 pub const GRID_GAP: f32 = 12.0;
 pub const CARD_TEXT_H: f32 = 52.0;
-/// Fixed card width at the default zoom level. Card sizes no longer stretch
-/// with the center pane; resizing the pane only changes how many cards fit per
-/// row.
-pub const FIXED_CARD_W: f32 = 160.0;
-pub const MIN_CARD_W: f32 = 72.0;
+/// Card thumbnail width-to-height ratio. Thumbnail height follows the card
+/// width at 16:9; the text area below it stays a fixed height.
+pub const CARD_THUMB_RATIO: f32 = 9.0 / 16.0;
 
 fn normalize_side(value: f64, fallback: f64) -> f64 {
     if value.is_finite() && value > 0.0 {
@@ -342,18 +340,22 @@ pub struct CardMetrics {
     pub row_pitch: f32,
 }
 
-/// Fixed card metrics: each card keeps a fixed width for the current zoom
-/// level independent of the center pane width, so resizing the window only
-/// reflows the number of columns. Thumb height is card width * 9 / 16, card
-/// text area 52 px, and both row and column gaps are 12 px.
-///
-/// `center_width` is accepted for call-site compatibility and intentionally
-/// ignored: cards never grow or shrink to fill the pane.
-pub fn card_metrics(_center_width: f32, cols: usize) -> CardMetrics {
+/// Card metrics derived from the available grid width and the column count
+/// chosen with Ctrl+wheel: the cards and the gaps between them span the full
+/// available width, and each thumbnail keeps the fixed 16:9 aspect ratio
+/// (`width * 9 / 16`). Card text area is 52 px and row/column gaps are 12 px.
+pub fn card_metrics(available_width: f32, cols: usize) -> CardMetrics {
     let cols = clamp_items_per_row(cols) as f32;
-    let zoom_scale = DEFAULT_ITEMS_PER_ROW as f32 / cols;
-    let card_width = (FIXED_CARD_W * zoom_scale).max(MIN_CARD_W).round();
-    let thumb_height = (card_width * 9.0 / 16.0).round();
+    let available = if available_width.is_finite() {
+        available_width.max(0.0)
+    } else {
+        0.0
+    };
+    // Only the gaps between columns are reserved so the last card reaches the
+    // right edge of the grid.
+    let gaps_width = GRID_GAP * (cols - 1.0);
+    let card_width = ((available - gaps_width) / cols).max(1.0);
+    let thumb_height = (card_width * CARD_THUMB_RATIO).round();
     let card_height = thumb_height + CARD_TEXT_H;
     let row_pitch = card_height + GRID_GAP;
     CardMetrics {
@@ -364,9 +366,9 @@ pub fn card_metrics(_center_width: f32, cols: usize) -> CardMetrics {
     }
 }
 
-/// Number of fixed-width card columns that fit in the available width.
-/// Mirrors Rune's `virtual_grid` column calculation so keyboard navigation,
-/// thumbnail windowing and the rendered grid agree.
+/// Number of card columns that fit in the available width for the given card
+/// width. Kept for callers that derive layout from explicit widths; the browse
+/// grid itself locks its column count to the Ctrl+wheel setting.
 pub fn grid_columns(available_width: f32, card_width: f32) -> usize {
     let cell_w = if card_width.is_finite() {
         card_width.max(1.0)
@@ -381,7 +383,9 @@ pub fn grid_columns(available_width: f32, card_width: f32) -> usize {
     if inner <= cell_w {
         return 1;
     }
-    (((inner + GRID_GAP) / (cell_w + GRID_GAP)).floor() as usize).max(1)
+    // A tiny tolerance keeps widths derived from `card_metrics` from flooring
+    // to one column less due to f32 rounding.
+    ((((inner + GRID_GAP) / (cell_w + GRID_GAP)) + 1e-4).floor() as usize).max(1)
 }
 
 pub fn grid_rows(items: usize, cols: usize) -> usize {
@@ -470,25 +474,36 @@ mod tests {
     }
 
     #[test]
-    fn card_metrics_are_fixed_regardless_of_center_width() {
+    fn card_metrics_fill_width_and_keep_thumbnail_aspect_ratio() {
+        let cols = 5.0_f32;
+        let m = card_metrics(1000.0, 5);
+        let expected_w = (1000.0 - GRID_GAP * (cols - 1.0)) / cols;
+        assert!((m.card_width - expected_w).abs() < 0.01);
+        assert_eq!(m.thumb_height, (m.card_width * CARD_THUMB_RATIO).round());
+        assert!((m.card_height - m.thumb_height - CARD_TEXT_H).abs() < 0.01);
+        assert!((m.row_pitch - m.card_height - GRID_GAP).abs() < 0.01);
+        // Total row width including only inter-column gaps exactly fills the pane.
+        let total = cols * m.card_width + GRID_GAP * (cols - 1.0);
+        assert!((total - 1000.0).abs() < 0.01);
+
         let wide = card_metrics(1600.0, 5);
         let narrow = card_metrics(320.0, 5);
-        assert_eq!(wide, narrow);
-        assert_eq!(wide.card_width, FIXED_CARD_W);
-        assert_eq!(wide.thumb_height, (wide.card_width * 9.0 / 16.0).round());
-        assert!((wide.card_height - wide.thumb_height - CARD_TEXT_H).abs() < 0.01);
-        assert!((wide.row_pitch - wide.card_height - GRID_GAP).abs() < 0.01);
-        let zoomed = card_metrics(1600.0, 10);
-        assert!(zoomed.card_width < wide.card_width);
+        assert!(wide.card_width > narrow.card_width);
+        assert!(wide.card_height > narrow.card_height);
+        let zoomed = card_metrics(1000.0, 10);
+        assert!(zoomed.card_width < m.card_width);
+        // Degenerate widths remain finite.
+        let empty = card_metrics(f32::NAN, 5);
+        assert!(empty.card_width.is_finite() && empty.card_width >= 1.0);
     }
 
     #[test]
-    fn grid_columns_follow_available_width_without_stretching_cards() {
-        let card_width = card_metrics(0.0, 5).card_width;
-        // floor((616 + 12) / (160 + 12)) = 3 columns.
-        assert_eq!(grid_columns(616.0, card_width), 3);
-        assert_eq!(grid_columns(320.0, card_width), 1);
-        assert_eq!(grid_columns(f32::NAN, card_width), 1);
+    fn grid_columns_matches_metrics_for_locked_column_count() {
+        for cols in MIN_ITEMS_PER_ROW..=MAX_ITEMS_PER_ROW {
+            let width = 640.0;
+            let metrics = card_metrics(width, cols);
+            assert_eq!(grid_columns(width, metrics.card_width), cols);
+        }
     }
 
     #[test]
