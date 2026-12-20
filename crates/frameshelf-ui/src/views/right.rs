@@ -433,7 +433,7 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color, dark: bool) ->
             };
             match d.phase {
                 Phase::Down => {
-                    if s.preview.duration_ms <= 0 {
+                    if !s.preview.show_video || s.preview.duration_ms <= 0 {
                         return;
                     }
                     d.data = s.preview.position_ms as f32;
@@ -441,7 +441,8 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color, dark: bool) ->
                     tx.live_only();
                 }
                 Phase::Move => {
-                    if !s.preview.is_seeking || s.preview.duration_ms <= 0 {
+                    if !s.preview.show_video || !s.preview.is_seeking || s.preview.duration_ms <= 0
+                    {
                         return;
                     }
                     s.preview_drag_seek_to_fraction(fraction);
@@ -782,12 +783,7 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
     let metadata_loading = s.browse.metadata_loading == Some(record.id);
     let metadata = item.metadata.clone();
 
-    let mut content = col()
-        .key("detail-content")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(2.0);
+    let mut content = col().key("detail-content").w_full().gap(2.0);
 
     if !multi {
         let extension = record

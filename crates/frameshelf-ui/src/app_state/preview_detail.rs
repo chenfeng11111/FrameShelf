@@ -620,12 +620,12 @@ impl AppState {
     }
 
     /// Update the visual seek position while the user drags the progress slider.
-    /// The player is only seeked once on release.
+    /// The player is only seeked once on release. Ignored while playback is stopped.
     pub fn preview_drag_seek_to_fraction(&mut self, fraction: f32) {
-        self.preview.is_seeking = true;
-        if self.preview.duration_ms <= 0 {
+        if !self.preview.show_video || self.preview.duration_ms <= 0 {
             return;
         }
+        self.preview.is_seeking = true;
         let fraction = fraction.clamp(0.0, 1.0);
         let position = (f64::from(fraction) * self.preview.duration_ms as f64).round() as i64;
         self.preview.position_ms = position;

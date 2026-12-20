@@ -996,10 +996,10 @@ impl AppState {
         let Some(dup) = self.duplicate.as_mut() else {
             return;
         };
-        dup.preview.is_seeking = true;
-        if dup.preview.duration_ms <= 0 {
+        if !dup.preview.show_video || dup.preview.duration_ms <= 0 {
             return;
         }
+        dup.preview.is_seeking = true;
         let fraction = fraction.clamp(0.0, 1.0);
         let position = (f64::from(fraction) * dup.preview.duration_ms as f64).round() as i64;
         dup.preview.position_ms = position;

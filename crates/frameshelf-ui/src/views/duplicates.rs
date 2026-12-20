@@ -1215,9 +1215,13 @@ fn build_preview_pane(
                 .as_ref()
                 .map(|dup| dup.preview.duration_ms)
                 .unwrap_or(0);
+            let show_video = s
+                .duplicate
+                .as_ref()
+                .is_some_and(|dup| dup.preview.show_video);
             match d.phase {
                 Phase::Down => {
-                    if duration <= 0 {
+                    if !show_video || duration <= 0 {
                         return;
                     }
                     d.data = s
@@ -1233,13 +1237,20 @@ fn build_preview_pane(
                         .duplicate
                         .as_ref()
                         .is_some_and(|dup| dup.preview.is_seeking);
-                    if !seeking || duration <= 0 {
+                    if !show_video || !seeking || duration <= 0 {
                         return;
                     }
                     s.duplicate_preview_drag_seek_to_fraction(fraction);
                     tx.live_only();
                 }
                 Phase::Up => {
+                    if !s
+                        .duplicate
+                        .as_ref()
+                        .is_some_and(|dup| dup.preview.is_seeking)
+                    {
+                        return;
+                    }
                     let original = d.data.round() as i64;
                     s.duplicate_preview_end_drag_seek(d.cancelled(), original);
                     tx.live_only();

@@ -1384,6 +1384,32 @@ fn video_preview_state_machine_speed_volume_and_markers() {
     assert!(rt.state.preview.playback_lease.is_none());
     assert!(rt.find("preview-cover").is_some());
 
+    // Dragging the progress slider while stopped is ignored.
+    let stopped_seek_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("seek-slider"))
+        .map(|e| e.rect)
+        .expect("seek slider while stopped");
+    let stopped_seek_y = stopped_seek_rect[1] + stopped_seek_rect[3] * 0.5;
+    rt.pointer_down(
+        stopped_seek_rect[0] + stopped_seek_rect[2] * 0.2,
+        stopped_seek_y,
+    );
+    rt.frame(DT);
+    rt.pointer_move(
+        stopped_seek_rect[0] + stopped_seek_rect[2] * 0.6,
+        stopped_seek_y,
+    );
+    rt.frame(DT);
+    rt.pointer_up(
+        stopped_seek_rect[0] + stopped_seek_rect[2] * 0.6,
+        stopped_seek_y,
+    );
+    rt.frame(DT);
+    assert!(!rt.state.preview.is_seeking);
+    assert_eq!(rt.state.preview.position_ms, 0);
+
     // Start again and test keyboard shortcuts on the focused preview pane.
     rt.click("play-toggle");
     frame(&mut rt);
@@ -1511,3 +1537,55 @@ fn video_preview_state_machine_speed_volume_and_markers() {
 
 #[allow(dead_code)]
 fn _unused_marker(_: &Tag, _: &TagGroup, _: MediaMarker, _: &AppSettings) {}
+
+#[test]
+fn detail_panel_scrolls_when_height_is_limited() {
+    let mut fx = Fixture::new("详情滚动");
+    let a_id = fx.add_file("a.jpg", MediaKind::Image, b"a");
+    let group = fx.store.create_tag_group("场景").unwrap();
+    let tag = fx.store.create_tag("海边", Some(group.id)).unwrap();
+    fx.store.add_tag_to_media(&[a_id], tag.id).unwrap();
+    let state = fx.state();
+    let spec = frameshelf_ui::app_spec(
+        "FrameShelf",
+        (1280.0, 420.0),
+        AppState::default,
+        Some((900.0, 480.0)),
+    );
+    let mut rt = spec
+        .with_state(state)
+        .headless_runtime((1280.0, 420.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.click(&format!("card-{a_id}"));
+    frame(&mut rt);
+    wait_until(&mut rt, "tag chip", |s| {
+        s.assigned_tags().iter().any(|(tag, _)| tag.name == "海边")
+    });
+    rt.frame(0.0);
+    let scroll_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("detail-scroll"))
+        .map(|e| e.rect)
+        .expect("detail scroll viewport");
+    assert_eq!(rt.scroll_offset_f64("detail-scroll"), Some((0.0, 0.0)));
+    let x = scroll_rect[0] + scroll_rect[2] * 0.5;
+    let y = scroll_rect[1] + scroll_rect[3] * 0.5;
+    for _ in 0..10 {
+        rt.wheel_event(
+            rune::WheelEvent::new(0.0, -120.0)
+                .at(x, y)
+                .phase(rune::GesturePhase::Moved)
+                .notch(true)
+                .ticks(Some(-1.0)),
+        );
+        rt.frame(DT);
+    }
+    let (_, offset_y) = rt
+        .scroll_offset_f64("detail-scroll")
+        .expect("detail scroll offset");
+    assert!(
+        offset_y > 20.0,
+        "detail panel should scroll when height is limited, offset_y={offset_y}"
+    );
+}
