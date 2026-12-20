@@ -286,24 +286,32 @@ impl MediaInfoReader {
     }
 
     /// 按应用运行时的查找顺序定位并加载 `libmediainfo.dll`：
-    /// 环境变量 [`MEDIAINFO_DLL_ENV`]、可执行文件所在目录、工作目录与可执行文件祖先目录下的
-    /// `target/mediainfo`（开发构建），`target/native`，最后是本机 NuGet 包缓存
-    /// （`mediainfo.core.native`，方便直接运行 `cargo run` / `target` 下的可执行文件）。
+    /// 可执行文件所在目录（随包附带的 DLL，存在时只使用它，不再读取任何外部路径）；
+    /// 否则回退到环境变量 [`MEDIAINFO_DLL_ENV`]、可执行文件祖先目录与工作目录下的
+    /// `target/mediainfo`、`target/mediainfo-cache` 和 `target/native`（开发构建），
+    /// 最后是本机 NuGet 包缓存（`mediainfo.core.native`，方便直接运行 `cargo run` /
+    /// `target` 下的可执行文件）。
     ///
     /// 打包后的应用把 DLL 放在可执行文件同目录；开发时 `scripts/dev-env.ps1` 会设置环境变量，
     /// 或由 `scripts/fetch-mediainfo.ps1` 下载到 `target/mediainfo`。
     pub fn load_default() -> Result<Self> {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf));
+        if let Some(dir) = &exe_dir {
+            let bundled = dir.join("libmediainfo.dll");
+            if bundled.is_file() {
+                return Self::new(&bundled);
+            }
+        }
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(value) = std::env::var_os(MEDIAINFO_DLL_ENV)
             && !value.is_empty()
         {
             candidates.push(PathBuf::from(value));
         }
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-        {
-            candidates.push(dir.join("libmediainfo.dll"));
-            let mut ancestor = Some(dir);
+        if let Some(dir) = exe_dir {
+            let mut ancestor = Some(dir.as_path());
             for _ in 0..6 {
                 let Some(current) = ancestor else { break };
                 candidates.push(

@@ -184,10 +184,20 @@ impl MpvApi {
 
     /// Locate and load the prebuilt DLL using the same lookup order as the
     /// Phase 0 spike and the dev helper script:
-    /// `FRAMESHELF_LIBMPV_DLL`, `FRAMESHELF_LIBMPV`, executable directory,
+    /// executable directory (the DLL shipped with the package; when present it
+    /// is the only DLL used and no external paths are consulted),
+    /// otherwise `FRAMESHELF_LIBMPV_DLL`, `FRAMESHELF_LIBMPV`,
     /// `target/libmpv/libmpv-2.dll` relative to the working directory, and
     /// finally the repository path relative to the test executable.
     pub fn load_default() -> Result<Self, String> {
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let bundled = dir.join("libmpv-2.dll");
+            if bundled.is_file() {
+                return Self::load(&bundled);
+            }
+        }
         let mut candidates: Vec<PathBuf> = Vec::new();
         for key in ["FRAMESHELF_LIBMPV_DLL", "FRAMESHELF_LIBMPV"] {
             if let Some(value) = std::env::var_os(key)
@@ -195,11 +205,6 @@ impl MpvApi {
             {
                 candidates.push(PathBuf::from(value));
             }
-        }
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-        {
-            candidates.push(dir.join("libmpv-2.dll"));
         }
         candidates.push(PathBuf::from("target").join("libmpv").join("libmpv-2.dll"));
         if let Ok(exe) = std::env::current_exe() {
