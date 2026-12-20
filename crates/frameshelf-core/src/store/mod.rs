@@ -6,6 +6,7 @@
 //! 5 秒 busy timeout、不使用连接池）。
 
 mod folders;
+mod info;
 mod markers;
 mod media;
 mod metadata;
@@ -239,6 +240,16 @@ impl LibraryBackend for SqliteLibraryStore {
         let state = state.clone();
         self.worker
             .run(move |connection| folders::save_folder_order(connection, &state))
+    }
+
+    fn get_rating_note(&self) -> Result<String> {
+        self.worker.run(info::get_rating_note)
+    }
+
+    fn save_rating_note(&self, note: &str) -> Result<()> {
+        let note = note.to_string();
+        self.worker
+            .run(move |connection| info::save_rating_note(connection, &note))
     }
 
     fn set_rating(&self, media_ids: &[i64], rating: i32) -> Result<()> {

@@ -1397,3 +1397,26 @@ fn open_accepts_database_path_and_library_root_path() {
         "library root should be normalized"
     );
 }
+
+#[test]
+fn rating_note_is_stored_per_library_and_normalized() {
+    let test = TestLibrary::new();
+    let store = test.open_store();
+
+    assert_eq!(store.get_rating_note().unwrap(), "");
+    store.save_rating_note("  很棒的素材  ").unwrap();
+    assert_eq!(store.get_rating_note().unwrap(), "很棒的素材");
+
+    drop(store);
+    let reopened = test.open_store();
+    assert_eq!(reopened.get_rating_note().unwrap(), "很棒的素材");
+
+    reopened.save_rating_note("").unwrap();
+    assert_eq!(reopened.get_rating_note().unwrap(), "");
+
+    let other = TestLibrary::new();
+    let other_store = other.open_store();
+    other_store.save_rating_note("另一个资源库").unwrap();
+    assert_eq!(other_store.get_rating_note().unwrap(), "另一个资源库");
+    assert_eq!(reopened.get_rating_note().unwrap(), "");
+}

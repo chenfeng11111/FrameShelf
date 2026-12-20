@@ -3,6 +3,9 @@
 use rune::Color;
 use rune::tok::{self, Theme};
 
+/// Shared font for expand/collapse triangle arrows across trees and lists.
+pub const ARROW_FONT: rune::TextStyle = rune::TextStyle::new(16.0, 600.0);
+
 pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
     Color { r, g, b, a }
 }

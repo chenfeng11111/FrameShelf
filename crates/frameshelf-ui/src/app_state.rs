@@ -534,8 +534,16 @@ impl PreviewState {
             zoom: Live::new(1.0),
             offset: Live::new([0.0, 0.0]),
             seek_live: Live::new(0.0),
-            time_live: LiveText::new("00:00"),
+            time_live: LiveText::new("00:00 / 00:00"),
         }
+    }
+
+    pub fn sync_time_text(&mut self) {
+        self.time_live.set(format!(
+            "{} / {}",
+            frameshelf_core::rules::format::format_time(self.position_ms),
+            frameshelf_core::rules::format::format_time(self.duration_ms)
+        ));
     }
 
     pub fn reset_for_media(&mut self) {
@@ -558,7 +566,7 @@ impl PreviewState {
         self.zoom.snap(1.0);
         self.offset.snap([0.0, 0.0]);
         self.seek_live.snap(0.0);
-        self.time_live.set("00:00");
+        self.sync_time_text();
     }
 
     pub fn reset_playback_visuals(&mut self) {
@@ -570,7 +578,7 @@ impl PreviewState {
         self.file_loaded = false;
         self.playback_started = false;
         self.seek_live.snap(0.0);
-        self.time_live.set("00:00");
+        self.sync_time_text();
     }
 
     /// Unload the current file (keeping the mpv handle/slot for reuse) and
@@ -696,6 +704,7 @@ pub struct LibraryState {
     pub status_text: String,
     pub error_text: Option<String>,
     pub total_media_count: usize,
+    pub rating_note: String,
     pub generation: u64,
 }
 
@@ -708,6 +717,7 @@ impl Default for LibraryState {
             status_text: "就绪".to_string(),
             error_text: None,
             total_media_count: 0,
+            rating_note: String::new(),
             generation: 0,
         }
     }

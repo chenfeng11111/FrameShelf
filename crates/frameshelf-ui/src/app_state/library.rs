@@ -20,6 +20,7 @@ pub struct LibrarySnapshot {
     pub records: Vec<MediaRecord>,
     pub tags_by_media: HashMap<i64, Vec<frameshelf_core::models::Tag>>,
     pub missing_ids: HashSet<i64>,
+    pub rating_note: String,
 }
 
 #[derive(Clone, Default)]
@@ -42,6 +43,7 @@ pub fn load_snapshot(services: Arc<LibraryServices>) -> Result<LibrarySnapshot, 
     let tags = backend.get_tags().map_err(|e| e.to_string())?;
     let tag_groups = backend.get_tag_groups().map_err(|e| e.to_string())?;
     let tags_by_media = backend.get_all_media_tags().map_err(|e| e.to_string())?;
+    let rating_note = backend.get_rating_note().map_err(|e| e.to_string())?;
     let records = backend
         .query_media(&MediaQuery::default())
         .map_err(|e| e.to_string())?;
@@ -60,6 +62,7 @@ pub fn load_snapshot(services: Arc<LibraryServices>) -> Result<LibrarySnapshot, 
         records,
         tags_by_media,
         missing_ids,
+        rating_note,
     })
 }
 
@@ -191,6 +194,7 @@ impl AppState {
         self.library.display_name = services.library.name.clone();
         self.library.services = Some(services.clone());
         self.library.total_media_count = snapshot.records.len();
+        self.library.rating_note = snapshot.rating_note;
         self.library.error_text = None;
         self.library.is_busy = false;
 

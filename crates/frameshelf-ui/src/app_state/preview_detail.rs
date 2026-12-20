@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{MediaKind, MediaMetadata, MediaRecord, Tag};
-use frameshelf_core::rules::{format as format_rules, media_formats, playback_rates, rating_note};
+use frameshelf_core::rules::{media_formats, playback_rates, rating_note};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use super::{
@@ -172,7 +172,7 @@ pub(super) fn poll_preview_player(
                     0.0
                 };
                 preview.seek_live.snap(fraction);
-                preview.time_live.set(format_rules::format_time(position));
+                preview.sync_time_text();
                 changed = true;
             }
         }
@@ -260,7 +260,7 @@ impl AppState {
             }
             if let Some(metadata) = &item.metadata {
                 self.preview.duration_ms = metadata.duration_ms.unwrap_or(0);
-                self.preview.time_live.set(format_rules::format_time(0));
+                self.preview.sync_time_text();
             }
         }
     }
@@ -386,6 +386,7 @@ impl AppState {
                 && item.record.kind == MediaKind::Video
             {
                 self.preview.duration_ms = metadata.duration_ms.unwrap_or(0);
+                self.preview.sync_time_text();
             }
             self.browse.metadata_loading = None;
             return;
@@ -450,6 +451,7 @@ impl AppState {
         }
         if self.preview.media_id == Some(media_id) {
             self.preview.duration_ms = metadata.duration_ms.unwrap_or(0);
+            self.preview.sync_time_text();
         }
     }
 
@@ -513,7 +515,7 @@ impl AppState {
             self.preview.applied_playback_rate = Some(self.preview.playback_rate);
             self.preview.message = None;
             self.preview.seek_live.snap(0.0);
-            self.preview.time_live.set(format_rules::format_time(0));
+            self.preview.sync_time_text();
 
             if self.app_services.playback_backend.is_some() {
                 if self.preview.native_view.is_none() {
@@ -594,9 +596,7 @@ impl AppState {
             0.0
         };
         self.preview.seek_live.snap(fraction.clamp(0.0, 1.0));
-        self.preview
-            .time_live
-            .set(format_rules::format_time(position));
+        self.preview.sync_time_text();
         if self.preview.show_video
             && let Some(player) = &self.preview.player
         {
@@ -1139,17 +1139,25 @@ impl AppState {
 
     pub fn open_rating_note_dialog(&mut self) {
         self.dialog = Some(DialogState::RatingNote(RatingNoteDialogState {
-            edit: TextEdit::new(self.settings.rating_note.clone()),
+            edit: TextEdit::new(self.library.rating_note.clone()),
         }));
     }
 
     pub fn confirm_rating_note(&mut self) {
-        let Some(DialogState::RatingNote(dialog)) = self.dialog.take() else {
+        let Some(DialogState::RatingNote(dialog)) = self.dialog.as_ref() else {
             return;
         };
         let normalized = rating_note::normalize(Some(&dialog.edit.text));
-        self.settings.rating_note = normalized.clone();
-        self.persist_settings();
+        let Some(services) = self.services() else {
+            self.show_error("保存评分备注失败", "未打开资源库");
+            return;
+        };
+        if let Err(error) = services.backend.save_rating_note(&normalized) {
+            self.show_error("保存评分备注失败", error.to_string());
+            return;
+        }
+        self.dialog = None;
+        self.library.rating_note = normalized.clone();
         self.set_status(if normalized.is_empty() {
             "已清除评分备注".to_string()
         } else {
@@ -1158,7 +1166,7 @@ impl AppState {
     }
 
     pub fn rating_note_hint(&self) -> String {
-        let note = self.settings.rating_note.trim();
+        let note = self.library.rating_note.trim();
         if note.is_empty() {
             "点击添加评分备注".to_string()
         } else {

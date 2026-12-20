@@ -238,6 +238,7 @@ impl DuplicateWindowState {
         self.preview.stored_path = Some(candidate.record.stored_path.clone());
         self.preview.is_video = candidate.record.kind == MediaKind::Video;
         self.preview.duration_ms = candidate.duration_ms;
+        self.preview.sync_time_text();
         self.preview.is_seeking = false;
         self.preview.markers.clear();
         self.preview.marker_editing_enabled = false;
@@ -766,9 +767,7 @@ impl AppState {
             dup.preview.applied_playback_rate = Some(playback_rate);
             dup.preview.message = None;
             dup.preview.seek_live.snap(0.0);
-            dup.preview
-                .time_live
-                .set(frameshelf_core::rules::format::format_time(0));
+            dup.preview.sync_time_text();
             if backend.is_some() {
                 if dup.preview.native_view.is_none() {
                     dup.preview.native_view = Some(rune::NativeView::new());
@@ -833,9 +832,7 @@ impl AppState {
             0.0
         };
         dup.preview.seek_live.snap(fraction.clamp(0.0, 1.0));
-        dup.preview
-            .time_live
-            .set(frameshelf_core::rules::format::format_time(position));
+        dup.preview.sync_time_text();
         if let Some(player) = &dup.preview.player {
             if dup.preview.file_loaded {
                 let _ = player.seek_exact(position.max(0) as f64 / 1000.0);

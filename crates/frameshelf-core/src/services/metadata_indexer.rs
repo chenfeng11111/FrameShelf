@@ -1558,6 +1558,8 @@ mod tests {
             get_folders() -> Result<Vec<FolderEntry>>;
             get_folder_order() -> Result<FolderOrderState>;
             save_folder_order(state: &FolderOrderState) -> Result<()>;
+            get_rating_note() -> Result<String>;
+            save_rating_note(note: &str) -> Result<()>;
             set_rating(media_ids: &[i64], rating: i32) -> Result<()>;
             get_tags() -> Result<Vec<Tag>>;
             create_tag(name: &str, group_id: Option<i64>) -> Result<Tag>;

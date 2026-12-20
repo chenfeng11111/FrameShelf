@@ -487,7 +487,7 @@ fn rating_tag_picker_and_rating_note_flow() {
     frame(&mut rt);
     assert_eq!(rt.state.primary_rating(), 0);
 
-    // Rating note dialog saves normalized text into settings.json.
+    // Rating note dialog saves normalized text into the current library.
     rt.click("rating-note-button");
     frame(&mut rt);
     assert!(rt.find("dialog-rating-note").is_some());
@@ -495,14 +495,14 @@ fn rating_tag_picker_and_rating_note_flow() {
     rt.frame(DT);
     rt.click("dialog-ok");
     frame(&mut rt);
-    assert_eq!(rt.state.settings.rating_note, "很棒的素材");
+    assert_eq!(rt.state.library.rating_note, "很棒的素材");
     assert!(rt.find("dialog-rating-note").is_none());
-    wait_until(&mut rt, "settings saved", |_| {
-        settings_path.is_file()
-            && fs::read_to_string(&settings_path)
-                .unwrap_or_default()
-                .contains("很棒的素材")
-    });
+    assert_eq!(
+        rt.state
+            .services()
+            .and_then(|svc| svc.backend.get_rating_note().ok()),
+        Some("很棒的素材".to_string())
+    );
 
     // Remove tag from detail chip; add it back via the tag picker dialog.
     rt.click(&format!("tag-chip-remove-{}", tag.id));

@@ -6,8 +6,8 @@ use frameshelf_core::models::MediaLocationKind;
 use frameshelf_core::rules::folder_tree::{self, FolderNode};
 use rune::tok::{Theme, radius, type_};
 use rune::{
-    Cursor, El, Key, KeyEvent, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row,
-    text, text_input,
+    Align, Cursor, El, Key, KeyEvent, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx, col, el,
+    row, text, text_input,
 };
 
 use crate::app_state::{AppState, FolderKey};
@@ -246,7 +246,7 @@ fn build_folder_node(
         el().key(format!("{row_key}-toggle"))
             .role("button")
             .label(if is_expanded { "折叠" } else { "展开" })
-            .size(18.0, 24.0)
+            .size(20.0, 24.0)
             .center()
             .radius(radius::SM)
             .hover_fill(t.hover)
@@ -257,11 +257,11 @@ fn build_folder_node(
             })
             .child(
                 text(if is_expanded { "▾" } else { "▸" })
-                    .font(type_::LABEL)
+                    .font(crate::theme::ARROW_FONT)
                     .color(t.text_secondary),
             )
     } else {
-        el().w(18.0).h(24.0)
+        el().w(20.0).h(24.0)
     };
 
     let row_el = row()
@@ -409,6 +409,7 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
             .label("新标签名称")
             .placeholder("新标签名称", t.text_secondary)
             .single_line()
+            .align_y(Align::Center)
             .h(26.0)
             .px(8.0)
             .grow(1.0)
@@ -539,7 +540,7 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                     })
                     .child(
                         text(if collapsed { "▸" } else { "▾" })
-                            .font(type_::LABEL)
+                            .font(crate::theme::ARROW_FONT)
                             .color(t.text_secondary),
                     )
                     .child(

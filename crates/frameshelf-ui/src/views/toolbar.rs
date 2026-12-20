@@ -1,7 +1,7 @@
 //! Main toolbar: library display name, recent libraries and command entries.
 
-use rune::tok::{Theme, radius, type_};
-use rune::{Color, Cursor, El, FileDialogOptions, PopupMenu, Tx, el, row, text};
+use rune::tok::{Theme, type_};
+use rune::{Color, El, FileDialogOptions, PopupMenu, Tx, el, row, text};
 
 use crate::app_state::AppState;
 use crate::components;
@@ -203,27 +203,6 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 accent,
             )
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_about()),
-        )
-        .child(
-            // simple library badge / hint when empty
-            text(if has_library {
-                s.library.window_title()
-            } else {
-                "未打开资源库".to_string()
-            })
-            .key("toolbar-library-badge")
-            .font(type_::LABEL)
-            .color(if has_library {
-                accent
-            } else {
-                t.text_secondary
-            })
-            .help("当前窗口标题")
-            .cursor(Cursor::Default)
-            .px(8.0)
-            .h(24.0)
-            .radius(radius::SM)
-            .fill(t.bg),
         )
         .child(
             text(if dark { "深色" } else { "浅色" })

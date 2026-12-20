@@ -365,6 +365,7 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color) -> El {
         accent,
     )
     .h(26.0)
+    .px(6.0)
     .on_press(|s: &mut AppState, _tx: &mut Tx| s.preview_play_pause());
     let stop_button = components::button(
         "stop-button",
@@ -376,6 +377,7 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color) -> El {
         accent,
     )
     .h(26.0)
+    .px(6.0)
     .on_press(|s: &mut AppState, _tx: &mut Tx| s.preview_stop());
 
     let seek_slider = el()
@@ -383,19 +385,28 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color) -> El {
         .role("slider")
         .label("播放进度")
         .focusable(true)
-        .w(150.0)
+        .grow(1.0)
+        .min_w(40.0)
         .h(20.0)
+        .items_center()
         .range_value(fraction as f64 * 1000.0, 0.0, 1000.0)
         .range_step(10.0)
         .on_step(|s: &mut AppState, delta: i32, _tx: &mut Tx| {
             s.preview_seek_relative(i64::from(delta) * 500);
         })
         .child(
-            el().w(150.0)
+            el().w_full()
                 .h(8.0)
                 .radius(4.0)
                 .fill(t.control_track)
-                .child(el().w(150.0 * fraction).h(8.0).radius(4.0).fill(accent)),
+                .child(
+                    el().w_full()
+                        .h(8.0)
+                        .radius(4.0)
+                        .fill(accent)
+                        .origin(0.0, 0.5)
+                        .live_w_frac(&s.preview.seek_live),
+                ),
         );
 
     let volume_slider = el()
@@ -403,14 +414,15 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color) -> El {
         .role("slider")
         .label("音量")
         .focusable(true)
-        .w(70.0)
+        .w(56.0)
         .h(20.0)
+        .items_center()
         .range_value(s.preview.volume as f64, 0.0, 100.0)
         .range_step(5.0)
         .on_step(|s: &mut AppState, delta: i32, _tx: &mut Tx| s.preview_adjust_volume(delta * 5))
         .child(
-            el().w(70.0).h(8.0).radius(4.0).fill(t.control_track).child(
-                el().w(70.0 * s.preview.volume as f32 / 100.0)
+            el().w(56.0).h(8.0).radius(4.0).fill(t.control_track).child(
+                el().w(56.0 * s.preview.volume as f32 / 100.0)
                     .h(8.0)
                     .radius(4.0)
                     .fill(accent),
@@ -431,47 +443,36 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color) -> El {
         accent,
     )
     .h(26.0)
+    .px(6.0)
     .on_press(|s: &mut AppState, _tx: &mut Tx| s.toggle_preview_mute());
 
-    let time_text = text("")
+    let time_text = text("00:00 / 00:00")
         .key("time-text")
         .font(type_::LABEL)
         .color(t.text)
-        .w(96.0)
         .live_text(&s.preview.time_live);
 
-    col()
+    let volume_icon = text(if s.preview.is_muted || s.preview.volume <= 0 {
+        "🔇"
+    } else {
+        "🔊"
+    })
+    .key("volume-icon")
+    .font(rune::TextStyle::new(14.0, 400.0))
+    .color(t.text_secondary);
+
+    row()
         .key("preview-controls")
         .w_full()
-        .gap(6.0)
-        .child(
-            row()
-                .w_full()
-                .gap(6.0)
-                .items_center()
-                .child(play_button)
-                .child(stop_button)
-                .child(seek_slider)
-                .child(time_text),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(volume_slider)
-                .child(mute_button)
-                .child(
-                    text(format!("音量 {}%", s.preview.volume))
-                        .font(type_::LABEL)
-                        .color(t.text_secondary),
-                )
-                .child(
-                    text(format!("时长 {}", format_rules::format_time(duration)))
-                        .font(type_::LABEL)
-                        .color(t.text_secondary),
-                ),
-        )
+        .gap(4.0)
+        .items_center()
+        .child(play_button)
+        .child(stop_button)
+        .child(seek_slider)
+        .child(time_text)
+        .child(volume_icon)
+        .child(volume_slider)
+        .child(mute_button)
 }
 
 fn build_marker_strip(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
@@ -791,7 +792,7 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                 ),
         );
     }
-    let has_note = !s.settings.rating_note.trim().is_empty();
+    let has_note = !s.library.rating_note.trim().is_empty();
     let note_button = components::button(
         "rating-note-button",
         "评分备注",

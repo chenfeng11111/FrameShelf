@@ -121,6 +121,12 @@ pub trait LibraryBackend: Send + Sync {
     /// 替换文件夹排序模式和已记录的顶层文件夹手动顺序。
     fn save_folder_order(&self, state: &FolderOrderState) -> Result<()>;
 
+    /// 读取当前资源库的评分备注；未保存过时返回空字符串。
+    fn get_rating_note(&self) -> Result<String>;
+
+    /// 保存当前资源库的评分备注（去首尾空白并截断到规则上限）。
+    fn save_rating_note(&self, note: &str) -> Result<()>;
+
     /// 设置给定媒体项的评分（0–5）。
     fn set_rating(&self, media_ids: &[i64], rating: i32) -> Result<()>;
 

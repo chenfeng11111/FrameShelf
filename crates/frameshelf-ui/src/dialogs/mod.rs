@@ -5,8 +5,8 @@ use frameshelf_core::rules::folder_tree::{self, FolderNode};
 use frameshelf_core::rules::tag_group::{self, TagGroupSection};
 use rune::tok::{Theme, radius, type_};
 use rune::{
-    Color, Cursor, Drag, El, FileDialogOptions, KeyEvent, Phase, PopupMenu, TextEdit, Tx, col, el,
-    row, text, text_input,
+    Align, Color, Cursor, Drag, El, FileDialogOptions, KeyEvent, Phase, PopupMenu, TextEdit, Tx,
+    col, el, row, text, text_input,
 };
 
 use crate::app_state::{
@@ -407,6 +407,7 @@ fn build_new_library(
                         .label("资源库文件夹")
                         .placeholder("选择或输入资源库文件夹", t.text_secondary)
                         .single_line()
+                        .align_y(Align::Center)
                         .h(28.0)
                         .px(8.0)
                         .grow(1.0)
@@ -457,6 +458,7 @@ fn build_new_library(
                         .label("资源库名称")
                         .placeholder("留空则使用文件夹名", t.text_secondary)
                         .single_line()
+                        .align_y(Align::Center)
                         .h(28.0)
                         .px(8.0)
                         .grow(1.0)
@@ -1001,7 +1003,7 @@ fn build_move_node(
         el().key(format!("{node_key}-toggle"))
             .role("button")
             .label(if expanded { "折叠" } else { "展开" })
-            .size(18.0, 24.0)
+            .size(20.0, 24.0)
             .center()
             .hover_fill(t.hover)
             .cursor(Cursor::Pointer)
@@ -1011,11 +1013,11 @@ fn build_move_node(
             })
             .child(
                 text(if expanded { "▾" } else { "▸" })
-                    .font(type_::LABEL)
+                    .font(crate::theme::ARROW_FONT)
                     .color(t.text_secondary),
             )
     } else {
-        el().w(18.0).h(24.0)
+        el().w(20.0).h(24.0)
     };
     let row_el = row()
         .key(node_key.clone())
@@ -1081,6 +1083,7 @@ fn build_tag_picker(
         .label("搜索标签")
         .placeholder("搜索标签名或分组名", t.text_secondary)
         .single_line()
+        .align_y(Align::Center)
         .h(28.0)
         .px(8.0)
         .grow(1.0)
@@ -1158,7 +1161,7 @@ fn build_tag_picker(
                     })
                     .child(
                         text(if expanded { "▾" } else { "▸" })
-                            .font(type_::LABEL)
+                            .font(crate::theme::ARROW_FONT)
                             .color(t.text_secondary),
                     )
                     .child(
@@ -1301,6 +1304,7 @@ fn build_text_prompt(
         .key("dialog-text-prompt-input")
         .label(state.label.clone())
         .single_line()
+        .align_y(Align::Center)
         .autofocus()
         .w_full()
         .h(30.0)
@@ -1416,7 +1420,7 @@ fn build_rating_note(
         .w_full()
         .gap(8.0)
         .child(
-            text("全局评分备注对所有资源库有效；留空保存即清除。")
+            text("评分备注按资源库分别保存；留空保存即清除。")
                 .font(type_::LABEL)
                 .color(t.text_secondary)
                 .wrap(),

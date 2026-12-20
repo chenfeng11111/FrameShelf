@@ -443,7 +443,7 @@ fn build_left_results(
                 } else {
                     "▸"
                 })
-                .font(type_::LABEL)
+                .font(crate::theme::ARROW_FONT)
                 .color(t.text_secondary),
             )
             .child(

@@ -6,8 +6,8 @@ use std::rc::Rc;
 use frameshelf_core::models::{MediaSortField, TagMatchMode};
 use rune::tok::{Theme, radius, type_};
 use rune::{
-    Color, Cursor, El, GrowthSpec, Key, KeyEvent, PointerPress, PopupMenu, ScrollPos, ScrollSpec,
-    SurfaceFit, Tx, WheelEvent, col, el, row, text, text_input,
+    Align, Color, Cursor, El, GrowthSpec, Key, KeyEvent, PointerPress, PopupMenu, ScrollPos,
+    ScrollSpec, SurfaceFit, Tx, WheelEvent, col, el, row, text, text_input,
 };
 
 use crate::app_state::{AppState, RatingFilter};
@@ -140,6 +140,7 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
             .key("browse-rename-input")
             .label("新名称")
             .single_line()
+            .align_y(Align::Center)
             .autofocus()
             .w(280.0)
             .h(28.0)
@@ -271,6 +272,7 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .label("搜索媒体")
         .placeholder("搜索文件名（支持中文）", t.text_secondary)
         .single_line()
+        .align_y(Align::Center)
         .w(210.0)
         .h(28.0)
         .px(8.0)
@@ -313,7 +315,7 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                         && let Ok(field) = id.parse::<MediaSortField>()
                     {
                         s.set_sort_field(field);
-                        tx.focus("pane-center", true);
+                        tx.focus("pane-center", false);
                     }
                 },
             );
@@ -389,7 +391,7 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                         && let Some(filter) = RatingFilter::OPTIONS.get(index)
                     {
                         s.set_rating_filter(*filter);
-                        tx.focus("pane-center", true);
+                        tx.focus("pane-center", false);
                     }
                 },
             );
@@ -428,7 +430,7 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                         _ => return,
                     };
                     s.set_tag_match(mode);
-                    tx.focus("pane-center", true);
+                    tx.focus("pane-center", false);
                 },
             );
         })
@@ -445,27 +447,6 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         );
 
     let cols = s.browse.items_per_row;
-    let zoom_slider = el()
-        .key("browse-zoom")
-        .role("slider")
-        .label("每行显示数量")
-        .focusable(true)
-        .w(90.0)
-        .h(24.0)
-        .range_value(cols as f64, 2.0, 10.0)
-        .range_step(1.0)
-        .on_step(|s: &mut AppState, delta: i32, tx: &mut Tx| {
-            let next = (s.browse.items_per_row as i32 + delta).clamp(2, 10) as usize;
-            s.set_items_per_row_anchored(next, tx);
-        })
-        .child(
-            el().w(90.0).h(8.0).radius(4.0).fill(t.control_track).child(
-                el().w(90.0 * (cols as f32 - 2.0) / 8.0)
-                    .h(8.0)
-                    .radius(4.0)
-                    .fill(accent),
-            ),
-        );
 
     row()
         .key("browse-toolbar")
@@ -480,7 +461,6 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .child(shuffle)
         .child(rating_combo)
         .child(match_combo)
-        .child(zoom_slider)
         .child(
             components::button(
                 "browse-clear-filters",
@@ -669,17 +649,16 @@ fn build_card(
 ) -> El {
     let id = item.record.id;
     let selected = s.browse.selection.selected.contains(&id);
-    let primary = s.browse.selection.primary == Some(id);
     let name = item.record.file_name.clone();
 
     let thumb_el = if item.is_missing {
         col()
             .key(format!("thumb-{id}"))
             .w_full()
-            .h(metrics.thumb_height)
+            .grow(1.0)
+            .min_h(0.0)
             .radius(radius::SM)
             .fill(crate::theme::missing_fill(dark))
-            .border(1.0, crate::theme::missing_border(dark))
             .center()
             .gap(2.0)
             .child(
@@ -695,13 +674,15 @@ fn build_card(
     } else if let Some(pixels) = s.thumbs.get(id) {
         el().key(format!("thumb-{id}"))
             .w_full()
-            .h(metrics.thumb_height)
+            .grow(1.0)
+            .min_h(0.0)
             .radius(radius::SM)
             .pixels_fit(pixels, SurfaceFit::Fill)
     } else if s.thumbs.is_failed(id) {
         el().key(format!("thumb-{id}"))
             .w_full()
-            .h(metrics.thumb_height)
+            .grow(1.0)
+            .min_h(0.0)
             .radius(radius::SM)
             .fill(t.control_track)
             .center()
@@ -709,7 +690,8 @@ fn build_card(
     } else {
         el().key(format!("thumb-{id}"))
             .w_full()
-            .h(metrics.thumb_height)
+            .grow(1.0)
+            .min_h(0.0)
             .radius(radius::SM)
             .fill(t.control_track)
             .center()
@@ -758,16 +740,15 @@ fn build_card(
         .checked(selected)
         .w_full()
         .h(metrics.card_height)
+        .padding(2.0)
         .gap(2.0)
         .radius(radius::SM)
         .fill(if item.is_missing {
             crate::theme::missing_fill(dark)
-        } else if selected {
-            accent.alpha(0.14)
         } else {
             t.card
         })
-        .border(if primary && selected { 2.0 } else { 1.0 }, border_color)
+        .border(if selected { 2.0 } else { 1.0 }, border_color)
         .cursor(Cursor::Pointer)
         .child(thumb_el)
         .child(
@@ -795,7 +776,9 @@ fn build_card(
             let mods = tx.mods();
             let ctrl = mods.ctrl || mods.cmd;
             s.click_item(id, ctrl, mods.shift);
-            tx.focus("pane-center", true);
+            // Keep keyboard navigation on the grid without drawing the pane-wide focus ring:
+            // the selected card itself carries the highlight.
+            tx.focus("pane-center", false);
         })
         .on_double_press(move |s: &mut AppState, tx: &mut Tx| s.open_item_external(id, tx))
         .on_secondary_press(move |s: &mut AppState, press: PointerPress, tx: &mut Tx| {
