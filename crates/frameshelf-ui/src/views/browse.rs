@@ -428,38 +428,6 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 .color(t.text),
         );
 
-    let cols = s.browse.items_per_row;
-    let zoom_value = (10 - cols) as f64;
-    let zoom_fraction = zoom_value / 8.0;
-    let zoom_slider = el()
-        .key("browse-zoom")
-        .role("slider")
-        .label("每行显示数量")
-        .focusable(true)
-        .w(110.0)
-        .h(20.0)
-        .items_center()
-        .range_value(zoom_value, 0.0, 8.0)
-        .range_step(1.0)
-        .help("每行显示数量（每行 2–10 个）")
-        .on_step(|s: &mut AppState, delta: i32, tx: &mut Tx| {
-            let current_value = 10 - s.browse.items_per_row as i32;
-            let next_value = (current_value + delta).clamp(0, 8);
-            s.set_items_per_row_anchored((10 - next_value) as usize, tx);
-        })
-        .child(
-            el().w(110.0)
-                .h(6.0)
-                .radius(3.0)
-                .fill(t.control_track)
-                .child(
-                    el().w((110.0 * zoom_fraction as f32).max(4.0))
-                        .h(6.0)
-                        .radius(3.0)
-                        .fill(accent),
-                ),
-        );
-
     let mut toolbar = row()
         .key("browse-toolbar")
         .w_full()
@@ -488,24 +456,16 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.clear_filters()),
         );
     }
-    toolbar
-        .child(zoom_slider)
-        .child(
-            text(format!("每行 {} 个", cols))
-                .key("browse-zoom-label")
-                .font(type_::LABEL)
-                .color(crate::theme::muted(dark)),
-        )
-        .child(
-            text(format!(
-                "{} · 已选 {}",
-                s.result_count_text(),
-                s.browse.selection.selected_count()
-            ))
-            .key("browse-result-count")
-            .font(type_::LABEL)
-            .color(crate::theme::muted(dark)),
-        )
+    toolbar.child(
+        text(format!(
+            "{} · 已选 {}",
+            s.result_count_text(),
+            s.browse.selection.selected_count()
+        ))
+        .key("browse-result-count")
+        .font(type_::LABEL)
+        .color(crate::theme::muted(dark)),
+    )
 }
 
 fn sort_options() -> Vec<(MediaSortField, &'static str)> {
