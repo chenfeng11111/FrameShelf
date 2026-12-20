@@ -1,0 +1,3 @@
+opus-dnn is the Opus DNN model-data archive referenced by the pinned libmpv build.
+The Opus project (reference implementation and model data) is distributed under the
+3-clause BSD license; see COPYING (copied from the upstream Opus repository).

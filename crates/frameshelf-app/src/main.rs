@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use frameshelf_core::models::AppSettings;
@@ -440,9 +440,4 @@ mod tests {
         assert_eq!(parse_library_arg(&args(&["--other"])), None);
         assert_eq!(parse_library_arg(&[]), None);
     }
-}
-
-#[allow(dead_code)]
-fn _unused_pathbuf() -> PathBuf {
-    PathBuf::new()
 }

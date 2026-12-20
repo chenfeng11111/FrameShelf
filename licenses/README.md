@@ -38,6 +38,16 @@ LICENSE 外，其余均从 Cargo.lock 锁定版本的 crates.io 包或上游源�
 - 来源：上游 `LICENSE`（与上游 `Cargo.toml` 的 `license = "MIT"` 一致）
 - 文件：
   - `rune/LICENSE` — MIT License，Copyright (c) 2026 Anomaly
+  - `rune/THIRD_PARTY_NOTICES.md` — Rune 上游随附的第三方组件与资源声明（含字符资源、Win32 绑定等）
+  - `rune/rune-a11y-THIRD_PARTY_NOTICES.md` — `rune-a11y` 衍生素材（AccessKit / Chromium / kurbo）声明
+  - `rune/fonts/Inter-LICENSE.txt`、`rune/fonts/IBMPlexMono-LICENSE.txt` — Rune 内嵌字体 SIL OFL 1.1
+
+## Rust 传递依赖（Cargo.lock，140 个 crate）
+
+- 范围：`x86_64-pc-windows-msvc` 目标实际构建的全部第三方 crate（含 Rune 工作区 crate 及其传递依赖）。
+- 生成：`scripts/update-rust-licenses.ps1` 离线读取 `cargo metadata --offline --locked`，把每个包源码内随附的许可证原文复制到 `rust-dependencies/<name>-<version>/`。
+- 索引：`rust-dependencies/README.md`（人读表格）与 `rust-dependencies/manifest.json`（版本、SPDX 许可证、仓库、文件清单），逐文件来源与哈希以 manifest 为准。
+- 完整性：manifest 中 140 个 crate 均有许可证表达式和至少一份许可证文件；Rune 工作区 crate 共享 `rune/LICENSE`，`skia-safe` / `skia-bindings` 使用 `skia/LICENSE-rust-skia`。
 
 ## MediaInfo 26.10.0.0
 
@@ -53,6 +63,14 @@ LICENSE 外，其余均从 Cargo.lock 锁定版本的 crates.io 包或上游源�
 - 许可证：Skia 为 BSD-3-Clause；`skia-safe` / `skia-bindings` wrapper 为 MIT
 - 文件：
   - `skia/LICENSE` — Skia BSD-3-Clause 许可证文本
+  - `skia/LICENSE-rust-skia` — `skia-safe` / `skia-bindings` wrapper 的 MIT 许可证文本（取自上游 rust-skia）
+
+## libmpv 静态链接依赖（87 项）
+
+- 范围：`third_party/libmpv-dependencies.md` 列出的 87 项组件（含 mpv、FFmpeg、x265 变体与 `opus-dnn` 模型数据）。
+- 归档：`libmpv-static/<dep>/` 保存上游许可证原文；`libmpv-static/README.md` 列出每项许可证与来源，`libmpv-static/manifest.json` 记录固定情况、抓取日期、来源 URL/ref 与 SHA-256。
+- 固定版本：mpv / FFmpeg 来自固定 commit 源码归档；其余按 `third_party/libmpv-dependencies.md` 标注的 tag/分支或上游默认分支 HEAD 抓取，未固定项无法保证与二进制构建时逐字节一致。
+- `third_party/libmpv-dependencies.md` 中未逐项固定的静态依赖仍需按 GPL 条款提供对应源码或书面要约，最终方式待维护者确认。
 
 ## rusqlite / libsqlite3-sys
 
@@ -88,10 +106,20 @@ LICENSE 外，其余均从 Cargo.lock 锁定版本的 crates.io 包或上游源�
 > 随包分发的 `libmpv-2.dll` 是第三方预编译构建：mpv 按 GPL-2.0-or-later，其 FFmpeg
 > 以 `--enable-gpl --enable-version3` 构建（GPL-3.0-or-later），因此 `COPYING.GPLv3`
 > 是随包必需文本；其余 COPYING 文本一并保留以便核对各组件条款。
-> Rune 的传递依赖（Cargo.lock 中其余 crate）以及 libmpv 静态链接的其他依赖的许可证文本
-> 仍待发布前补充，见根目录 `THIRD_PARTY_NOTICES.md` 与 `third_party/libmpv-dependencies.md`。
+> Rune 的传递依赖与 libmpv 静态链接依赖的许可证原文现已分别归档于
+> `rust-dependencies/` 与 `libmpv-static/`；维护者仍需确认 GPLv3 组合分发与未固定
+> 静态依赖的源码提供方式（见根目录 `THIRD_PARTY_NOTICES.md` 与
+> `third_party/README.md`）。
 
 ## 文件 SHA-256
+
+原有许可证文件列表如下；`rust-dependencies/` 与 `libmpv-static/` 下每个文件的
+SHA-256 记录在各自目录的 `manifest.json` 中。新增共享文件：
+`69d456bfbaa658332aa83a20f9a3916782a937bbd19c121b5f72931e145b3e3e  rune/THIRD_PARTY_NOTICES.md`、
+`9d913071222ef70d1c88f162256ff5b0e487eca5cfa70672f06ade2931828966  rune/rune-a11y-THIRD_PARTY_NOTICES.md`、
+`262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a  rune/fonts/Inter-LICENSE.txt`、
+`7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da  rune/fonts/IBMPlexMono-LICENSE.txt`、
+`4b33ed5b329a3a79eb1243fd91373c68b0ae0b9df7503bfc50d0c5253adf1b9a  skia/LICENSE-rust-skia`。
 
 ```text
 8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  ffmpeg/COPYING.GPLv2

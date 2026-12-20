@@ -337,6 +337,17 @@ fn open_library_browse_folder_filter_search_sort_zoom_selection_and_thumbs() {
             .contains("3 项媒体")
     );
 
+    let search_width = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("search-input"))
+        .map(|e| e.rect[2])
+        .expect("search-input exists");
+    assert!(
+        search_width >= 180.0,
+        "search input must not collapse in the toolbar at 1280px: width={search_width}"
+    );
+
     // Thumbnails load asynchronously for visible cards; all three cards mount.
     wait_until(&mut rt, "thumbnails", |s| !s.thumbs.is_empty());
     assert!(rt.find(&format!("card-{a_id}")).is_some());

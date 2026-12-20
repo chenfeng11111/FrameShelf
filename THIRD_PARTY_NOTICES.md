@@ -30,15 +30,18 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 - 提供方没有固定全部静态依赖的 commit。`third_party/libmpv-dependencies.md` 列出了
   `libmpv-2.dll` 静态链接的依赖、源码地址与固定情况，其中 46 项只取构建当时的上游默认分支；
   这些依赖的对应源码只能以上游在构建日期（2026-12-09/10）前后的版本为准。
-- 各静态依赖的许可证尚未逐项核实，许可证文本也未全部归档。
-- 发布前需要由维护者确认：组合作品按 GPLv3 分发、静态依赖源码的提供方式（随包归档或书面要约）
-  是否可接受。相关说明见 `third_party/README.md` 与 `docs/RUST_REWRITE_PLAN.md` 2.4 节。
+- 各静态依赖的许可证已逐项补录：许可证原文与机器可读清单见 `licenses/libmpv-static/`
+  （87 项组件、102 个许可证/声明文件，抓取日期 2026-12-20）。其中未固定版本的依赖按其
+  上游默认分支当日 HEAD 抓取，无法保证与二进制构建时逐字节一致。
+- 维护者确认记录（2026-12-20）：已认可 FrameShelf 随预编译 `libmpv-2.dll` 按 GPLv3 组合作品条款分发。
+- 仍待确认：未固定版本静态依赖的源码提供方式（随包归档或书面要约）是否可接受。相关说明见
+  `third_party/README.md`、`third_party/libmpv-dependencies.md` 与 `docs/RUST_REWRITE_PLAN.md` 2.4 节。
 
 ## 其他组件清单
 
 | 组件 | 版本 | 许可证 | 源码获取地址 | 用途 | 核验状态 / 备注 |
 | --- | --- | --- | --- | --- | --- |
-| **Rune** | 0.0.1（git revision `60cc4d6173295bc40ed772d48fe60587ee4b1669`） | MIT | https://github.com/anomalyco/rune/tree/60cc4d6173295bc40ed772d48fe60587ee4b1669 | Rust 原生 GPU 渲染 UI 框架（窗口、控件、事件、`El::native_view` 宿主） | 版本/revision 已通过 `.rune-pin.json`、`Cargo.lock` 与上游 `Cargo.toml` 核实；许可证原文已归档：`licenses/rune/LICENSE`。Rune 的传递依赖（Cargo.lock 中全部 crate）仍待发布前统一补录 |
+| **Rune** | 0.0.1（git revision `60cc4d6173295bc40ed772d48fe60587ee4b1669`） | MIT；内嵌字体 OFL-1.1 | https://github.com/anomalyco/rune/tree/60cc4d6173295bc40ed772d48fe60587ee4b1669 | Rust 原生 GPU 渲染 UI 框架（窗口、控件、事件、`El::native_view` 宿主） | 版本/revision 已通过 `.rune-pin.json`、`Cargo.lock` 与上游 `Cargo.toml` 核实；许可证与随附声明归档于 `licenses/rune/`；全部传递依赖（140 个 crate）见 `licenses/rust-dependencies/` |
 | **skia-safe / skia-bindings**（含 Skia） | `skia-safe` / `skia-bindings` 0.159.0（`Cargo.lock`） | wrapper MIT；Skia BSD-3-Clause | https://github.com/rust-skia/rust-skia ；https://skia.org/ | 图片解码、动图逐帧合成、缩放与 dHash 计算 | 版本已通过 `Cargo.lock` 核实；Skia 许可证原文见 `licenses/skia/LICENSE` |
 | **rusqlite / libsqlite3-sys（bundled SQLite）** | `rusqlite` 0.44.0、`libsqlite3-sys` 0.41.0（`Cargo.lock`） | MIT；内嵌 SQLite 为 Public Domain | https://github.com/rusqlite/rusqlite | 资源库 SQLite 持久化（WAL 模式） | 版本已通过 `Cargo.lock` 核实；许可证原文见 `licenses/rusqlite/LICENSE`、`LICENSE-libsqlite3-sys` |
 | **MediaInfo** | 26.10.0.0（`target/mediainfo/libmediainfo.dll` 文件版本；CLI 版本一致） | BSD-2-Clause | https://mediaarea.net/MediaInfo ；https://github.com/MediaArea/MediaInfo | 媒体元数据读取（时长、编码、分辨率等） | 版本与版权已通过 DLL VersionInfo 核实；许可证原文见 `licenses/mediainfo/LICENSE`；原生库及其依赖 DLL 由 `scripts/build.ps1` 一并复制 |
@@ -57,12 +60,15 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 - `licenses/mpv/Copyright` — mpv 版权与归属说明
 - `licenses/ffmpeg/COPYING.GPLv2`、`COPYING.GPLv3`、`COPYING.LGPLv2.1`、`COPYING.LGPLv3`、`LICENSE.md` — FFmpeg 上游许可证文本（预编译包内的 FFmpeg 以 GPLv3 条款分发，`COPYING.GPLv3` 是随包必需文本）
 - `licenses/rune/LICENSE` — Rune revision `60cc4d6173295bc40ed772d48fe60587ee4b1669` 的 MIT 许可证全文
-- `licenses/skia/LICENSE` — Skia BSD-3-Clause 许可证文本
+- `licenses/rune/THIRD_PARTY_NOTICES.md`、`rune-a11y-THIRD_PARTY_NOTICES.md`、`fonts/` — Rune 随附第三方声明与字体 OFL 文本
+- `licenses/rust-dependencies/README.md`、`manifest.json` 及 `<crate>-<version>/` — Rust 第三方依赖（140 个 crate）许可证原文索引与清单
+- `licenses/skia/LICENSE` — Skia BSD-3-Clause 许可证文本；`licenses/skia/LICENSE-rust-skia` — rust-skia wrapper MIT 文本
 - `licenses/mediainfo/LICENSE` — MediaInfo BSD-2-Clause 许可证文本
 - `licenses/rusqlite/LICENSE`、`LICENSE-libsqlite3-sys` — rusqlite / libsqlite3-sys MIT 许可证文本
 - `licenses/windows-rs/license-mit`、`license-apache-2.0` — windows-rs 双许可证文本
 - `licenses/image/LICENSE-MIT`、`LICENSE-APACHE` — image crate 双许可证文本
 - `licenses/serde/`、`licenses/serde_json/`、`licenses/thiserror/` — 对应 crate 的 MIT / Apache-2.0 许可证文本
+- `licenses/libmpv-static/README.md`、`manifest.json` 及 `<dep>/` — libmpv 静态链接依赖（87 项）许可证原文索引与来源/哈希清单
 - `licenses/libloading/LICENSE` — libloading ISC 许可证文本
 
 以上文件均从上游对应 commit 的源码/仓库原文复制，未作改写；来源与 SHA-256 见
@@ -74,4 +80,5 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
 （`third_party/versions.lock`）、静态依赖清单与许可证文本由 `scripts/package-sources.ps1`
 归档到 `dist/sources/`，与随包的 `libmpv-2.dll` 一一对应。发布 `dist/FrameShelf/` 时须同时
 提供 `dist/sources/`（或等效的书面源码提供方式）；静态链接的其他依赖按
-`third_party/libmpv-dependencies.md` 提供。
+`third_party/libmpv-dependencies.md` 提供对应源码（固定版本可从表列源码地址获取，未固定
+版本需以构建日期前后的上游版本或书面要约方式提供，最终方式待维护者确认）。

@@ -46,7 +46,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 包内 FFmpeg 以 `--enable-gpl --enable-version3` 构建（未启用 `--enable-nonfree`），即 GPL-3.0-or-later。
 - 因此 `libmpv-2.dll` 本身以及随它分发的 FrameShelf 组合作品按 **GPLv3** 条款分发。FrameShelf 自身声明为 GPL-2.0-or-later，允许按 GPLv3 分发；随包需要同时提供 GPLv3 全文（`licenses/ffmpeg/COPYING.GPLv3`）。
 - 提供方没有固定全部静态依赖的 commit：`libmpv-dependencies.md` 列出了 `libmpv-2.dll` 静态链接的依赖、源码地址与固定情况，其中 46 项只取构建当时的上游默认分支。这些依赖的对应源码只能以上游在构建日期（2026-12-09/10）前后的版本为准。
-- `scripts/package-sources.ps1` 归档 mpv、FFmpeg 与构建脚本的源码；静态依赖的源码需要按 `libmpv-dependencies.md` 另行提供或以书面要约方式给出。发布前需要由维护者确认这一合规方式是否可接受。
+- 各静态依赖的许可证已逐项补录并归档于 `licenses/libmpv-static/`（87 项组件、102 个文件，含 `manifest.json` 记录来源 URL/ref 与 SHA-256）；未固定版本的许可证文本按默认分支 HEAD 抓取，限制见上。
+- `scripts/package-sources.ps1` 归档 mpv、FFmpeg 与构建脚本的源码；静态依赖的源码需要按 `libmpv-dependencies.md` 另行提供或以书面要约方式给出。
+- 维护者确认记录（2026-12-20）：已认可按 GPLv3 组合作品条款分发；未固定静态依赖源码的提供方式（归档或书面要约）仍待确认。
 
 ## 升级步骤
 
@@ -55,7 +57,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 3. 更新 `versions.lock`（`artifact`、`upstream`、`sources`）。
 4. 从新 tag 的 `packages/*.cmake` 重新生成 `libmpv-dependencies.md`，并对照 `mpv.cmake` / `ffmpeg.cmake` 更新构建参数与许可证说明。
 5. 运行 `scripts/fetch-libmpv.ps1`、`scripts/package-sources.ps1 -VerifyOnly`，并用 `spikes/mpv-native-view` 做一次播放回归。
-6. 更新 `THIRD_PARTY_NOTICES.md` 与 `licenses/`（许可证文本随 commit 变化时）。
+6. 更新 `THIRD_PARTY_NOTICES.md` 与 `licenses/`（许可证文本随 commit 变化时），并按
+   `licenses/libmpv-static/manifest.json` 刷新静态依赖许可证清单与哈希。
 
 ## 与早期方案的区别
 

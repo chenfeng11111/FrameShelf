@@ -1,0 +1,1641 @@
+{
+    "generatedBy":  "scripts/update-rust-licenses.ps1",
+    "target":  "x86_64-pc-windows-msvc",
+    "lockfile":  "Cargo.lock",
+    "packageCount":  140,
+    "packages":  [
+                     {
+                         "name":  "adler2",
+                         "version":  "2.0.1",
+                         "license":  "0BSD OR MIT OR Apache-2.0",
+                         "repository":  "https://github.com/oyvindln/adler2",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "adler2-2.0.1",
+                         "files":  [
+                                       "LICENSE-0BSD",
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "aho-corasick",
+                         "version":  "1.1.5",
+                         "license":  "Unlicense OR MIT",
+                         "repository":  "https://github.com/BurntSushi/aho-corasick",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "aho-corasick-1.1.5",
+                         "files":  [
+                                       "COPYING",
+                                       "LICENSE-MIT",
+                                       "UNLICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "autocfg",
+                         "version":  "1.5.2",
+                         "license":  "Apache-2.0 OR MIT",
+                         "repository":  "https://github.com/cuviper/autocfg",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "autocfg-1.5.2",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "bindgen",
+                         "version":  "0.73.2",
+                         "license":  "BSD-3-Clause",
+                         "repository":  "https://github.com/rust-lang/rust-bindgen",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "bindgen-0.73.2",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "bitflags",
+                         "version":  "2.13.2",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/bitflags/bitflags",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "bitflags-2.13.2",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "bytemuck",
+                         "version":  "1.25.2",
+                         "license":  "Zlib OR Apache-2.0 OR MIT",
+                         "repository":  "https://github.com/Lokathor/bytemuck",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "bytemuck-1.25.2",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT",
+                                       "LICENSE-ZLIB"
+                                   ]
+                     },
+                     {
+                         "name":  "byteorder-lite",
+                         "version":  "0.1.0",
+                         "license":  "Unlicense OR MIT",
+                         "repository":  "https://github.com/image-rs/byteorder-lite",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "byteorder-lite-0.1.0",
+                         "files":  [
+                                       "LICENSE-MIT",
+                                       "UNLICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "cc",
+                         "version":  "1.15.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/cc-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "cc-1.15.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "cexpr",
+                         "version":  "0.6.0",
+                         "license":  "Apache-2.0/MIT",
+                         "repository":  "https://github.com/jethrogb/rust-cexpr",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "cexpr-0.6.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "cfg-if",
+                         "version":  "1.0.5",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/cfg-if",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "cfg-if-1.0.5",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "clang-sys",
+                         "version":  "1.9.1",
+                         "license":  "Apache-2.0",
+                         "repository":  "https://github.com/KyleMayes/clang-sys",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "clang-sys-1.9.1",
+                         "files":  [
+                                       "LICENSE.txt"
+                                   ]
+                     },
+                     {
+                         "name":  "crc32fast",
+                         "version":  "1.5.6",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/srijs/rust-crc32fast",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "crc32fast-1.5.6",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "equivalent",
+                         "version":  "1.0.3",
+                         "license":  "Apache-2.0 OR MIT",
+                         "repository":  "https://github.com/indexmap-rs/equivalent",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "equivalent-1.0.3",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "fallible-iterator",
+                         "version":  "0.3.0",
+                         "license":  "MIT/Apache-2.0",
+                         "repository":  "https://github.com/sfackler/rust-fallible-iterator",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "fallible-iterator-0.3.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "fallible-streaming-iterator",
+                         "version":  "0.1.9",
+                         "license":  "MIT/Apache-2.0",
+                         "repository":  "https://github.com/sfackler/fallible-streaming-iterator",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "fallible-streaming-iterator-0.1.9",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "fastrand",
+                         "version":  "2.5.0",
+                         "license":  "Apache-2.0 OR MIT",
+                         "repository":  "https://github.com/smol-rs/fastrand",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "fastrand-2.5.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "filetime",
+                         "version":  "0.2.30",
+                         "license":  "MIT/Apache-2.0",
+                         "repository":  "https://github.com/alexcrichton/filetime",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "filetime-0.2.30",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "find-msvc-tools",
+                         "version":  "0.1.18",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/cc-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "find-msvc-tools-0.1.18",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "flate2",
+                         "version":  "1.1.11",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/flate2-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "flate2-1.1.11",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "foldhash",
+                         "version":  "0.2.0",
+                         "license":  "Zlib",
+                         "repository":  "https://github.com/orlp/foldhash",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "foldhash-0.2.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "getrandom",
+                         "version":  "0.4.4",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-random/getrandom",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "getrandom-0.4.4",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "glob",
+                         "version":  "0.3.4",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/glob",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "glob-0.3.4",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "hashbrown",
+                         "version":  "0.17.2",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/hashbrown",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "hashbrown-0.17.2",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "hashlink",
+                         "version":  "0.12.3",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/djc/hashlink",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "hashlink-0.12.3",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "heck",
+                         "version":  "0.5.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/withoutboats/heck",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "heck-0.5.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "image",
+                         "version":  "0.25.10",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/image-rs/image",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "image-0.25.10",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "indexmap",
+                         "version":  "2.15.0",
+                         "license":  "Apache-2.0 OR MIT",
+                         "repository":  "https://github.com/indexmap-rs/indexmap",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "indexmap-2.15.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "itoa",
+                         "version":  "1.0.19",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/dtolnay/itoa",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "itoa-1.0.19",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "libc",
+                         "version":  "0.2.191",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/libc",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "libc-0.2.191",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "libloading",
+                         "version":  "0.8.9",
+                         "license":  "ISC",
+                         "repository":  "https://github.com/nagisa/rust_libloading/",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "libloading-0.8.9",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "libloading",
+                         "version":  "0.9.1",
+                         "license":  "ISC",
+                         "repository":  "https://github.com/nagisa/rust_libloading/",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "libloading-0.9.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "libsqlite3-sys",
+                         "version":  "0.41.0",
+                         "license":  "MIT",
+                         "repository":  "https://github.com/rusqlite/rusqlite",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "libsqlite3-sys-0.41.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "log",
+                         "version":  "0.4.35",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/log",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "log-0.4.35",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "memchr",
+                         "version":  "2.8.4",
+                         "license":  "Unlicense OR MIT",
+                         "repository":  "https://github.com/BurntSushi/memchr",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "memchr-2.8.4",
+                         "files":  [
+                                       "COPYING",
+                                       "LICENSE-MIT",
+                                       "UNLICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "minimal-lexical",
+                         "version":  "0.2.1",
+                         "license":  "MIT/Apache-2.0",
+                         "repository":  "https://github.com/Alexhuszagh/minimal-lexical",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "minimal-lexical-0.2.1",
+                         "files":  [
+                                       "LICENSE.md",
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "miniz_oxide",
+                         "version":  "0.9.1",
+                         "license":  "MIT OR Zlib OR Apache-2.0",
+                         "repository":  "https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "miniz_oxide-0.9.1",
+                         "files":  [
+                                       "LICENSE",
+                                       "LICENSE-APACHE.md",
+                                       "LICENSE-MIT.md",
+                                       "LICENSE-ZLIB.md"
+                                   ]
+                     },
+                     {
+                         "name":  "moxcms",
+                         "version":  "0.8.2",
+                         "license":  "BSD-3-Clause OR Apache-2.0",
+                         "repository":  "https://github.com/awxkee/moxcms.git",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "moxcms-0.8.2",
+                         "files":  [
+                                       "LICENSE.md",
+                                       "LICENSE-APACHE.md"
+                                   ]
+                     },
+                     {
+                         "name":  "nom",
+                         "version":  "7.1.3",
+                         "license":  "MIT",
+                         "repository":  "https://github.com/Geal/nom",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "nom-7.1.3",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "num-traits",
+                         "version":  "0.2.19",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-num/num-traits",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "num-traits-0.2.19",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "once_cell",
+                         "version":  "1.21.4",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/matklad/once_cell",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "once_cell-1.21.4",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "pkg-config",
+                         "version":  "0.3.34",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/pkg-config-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "pkg-config-0.3.34",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "proc-macro2",
+                         "version":  "1.0.107",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/dtolnay/proc-macro2",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "proc-macro2-1.0.107",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "procwatch",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "procwatch-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "pxfm",
+                         "version":  "0.2.2",
+                         "license":  "BSD-3-Clause OR Apache-2.0",
+                         "repository":  "https://github.com/awxkee/pxfm",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "pxfm-0.2.2",
+                         "files":  [
+                                       "LICENSE.md",
+                                       "LICENSE-APACHE.md"
+                                   ]
+                     },
+                     {
+                         "name":  "quote",
+                         "version":  "1.0.47",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/dtolnay/quote",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "quote-1.0.47",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "raw-window-handle",
+                         "version":  "0.6.2",
+                         "license":  "MIT OR Apache-2.0 OR Zlib",
+                         "repository":  "https://github.com/rust-windowing/raw-window-handle",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "raw-window-handle-0.6.2",
+                         "files":  [
+                                       "LICENSE-APACHE.md",
+                                       "LICENSE-MIT.md",
+                                       "LICENSE-ZLIB.md"
+                                   ]
+                     },
+                     {
+                         "name":  "regex",
+                         "version":  "1.13.2",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/regex",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "regex-1.13.2",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "regex-automata",
+                         "version":  "0.4.19",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/regex",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "regex-automata-0.4.19",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "regex-syntax",
+                         "version":  "0.8.12",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/rust-lang/regex",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "regex-syntax-0.8.12",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "rune",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-a11y",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-a11y-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-alloc",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-alloc-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-codecs",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-codecs-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-core",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-core-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-cpu-boot",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-cpu-boot-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-deflate",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-deflate-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-devtools",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-devtools-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-edit",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-edit-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-el",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-el-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-font",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-font-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-gpu",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-gpu-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-host",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-host-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-image",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-image-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-jpeg",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-jpeg-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-json",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-json-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-justify",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-justify-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-layout",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-layout-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-media-av",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-media-av-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-media-surface",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-media-surface-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-motion",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-motion-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-paint",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-paint-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-present",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-present-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-preview",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-preview-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-render-core",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-render-core-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-render-fx",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-render-fx-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-runtime",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-runtime-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-runtime-a11y",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-runtime-a11y-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-runtime-paint",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-runtime-paint-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-shape",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-shape-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-shell",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-shell-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-spell",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-spell-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-staging",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-staging-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-svg",
+                         "version":  "0.0.1",
+                         "license":  "MIT AND BSD-3-Clause",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-svg-0.0.1",
+                         "files":  [
+                                       "LICENSE",
+                                       "LICENSE-BSD-3-CLAUSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-text",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-text-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-text-fonts",
+                         "version":  "0.0.1",
+                         "license":  "MIT AND OFL-1.1",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-text-fonts-0.0.1",
+                         "files":  [
+                                       "fonts/IBMPlexMono-LICENSE.txt",
+                                       "fonts/Inter-LICENSE.txt",
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-text-raster",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-text-raster-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-text-types",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-text-types-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-transfer",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-transfer-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-unicode",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-unicode-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-vector",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-vector-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-webp",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-webp-0.1.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-wgsl",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-wgsl-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-wgsl-gpu",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-wgsl-gpu-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-win32",
+                         "version":  "0.1.0",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-win32-0.1.0",
+                         "files":  [
+                                       "LICENSE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-win-com",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-win-com-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rune-window",
+                         "version":  "0.0.1",
+                         "license":  "MIT",
+                         "repository":  "",
+                         "source":  "git+https://github.com/anomalyco/rune?rev=60cc4d6173295bc40ed772d48fe60587ee4b1669#60cc4d6173295bc40ed772d48fe60587ee4b1669",
+                         "directory":  "rune-window-0.0.1",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rusqlite",
+                         "version":  "0.44.0",
+                         "license":  "MIT",
+                         "repository":  "https://github.com/rusqlite/rusqlite",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "rusqlite-0.44.0",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "rustc-hash",
+                         "version":  "2.1.5",
+                         "license":  "Apache-2.0 OR MIT",
+                         "repository":  "https://github.com/rust-lang/rustc-hash",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "rustc-hash-2.1.5",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "serde",
+                         "version":  "1.0.230",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/serde-rs/serde",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "serde-1.0.230",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "serde_core",
+                         "version":  "1.0.230",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/serde-rs/serde",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "serde_core-1.0.230",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "serde_derive",
+                         "version":  "1.0.230",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/serde-rs/serde",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "serde_derive-1.0.230",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "serde_json",
+                         "version":  "1.0.157",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/serde-rs/json",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "serde_json-1.0.157",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "serde_spanned",
+                         "version":  "1.1.3",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/toml-rs/toml",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "serde_spanned-1.1.3",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "shlex",
+                         "version":  "2.0.1",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/comex/rust-shlex",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "shlex-2.0.1",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "simd-adler32",
+                         "version":  "0.3.10",
+                         "license":  "MIT",
+                         "repository":  "https://github.com/mcountryman/simd-adler32",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "simd-adler32-0.3.10",
+                         "files":  [
+                                       "LICENSE.md"
+                                   ]
+                     },
+                     {
+                         "name":  "skia-bindings",
+                         "version":  "0.159.0",
+                         "license":  "MIT",
+                         "repository":  "https://github.com/rust-skia/rust-skia",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "skia-bindings-0.159.0",
+                         "files":  [
+                                       "LICENSE-rust-skia"
+                                   ]
+                     },
+                     {
+                         "name":  "skia-safe",
+                         "version":  "0.159.0",
+                         "license":  "MIT",
+                         "repository":  "https://github.com/rust-skia/rust-skia",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "skia-safe-0.159.0",
+                         "files":  [
+                                       "LICENSE-rust-skia"
+                                   ]
+                     },
+                     {
+                         "name":  "smallvec",
+                         "version":  "1.16.6",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/smallvec/smallvec",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "smallvec-1.16.6",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "syn",
+                         "version":  "2.0.119",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/dtolnay/syn",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "syn-2.0.119",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "syn",
+                         "version":  "3.0.10",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/dtolnay/syn",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "syn-3.0.10",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "tar",
+                         "version":  "0.4.47",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/composefs/tar-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "tar-0.4.47",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "tempfile",
+                         "version":  "3.27.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/Stebalien/tempfile",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "tempfile-3.27.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "thiserror",
+                         "version":  "2.0.21",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/dtolnay/thiserror",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "thiserror-2.0.21",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "thiserror-impl",
+                         "version":  "2.0.21",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/dtolnay/thiserror",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "thiserror-impl-2.0.21",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "toml",
+                         "version":  "1.2.3+spec-1.1.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/toml-rs/toml",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "toml-1.2.3+spec-1.1.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "toml_datetime",
+                         "version":  "1.1.3+spec-1.1.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/toml-rs/toml",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "toml_datetime-1.1.3+spec-1.1.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "toml_parser",
+                         "version":  "1.1.7+spec-1.1.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/toml-rs/toml",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "toml_parser-1.1.7+spec-1.1.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "toml_writer",
+                         "version":  "1.2.0+spec-1.1.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/toml-rs/toml",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "toml_writer-1.2.0+spec-1.1.0",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "unicode-ident",
+                         "version":  "1.0.27",
+                         "license":  "(MIT OR Apache-2.0) AND Unicode-3.0",
+                         "repository":  "https://github.com/dtolnay/unicode-ident",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "unicode-ident-1.0.27",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT",
+                                       "LICENSE-UNICODE"
+                                   ]
+                     },
+                     {
+                         "name":  "vcpkg",
+                         "version":  "0.2.15",
+                         "license":  "MIT/Apache-2.0",
+                         "repository":  "https://github.com/mcgoo/vcpkg-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "vcpkg-0.2.15",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "windows",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-collections",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-collections-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-core",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-core-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-future",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-future-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-implement",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-implement-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-interface",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-interface-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-link",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-link-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-link",
+                         "version":  "0.2.1",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-link-0.2.1",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-numerics",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-numerics-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-reference",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-reference-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-result",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-result-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-strings",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-strings-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-sys",
+                         "version":  "0.61.2",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-sys-0.61.2",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-threading",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-threading-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "windows-time",
+                         "version":  "0.101.0",
+                         "license":  "MIT OR Apache-2.0",
+                         "repository":  "https://github.com/microsoft/windows-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "windows-time-0.101.0",
+                         "files":  [
+                                       "license-apache-2.0",
+                                       "license-mit"
+                                   ]
+                     },
+                     {
+                         "name":  "winnow",
+                         "version":  "1.0.5",
+                         "license":  "MIT",
+                         "repository":  "https://github.com/winnow-rs/winnow",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "winnow-1.0.5",
+                         "files":  [
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "zlib-rs",
+                         "version":  "0.6.10",
+                         "license":  "Zlib",
+                         "repository":  "https://github.com/trifectatechfoundation/zlib-rs",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "zlib-rs-0.6.10",
+                         "files":  [
+                                       "LICENSE"
+                                   ]
+                     },
+                     {
+                         "name":  "zmij",
+                         "version":  "1.0.23",
+                         "license":  "MIT",
+                         "repository":  "https://github.com/dtolnay/zmij",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "zmij-1.0.23",
+                         "files":  [
+                                       "LICENSE-MIT"
+                                   ]
+                     },
+                     {
+                         "name":  "zune-core",
+                         "version":  "0.5.5",
+                         "license":  "MIT OR Apache-2.0 OR Zlib",
+                         "repository":  "https://github.com/etemesi254/zune-image",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "zune-core-0.5.5",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT",
+                                       "LICENSE-ZLIB"
+                                   ]
+                     },
+                     {
+                         "name":  "zune-jpeg",
+                         "version":  "0.5.17",
+                         "license":  "MIT OR Apache-2.0 OR Zlib",
+                         "repository":  "https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg",
+                         "source":  "registry+https://github.com/rust-lang/crates.io-index",
+                         "directory":  "zune-jpeg-0.5.17",
+                         "files":  [
+                                       "LICENSE-APACHE",
+                                       "LICENSE-MIT",
+                                       "LICENSE-ZLIB"
+                                   ]
+                     }
+                 ]
+}

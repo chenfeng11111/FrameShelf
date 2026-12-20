@@ -112,7 +112,16 @@ try {
         'licenses/ffmpeg/COPYING.LGPLv3',
         'licenses/ffmpeg/LICENSE.md',
         'licenses/rune/LICENSE',
+        'licenses/rune/THIRD_PARTY_NOTICES.md',
+        'licenses/rune/rune-a11y-THIRD_PARTY_NOTICES.md',
+        'licenses/rune/fonts/Inter-LICENSE.txt',
+        'licenses/rune/fonts/IBMPlexMono-LICENSE.txt',
+        'licenses/rust-dependencies/README.md',
+        'licenses/rust-dependencies/manifest.json',
         'licenses/skia/LICENSE',
+        'licenses/skia/LICENSE-rust-skia',
+        'licenses/libmpv-static/README.md',
+        'licenses/libmpv-static/manifest.json',
         'licenses/mediainfo/LICENSE',
         'licenses/rusqlite/LICENSE',
         'licenses/rusqlite/LICENSE-libsqlite3-sys',
@@ -130,6 +139,62 @@ try {
     )
     foreach ($rel in $requiredLicenseFiles) {
         Require-File (Join-Path $RepoRoot $rel) "License file $rel" | Out-Null
+    }
+
+    # Rust dependency license manifest: every crate must have archived texts.
+    $rustManifestPath = Join-Path $RepoRoot 'licenses\rust-dependencies\manifest.json'
+    if (Test-Path -LiteralPath $rustManifestPath -PathType Leaf) {
+        $rustManifest = Get-Content -LiteralPath $rustManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $rustPackages = @($rustManifest.packages)
+        if ([int]$rustManifest.packageCount -le 0 -or $rustPackages.Count -ne [int]$rustManifest.packageCount) {
+            Add-Error 'licenses/rust-dependencies/manifest.json packageCount is inconsistent.'
+        }
+        $missingRustTexts = New-Object System.Collections.Generic.List[string]
+        foreach ($pkg in $rustPackages) {
+            if ([string]::IsNullOrWhiteSpace([string]$pkg.license)) {
+                Add-Error "Rust crate $($pkg.name) $($pkg.version) has no license expression in manifest."
+            }
+            if (@($pkg.files).Count -eq 0) {
+                Add-Error "Rust crate $($pkg.name) $($pkg.version) has no license files in manifest."
+            }
+            foreach ($file in @($pkg.files)) {
+                $rel = "licenses/rust-dependencies/$($pkg.directory)/$file"
+                if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $rel) -PathType Leaf)) {
+                    $missingRustTexts.Add($rel)
+                }
+            }
+        }
+        if ($missingRustTexts.Count -gt 0) {
+            Add-Error "Rust dependency license files are missing ($($missingRustTexts.Count)): $($missingRustTexts[0])"
+        } else {
+            Write-Info "Rust dependency license manifest: $($rustPackages.Count) crate(s) OK"
+        }
+    }
+
+    # libmpv statically linked dependency license manifest.
+    $staticManifestPath = Join-Path $RepoRoot 'licenses\libmpv-static\manifest.json'
+    if (Test-Path -LiteralPath $staticManifestPath -PathType Leaf) {
+        $staticManifest = Get-Content -LiteralPath $staticManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $staticEntries = @($staticManifest.entries)
+        if ([int]$staticManifest.dependencyCount -le 0 -or $staticEntries.Count -ne [int]$staticManifest.dependencyCount) {
+            Add-Error 'licenses/libmpv-static/manifest.json dependencyCount is inconsistent.'
+        }
+        $missingStaticTexts = New-Object System.Collections.Generic.List[string]
+        foreach ($entry in $staticEntries) {
+            if ([string]::IsNullOrWhiteSpace([string]$entry.license)) {
+                Add-Error "libmpv dependency $($entry.name) has no license expression in manifest."
+            }
+            foreach ($rel in @($entry.files)) {
+                if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $rel) -PathType Leaf)) {
+                    $missingStaticTexts.Add([string]$rel)
+                }
+            }
+        }
+        if ($missingStaticTexts.Count -gt 0) {
+            Add-Error "libmpv static dependency license files are missing ($($missingStaticTexts.Count)): $($missingStaticTexts[0])"
+        } else {
+            Write-Info "libmpv static dependency license manifest: $($staticEntries.Count) component(s) OK"
+        }
     }
 
     # -----------------------------------------------------------------------
@@ -203,6 +268,33 @@ try {
         foreach ($rel in $requiredLicenseFiles) {
             $packageRel = $rel
             Require-File (Join-Path $DistDir $packageRel) "Package license file $packageRel" | Out-Null
+        }
+        if (Test-Path -LiteralPath $rustManifestPath -PathType Leaf) {
+            $rustManifestPkg = Get-Content -LiteralPath $rustManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $missingPkg = 0
+            foreach ($pkg in @($rustManifestPkg.packages)) {
+                foreach ($file in @($pkg.files)) {
+                    $rel = "licenses/rust-dependencies/$($pkg.directory)/$file"
+                    if (-not (Test-Path -LiteralPath (Join-Path $DistDir $rel) -PathType Leaf)) {
+                        $missingPkg++
+                    }
+                }
+            }
+            if ($missingPkg -gt 0) { Add-Error "Package is missing $missingPkg Rust dependency license file(s)." }
+            else { Write-Info "Package Rust dependency license files present ($(@($rustManifestPkg.packages).Count) crate(s))" }
+        }
+        if (Test-Path -LiteralPath $staticManifestPath -PathType Leaf) {
+            $staticManifestPkg = Get-Content -LiteralPath $staticManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $missingPkg = 0
+            foreach ($entry in @($staticManifestPkg.entries)) {
+                foreach ($rel in @($entry.files)) {
+                    if (-not (Test-Path -LiteralPath (Join-Path $DistDir $rel) -PathType Leaf)) {
+                        $missingPkg++
+                    }
+                }
+            }
+            if ($missingPkg -gt 0) { Add-Error "Package is missing $missingPkg libmpv static dependency license file(s)." }
+            else { Write-Info "Package libmpv static dependency license files present ($(@($staticManifestPkg.entries).Count) component(s))" }
         }
 
         $mediaInfoDlls = @(Get-ChildItem -LiteralPath $DistDir -Filter '*mediainfo*.dll' -File -ErrorAction SilentlyContinue)

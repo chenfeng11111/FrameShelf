@@ -1,0 +1,1972 @@
+{
+  "generatedBy": "P5-17 license wrap-up",
+  "retrievedAt": "2026-12-20",
+  "dependencyCount": 87,
+  "entries": [
+    {
+      "name": "amf-headers",
+      "sourceUrl": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/amf-headers/LICENSE.txt"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/amf-headers/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/AMF/HEAD/LICENSE.txt",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.txt": "eb297397aaa455b5668ab67d216b83828466152dab123fa92384c6ec16b74170"
+      }
+    },
+    {
+      "name": "angle-headers",
+      "sourceUrl": "https://github.com/google/angle.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/angle-headers/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/angle-headers/LICENSE",
+          "url": "https://raw.githubusercontent.com/google/angle/main/LICENSE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "bf4da21bd20bcfb5b60b7ecc67fa864a79be049e21d6178076887f178dd6c71a"
+      }
+    },
+    {
+      "name": "aom",
+      "sourceUrl": "https://aomedia.googlesource.com/aom",
+      "pinnedVersion": "`main`",
+      "license": "BSD-2-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/aom/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/aom/LICENSE",
+          "url": "https://aomedia.googlesource.com/aom/+/main/LICENSE?format=TEXT",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2"
+      }
+    },
+    {
+      "name": "avisynth-headers",
+      "sourceUrl": "https://github.com/AviSynth/AviSynthPlus.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/avisynth-headers/LICENSE.GPL",
+        "licenses/libmpv-static/avisynth-headers/NOTICE.txt"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/avisynth-headers/LICENSE.GPL",
+          "url": "https://raw.githubusercontent.com/AviSynth/AviSynthPlus/HEAD/avs_core/include/avisynth.h",
+          "ref": "HEAD"
+        },
+        {
+          "file": "licenses/libmpv-static/avisynth-headers/NOTICE.txt",
+          "url": "https://raw.githubusercontent.com/AviSynth/AviSynthPlus/HEAD/avs_core/include/avisynth.h",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.GPL": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+        "NOTICE.txt": "58dcc1c46a91dba156931dc943cb781aca247785157b6d60bf474f149a563549"
+      }
+    },
+    {
+      "name": "brotli",
+      "sourceUrl": "https://github.com/google/brotli.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/brotli/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/brotli/LICENSE",
+          "url": "https://raw.githubusercontent.com/google/brotli/HEAD/LICENSE",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+      }
+    },
+    {
+      "name": "bzip2",
+      "sourceUrl": "https://gitlab.com/bzip2/bzip2.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "bzip2-1.0.6",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/bzip2/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/bzip2/COPYING",
+          "url": "https://gitlab.com/bzip2/bzip2/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+      }
+    },
+    {
+      "name": "c-ares",
+      "sourceUrl": "https://github.com/c-ares/c-ares.git",
+      "pinnedVersion": "`main`",
+      "license": "MIT",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/c-ares/LICENSE.md"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/c-ares/LICENSE.md",
+          "url": "https://raw.githubusercontent.com/c-ares/c-ares/main/LICENSE.md",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.md": "460f5e768fda3752ca2169a95df062578a10fb126bfd65f3b9b1a1bed2f84807"
+      }
+    },
+    {
+      "name": "curl",
+      "sourceUrl": "https://github.com/curl/curl.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "curl",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/curl/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/curl/COPYING",
+          "url": "https://raw.githubusercontent.com/curl/curl/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681"
+      }
+    },
+    {
+      "name": "dav1d",
+      "sourceUrl": "https://code.videolan.org/videolan/dav1d.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "BSD-2-Clause",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/dav1d/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/dav1d/COPYING",
+          "url": "https://code.videolan.org/videolan/dav1d/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5"
+      }
+    },
+    {
+      "name": "davs2",
+      "sourceUrl": "https://github.com/saindriches/davs2.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/davs2/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/davs2/COPYING",
+          "url": "https://raw.githubusercontent.com/saindriches/davs2/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "971f09fd8dedc915472df12845fb7c653563689672fb1a658e28004887ba4a07"
+      }
+    },
+    {
+      "name": "fast_float",
+      "sourceUrl": "https://github.com/fastfloat/fast_float.git",
+      "pinnedVersion": "`main`",
+      "license": "MIT OR Apache-2.0",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/fast_float/LICENSE-MIT",
+        "licenses/libmpv-static/fast_float/LICENSE-APACHE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/fast_float/LICENSE-MIT",
+          "url": "https://raw.githubusercontent.com/fastfloat/fast_float/main/LICENSE-MIT",
+          "ref": "main"
+        },
+        {
+          "file": "licenses/libmpv-static/fast_float/LICENSE-APACHE",
+          "url": "https://raw.githubusercontent.com/fastfloat/fast_float/main/LICENSE-APACHE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE-MIT": "e562f3f974ced7e69dd1db77b820b36bcf8f30377f1aa105723fba449c53c4e6",
+        "LICENSE-APACHE": "097a889aa954d04e088b790b10a4014d6189561d0a6013935a73ce3d4ddaaf06"
+      }
+    },
+    {
+      "name": "ffmpeg",
+      "sourceUrl": "https://github.com/FFmpeg/FFmpeg.git",
+      "pinnedVersion": "commit `a08586ab61540afbf523538f6896af8969a22483`",
+      "license": "GPL-3.0-or-later",
+      "retrievalRef": "a08586ab61540afbf523538f6896af8969a22483",
+      "retrievedAt": "2026-12-20",
+      "provenance": "licenses/ffmpeg/（从 FFmpeg 固定提交源码归档逐字节核对）",
+      "files": [
+        "licenses/libmpv-static/ffmpeg/COPYING.GPLv2",
+        "licenses/libmpv-static/ffmpeg/COPYING.GPLv3",
+        "licenses/libmpv-static/ffmpeg/COPYING.LGPLv2.1",
+        "licenses/libmpv-static/ffmpeg/COPYING.LGPLv3",
+        "licenses/libmpv-static/ffmpeg/LICENSE.md"
+      ],
+      "fileSources": [],
+      "fileSha256": {
+        "COPYING.GPLv2": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+        "COPYING.GPLv3": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+        "COPYING.LGPLv2.1": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+        "COPYING.LGPLv3": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+        "LICENSE.md": "e6dc72d5665a1ebd6dcc841de59278dad4ca77ecc47b03f1064a55c3e9ea8bb8"
+      }
+    },
+    {
+      "name": "fontconfig",
+      "sourceUrl": "https://gitlab.freedesktop.org/fontconfig/fontconfig.git",
+      "pinnedVersion": "`main`",
+      "license": "MIT",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/fontconfig/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/fontconfig/COPYING",
+          "url": "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/raw/main/COPYING",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067"
+      }
+    },
+    {
+      "name": "freetype2",
+      "sourceUrl": "https://github.com/freetype/freetype.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "FTL OR GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/freetype2/LICENSE.TXT"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/freetype2/LICENSE.TXT",
+          "url": "https://raw.githubusercontent.com/freetype/freetype/HEAD/LICENSE.TXT",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.TXT": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b"
+      }
+    },
+    {
+      "name": "fribidi",
+      "sourceUrl": "https://github.com/fribidi/fribidi.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "LGPL-2.1-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/fribidi/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/fribidi/COPYING",
+          "url": "https://raw.githubusercontent.com/fribidi/fribidi/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+      }
+    },
+    {
+      "name": "glad",
+      "sourceUrl": "https://github.com/Dav1dde/glad.git",
+      "pinnedVersion": "`glad2`",
+      "license": "MIT",
+      "retrievalRef": "glad2",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/glad/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/glad/LICENSE",
+          "url": "https://raw.githubusercontent.com/Dav1dde/glad/glad2/LICENSE",
+          "ref": "glad2"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "cbb325cd4ac5bd06717ffa34a322b984f9d285e4c67c8ca1b7380d6ef08c2a77"
+      }
+    },
+    {
+      "name": "glslang",
+      "sourceUrl": "https://github.com/KhronosGroup/glslang.git",
+      "pinnedVersion": "`main`",
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT (per LICENSE.txt)",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/glslang/LICENSE.txt"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/glslang/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glslang/main/LICENSE.txt",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.txt": "17e70c676e1521ff3e4686f04a2053d93a7e28a33be8de7ec37ab0ff72feb677"
+      }
+    },
+    {
+      "name": "graphengine",
+      "sourceUrl": "https://github.com/sekrit-twc/graphengine.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "WTFPL",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/graphengine/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/graphengine/COPYING",
+          "url": "https://raw.githubusercontent.com/sekrit-twc/graphengine/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40"
+      }
+    },
+    {
+      "name": "harfbuzz",
+      "sourceUrl": "https://github.com/harfbuzz/harfbuzz.git",
+      "pinnedVersion": "`main`",
+      "license": "MIT",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/harfbuzz/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/harfbuzz/COPYING",
+          "url": "https://raw.githubusercontent.com/harfbuzz/harfbuzz/main/COPYING",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "4bd8beed1fd1783d8ca8c3bdd2272d26b6edd28b2c5091bfbe41c77af513f540"
+      }
+    },
+    {
+      "name": "highway",
+      "sourceUrl": "https://github.com/google/highway.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/highway/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/highway/LICENSE",
+          "url": "https://raw.githubusercontent.com/google/highway/HEAD/LICENSE",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "99ef2091395536a299fa9adecfd7948b6f7d7a09b9a5fa35763abb05f2da809a"
+      }
+    },
+    {
+      "name": "lame",
+      "sourceUrl": "https://gitlab.com/shinchiro/lame.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "LGPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/lame/COPYING",
+        "licenses/libmpv-static/lame/LICENSE",
+        "licenses/libmpv-static/lame/copyright"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/lame/COPYING",
+          "url": "https://gitlab.com/shinchiro/lame",
+          "ref": "HEAD"
+        },
+        {
+          "file": "licenses/libmpv-static/lame/LICENSE",
+          "url": "https://gitlab.com/shinchiro/lame",
+          "ref": "HEAD"
+        },
+        {
+          "file": "licenses/libmpv-static/lame/copyright",
+          "url": "https://gitlab.com/shinchiro/lame",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd",
+        "LICENSE": "7a40cbd8818c57e5285e83c772a459a996d1662c824a879836b97b473c07cae4",
+        "copyright": "1f27f9f698183275bd615c1140b7bf6e498750e9280597c6eb39790e54ae809b"
+      }
+    },
+    {
+      "name": "lcms2",
+      "sourceUrl": "https://github.com/mm2/Little-CMS.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/lcms2/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/lcms2/LICENSE",
+          "url": "https://raw.githubusercontent.com/mm2/Little-CMS/HEAD/LICENSE",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31"
+      }
+    },
+    {
+      "name": "libarchive",
+      "sourceUrl": "https://github.com/libarchive/libarchive.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "BSD-2-Clause",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libarchive/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libarchive/COPYING",
+          "url": "https://raw.githubusercontent.com/libarchive/libarchive/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "30e556b3959e3985d66efefec5eaac51d4995053caa1d3cffe6eb916f146f229"
+      }
+    },
+    {
+      "name": "libaribcaption",
+      "sourceUrl": "https://github.com/xqq/libaribcaption.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libaribcaption/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libaribcaption/LICENSE",
+          "url": "https://raw.githubusercontent.com/xqq/libaribcaption/HEAD/LICENSE",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "5149f1ce4fe89190d86bfb440456701a3a7406fc2b19ef0d8b57661f62b32c04"
+      }
+    },
+    {
+      "name": "libass",
+      "sourceUrl": "https://github.com/libass/libass.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "ISC",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libass/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libass/COPYING",
+          "url": "https://raw.githubusercontent.com/libass/libass/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c"
+      }
+    },
+    {
+      "name": "libbluray",
+      "sourceUrl": "https://code.videolan.org/videolan/libbluray.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "LGPL-2.1-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libbluray/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libbluray/COPYING",
+          "url": "https://code.videolan.org/videolan/libbluray/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d"
+      }
+    },
+    {
+      "name": "libbs2b",
+      "sourceUrl": "https://github.com/alexmarsev/libbs2b.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libbs2b/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libbs2b/COPYING",
+          "url": "https://raw.githubusercontent.com/alexmarsev/libbs2b/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "dfd5a8d7dc501447bf0d58b0fc9ef85ab9e713963d7dcf459897adefa4c710ca"
+      }
+    },
+    {
+      "name": "libdvdnav",
+      "sourceUrl": "https://code.videolan.org/videolan/libdvdnav.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libdvdnav/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libdvdnav/COPYING",
+          "url": "https://code.videolan.org/videolan/libdvdnav/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+      }
+    },
+    {
+      "name": "libdvdread",
+      "sourceUrl": "https://code.videolan.org/videolan/libdvdread.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libdvdread/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libdvdread/COPYING",
+          "url": "https://code.videolan.org/videolan/libdvdread/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "d6cb0e9e560f51085556949a84af12b79a00f10ab8b66c752537faf7cd665572"
+      }
+    },
+    {
+      "name": "libiconv",
+      "sourceUrl": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz",
+      "pinnedVersion": "归档校验 `SHA256=9A06844846D664D7122161700C10A64480D7C7BCEAD3091925A785B38C91EDAB`",
+      "license": "LGPL-2.1-or-later",
+      "retrievalRef": "1.19.1 (LGPL-2.1+ standard text)",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libiconv/COPYING.LIB"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libiconv/COPYING.LIB",
+          "url": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz",
+          "ref": "1.19.1 (LGPL-2.1+ standard text)"
+        }
+      ],
+      "fileSha256": {
+        "COPYING.LIB": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30"
+      }
+    },
+    {
+      "name": "libjpeg",
+      "sourceUrl": "https://github.com/libjpeg-turbo/libjpeg-turbo.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause AND IJG AND Zlib",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libjpeg/LICENSE.md"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libjpeg/LICENSE.md",
+          "url": "https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/main/LICENSE.md",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.md": "ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579"
+      }
+    },
+    {
+      "name": "libjxl",
+      "sourceUrl": "https://github.com/libjxl/libjxl.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libjxl/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libjxl/LICENSE",
+          "url": "https://raw.githubusercontent.com/libjxl/libjxl/main/LICENSE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "8405932022a556380c2d8c272eff154a923feb197233f348ce5f7334fb0a5ede"
+      }
+    },
+    {
+      "name": "libmodplug",
+      "sourceUrl": "https://github.com/Konstanty/libmodplug.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "Public Domain",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libmodplug/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libmodplug/COPYING",
+          "url": "https://raw.githubusercontent.com/Konstanty/libmodplug/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "49942e7b3b175f549e751feb08b5270ca6f6c5fb7a1be9f9517db275ec32c92e"
+      }
+    },
+    {
+      "name": "libmysofa",
+      "sourceUrl": "https://github.com/hoene/libmysofa.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libmysofa/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libmysofa/LICENSE",
+          "url": "https://raw.githubusercontent.com/hoene/libmysofa/main/LICENSE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "9c8713ccc5d6d93d20c7a1cfcb876e64baf551bfbe67faa4e60d39cda9ffd023"
+      }
+    },
+    {
+      "name": "libopenmpt",
+      "sourceUrl": "https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-0.8.10+release.autotools.tar.gz",
+      "pinnedVersion": "归档校验 `SHA256=976D259288C40CD285771F77D09EFF3D02514511D5677ECFCFB53BE5013317E2`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "master",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libopenmpt/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libopenmpt/LICENSE",
+          "url": "https://raw.githubusercontent.com/OpenMPT/openmpt/master/LICENSE",
+          "ref": "master"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "2c999e99533c10a347916a72e075bacf10fcedeff793bd90d41d812b46161da2"
+      }
+    },
+    {
+      "name": "libplacebo",
+      "sourceUrl": "https://github.com/haasn/libplacebo.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "LGPL-2.1-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libplacebo/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libplacebo/LICENSE",
+          "url": "https://raw.githubusercontent.com/haasn/libplacebo/HEAD/LICENSE",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d"
+      }
+    },
+    {
+      "name": "libpng",
+      "sourceUrl": "https://github.com/glennrp/libpng.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "libpng-2.0",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libpng/LICENSE.md"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libpng/LICENSE.md",
+          "url": "https://raw.githubusercontent.com/glennrp/libpng/HEAD/LICENSE.md",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.md": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+      }
+    },
+    {
+      "name": "libpsl",
+      "sourceUrl": "https://github.com/rockdaboot/libpsl.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libpsl/LICENSE",
+        "licenses/libmpv-static/libpsl/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libpsl/LICENSE",
+          "url": "https://raw.githubusercontent.com/rockdaboot/libpsl/HEAD/LICENSE",
+          "ref": "HEAD"
+        },
+        {
+          "file": "licenses/libmpv-static/libpsl/COPYING",
+          "url": "https://raw.githubusercontent.com/rockdaboot/libpsl/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "e7c9f0d8498d28a360a7e8293ea70fd7bd952955b636938322c13d60a03b5a45",
+        "COPYING": "c693279643b8cd5d248172d9c22cb7cf4ed163a3c98c8a3f69c2717edd3eacb7"
+      }
+    },
+    {
+      "name": "libsamplerate",
+      "sourceUrl": "https://github.com/libsndfile/libsamplerate.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "BSD-2-Clause",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libsamplerate/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libsamplerate/COPYING",
+          "url": "https://raw.githubusercontent.com/libsndfile/libsamplerate/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "2c1f76ce2effdddb425018405d5690c0b1ab4e6976e35296b0a6db65c5e1a55d"
+      }
+    },
+    {
+      "name": "libsdl2",
+      "sourceUrl": "https://github.com/libsdl-org/SDL.git",
+      "pinnedVersion": "`SDL2`",
+      "license": "Zlib",
+      "retrievalRef": "SDL2",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libsdl2/LICENSE.txt"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libsdl2/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/libsdl-org/SDL/SDL2/LICENSE.txt",
+          "ref": "SDL2"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.txt": "1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd"
+      }
+    },
+    {
+      "name": "libsixel",
+      "sourceUrl": "https://github.com/saitoha/libsixel.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libsixel/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libsixel/LICENSE",
+          "url": "https://raw.githubusercontent.com/saitoha/libsixel/HEAD/LICENSE",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "f719f01f57fec5dea2103ce3b2443b0d457bac44dcb8989f08885116bae12d18"
+      }
+    },
+    {
+      "name": "libsoxr",
+      "sourceUrl": "https://gitlab.com/shinchiro/soxr.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "LGPL-2.1-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libsoxr/LICENCE",
+        "licenses/libmpv-static/libsoxr/COPYING.LGPL"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libsoxr/LICENCE",
+          "url": "https://gitlab.com/shinchiro/soxr",
+          "ref": "HEAD"
+        },
+        {
+          "file": "licenses/libmpv-static/libsoxr/COPYING.LGPL",
+          "url": "https://gitlab.com/shinchiro/soxr",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENCE": "dc98676341fdcd29d9f279c9679d6a75288785b174ded8d1b2e316c366166135",
+        "COPYING.LGPL": "f2f118b9029ec1871b953639ecc46651b2fc7b62e295e6cf3ef2ac4c9a058b33"
+      }
+    },
+    {
+      "name": "libsrt",
+      "sourceUrl": "https://github.com/Haivision/srt.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MPL-2.0",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libsrt/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libsrt/LICENSE",
+          "url": "https://raw.githubusercontent.com/Haivision/srt/HEAD/LICENSE",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+      }
+    },
+    {
+      "name": "libssh",
+      "sourceUrl": "https://gitlab.com/libssh/libssh-mirror.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "LGPL-2.1-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libssh/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libssh/COPYING",
+          "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "1656186e951db1c010a8485481fa94587f7e53a26d24976bef97945ad0c4df5a"
+      }
+    },
+    {
+      "name": "libudfread",
+      "sourceUrl": "https://code.videolan.org/videolan/libudfread.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "LGPL-2.1-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libudfread/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libudfread/COPYING",
+          "url": "https://code.videolan.org/videolan/libudfread/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+      }
+    },
+    {
+      "name": "libunibreak",
+      "sourceUrl": "https://github.com/adah1972/libunibreak.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "Zlib",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libunibreak/LICENCE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libunibreak/LICENCE",
+          "url": "https://raw.githubusercontent.com/adah1972/libunibreak/HEAD/LICENCE",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENCE": "0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db"
+      }
+    },
+    {
+      "name": "libva",
+      "sourceUrl": "https://github.com/intel/libva.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libva/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libva/COPYING",
+          "url": "https://raw.githubusercontent.com/intel/libva/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "c86a782ee845b52472dae9b9d79fb915d333628ac0efe49cdce63644814931de"
+      }
+    },
+    {
+      "name": "libvpl",
+      "sourceUrl": "https://github.com/intel/libvpl.git",
+      "pinnedVersion": "`main`",
+      "license": "MIT",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libvpl/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libvpl/LICENSE",
+          "url": "https://raw.githubusercontent.com/intel/libvpl/main/LICENSE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "bf1cfac2e2792b6e1e995ce103d70796aecaf2ec7e4c5fe5474f7acec7b4a677"
+      }
+    },
+    {
+      "name": "libvpx",
+      "sourceUrl": "https://chromium.googlesource.com/webm/libvpx.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libvpx/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libvpx/LICENSE",
+          "url": "https://chromium.googlesource.com/webm/libvpx.git/+/main/LICENSE?format=TEXT",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615"
+      }
+    },
+    {
+      "name": "libwebp",
+      "sourceUrl": "https://chromium.googlesource.com/webm/libwebp.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libwebp/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libwebp/COPYING",
+          "url": "https://chromium.googlesource.com/webm/libwebp.git/+/main/COPYING?format=TEXT",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+      }
+    },
+    {
+      "name": "libxml2",
+      "sourceUrl": "https://github.com/GNOME/libxml2.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libxml2/Copyright"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libxml2/Copyright",
+          "url": "https://raw.githubusercontent.com/GNOME/libxml2/HEAD/Copyright",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "Copyright": "5d4873884a890122a4b9b20ad56ac6f7da1d796a5bfcf04a427970ac96217626"
+      }
+    },
+    {
+      "name": "libzimg",
+      "sourceUrl": "https://github.com/sekrit-twc/zimg.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "WTFPL",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libzimg/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libzimg/COPYING",
+          "url": "https://raw.githubusercontent.com/sekrit-twc/zimg/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40"
+      }
+    },
+    {
+      "name": "libzvbi",
+      "sourceUrl": "https://github.com/zapping-vbi/zvbi.git",
+      "pinnedVersion": "`main`",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/libzvbi/COPYING.md"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/libzvbi/COPYING.md",
+          "url": "https://github.com/zapping-vbi/zvbi",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "COPYING.md": "6d679539253897582d38fcd1eabfa670c01c0ece73d8cd3dc97869fcf723f106"
+      }
+    },
+    {
+      "name": "luajit",
+      "sourceUrl": "https://github.com/openresty/luajit2.git",
+      "pinnedVersion": "`v2.1-agentzh`",
+      "license": "MIT",
+      "retrievalRef": "v2.1-agentzh",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/luajit/COPYRIGHT"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/luajit/COPYRIGHT",
+          "url": "https://raw.githubusercontent.com/openresty/luajit2/v2.1-agentzh/COPYRIGHT",
+          "ref": "v2.1-agentzh"
+        }
+      ],
+      "fileSha256": {
+        "COPYRIGHT": "15477efb3696e3c49979294a2a79f9ef11e83a2414124629f996805a8967a14d"
+      }
+    },
+    {
+      "name": "lzo",
+      "sourceUrl": "https://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz",
+      "pinnedVersion": "归档校验 `SHA1=4924676a9bae5db58ef129dc1cebce3baa3c4b5d`",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "master",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/lzo/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/lzo/COPYING",
+          "url": "https://raw.githubusercontent.com/nemequ/lzo/master/COPYING",
+          "ref": "master"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+      }
+    },
+    {
+      "name": "mpv",
+      "sourceUrl": "https://github.com/mpv-player/mpv.git",
+      "pinnedVersion": "commit `afd386480c27e8556e9fdef503a9ca82ab754d4f`",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "afd386480c27e8556e9fdef503a9ca82ab754d4f",
+      "retrievedAt": "2026-12-20",
+      "provenance": "licenses/mpv/（从 mpv 固定提交源码归档逐字节核对）",
+      "files": [
+        "licenses/libmpv-static/mpv/Copyright",
+        "licenses/libmpv-static/mpv/LICENSE.GPL",
+        "licenses/libmpv-static/mpv/LICENSE.LGPL"
+      ],
+      "fileSources": [],
+      "fileSha256": {
+        "Copyright": "bfe9ee4cceabcb8ecbfadf208d04156f73d801e6a57369a5606bb8341e204a23",
+        "LICENSE.GPL": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+        "LICENSE.LGPL": "72b672113d642cbb8ef5dcc76938db801983c56e50b1400ab930f1a64d6dc8d9"
+      }
+    },
+    {
+      "name": "mujs",
+      "sourceUrl": "https://codeberg.org/ccxvii/mujs.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "ISC",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/mujs/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/mujs/COPYING",
+          "url": "https://codeberg.org/ccxvii/mujs/raw/branch/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "0ca9b4fbfbcab8ac7d32475890d866efc02f4cffb6b6da5c0e9a0615cc3d82fe"
+      }
+    },
+    {
+      "name": "nghttp2",
+      "sourceUrl": "https://github.com/nghttp2/nghttp2.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/nghttp2/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/nghttp2/COPYING",
+          "url": "https://raw.githubusercontent.com/nghttp2/nghttp2/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "6b94f3abc1aabd0c72a7c7d92a77f79dda7c8a0cb3df839a97890b4116a2de2a"
+      }
+    },
+    {
+      "name": "nghttp3",
+      "sourceUrl": "https://github.com/ngtcp2/nghttp3.git",
+      "pinnedVersion": "`main`",
+      "license": "MIT",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/nghttp3/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/nghttp3/COPYING",
+          "url": "https://raw.githubusercontent.com/ngtcp2/nghttp3/main/COPYING",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "58cc3fc8c6d6cb2485ab35eb5918e849b5bf1e56522974e106d7a39a88d61dcd"
+      }
+    },
+    {
+      "name": "ngtcp2",
+      "sourceUrl": "https://github.com/ngtcp2/ngtcp2.git",
+      "pinnedVersion": "`main`",
+      "license": "MIT",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/ngtcp2/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/ngtcp2/COPYING",
+          "url": "https://raw.githubusercontent.com/ngtcp2/ngtcp2/main/COPYING",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "542dd526d2ea23565f0571cc68df6f05ed11248a90ff0f32de19d8ba589db513"
+      }
+    },
+    {
+      "name": "nvcodec-headers",
+      "sourceUrl": "https://github.com/FFmpeg/nv-codec-headers.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MIT",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/nvcodec-headers/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/nvcodec-headers/LICENSE",
+          "url": "https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/HEAD/include/ffnvcodec/dynlink_loader.h",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "6f0d5ad2609c6fda3e0fb07fa286e7b46c2ea7b87ab12d926ab7a82c69ffe09d"
+      }
+    },
+    {
+      "name": "ogg",
+      "sourceUrl": "https://github.com/xiph/ogg.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/ogg/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/ogg/COPYING",
+          "url": "https://raw.githubusercontent.com/xiph/ogg/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814"
+      }
+    },
+    {
+      "name": "openal-soft",
+      "sourceUrl": "https://github.com/kcat/openal-soft.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "LGPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/openal-soft/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/openal-soft/COPYING",
+          "url": "https://raw.githubusercontent.com/kcat/openal-soft/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "d808ce217e5b611854da622b57ec29fe545584c48bc5352fae72a4b6e5074a15"
+      }
+    },
+    {
+      "name": "openssl",
+      "sourceUrl": "https://github.com/openssl/openssl.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "Apache-2.0",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/openssl/LICENSE.txt"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/openssl/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/openssl/openssl/HEAD/LICENSE.txt",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.txt": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
+      }
+    },
+    {
+      "name": "opus",
+      "sourceUrl": "https://github.com/xiph/opus.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/opus/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/opus/COPYING",
+          "url": "https://raw.githubusercontent.com/xiph/opus/main/COPYING",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+      }
+    },
+    {
+      "name": "opus-dnn",
+      "sourceUrl": "https://media.xiph.org/opus/models/opus_data-8a07d57c4fce6fb30f23b3e0d264004e04f1d7b421f5392ef61543d021a439af.tar.gz",
+      "pinnedVersion": "归档校验 `SHA256=8a07d57c4fce6fb30f23b3e0d264004e04f1d7b421f5392ef61543d021a439af`",
+      "license": "BSD-3-Clause (Opus model data)",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/opus-dnn/COPYING",
+        "licenses/libmpv-static/opus-dnn/NOTICE.txt"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/opus-dnn/COPYING",
+          "url": "https://github.com/xiph/opus/blob/main/COPYING",
+          "ref": "main"
+        },
+        {
+          "file": "licenses/libmpv-static/opus-dnn/NOTICE.txt",
+          "url": "https://media.xiph.org/opus/models/opus_data-8a07d57c4fce6fb30f23b3e0d264004e04f1d7b421f5392ef61543d021a439af.tar.gz",
+          "ref": "8a07d57"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+        "NOTICE.txt": "0d12ca6f1c322c10672e02e2147d86b0002dd4ce75a34f211beae793043ee540"
+      }
+    },
+    {
+      "name": "rubberband",
+      "sourceUrl": "https://github.com/breakfastquay/rubberband.git",
+      "pinnedVersion": "`default`",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "default",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/rubberband/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/rubberband/COPYING",
+          "url": "https://raw.githubusercontent.com/breakfastquay/rubberband/default/COPYING",
+          "ref": "default"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "cedd4c1885d75991bf1077cc6e33359103cf04fbc996f20d30ab043d5fc5fcc5"
+      }
+    },
+    {
+      "name": "shaderc",
+      "sourceUrl": "https://github.com/google/shaderc.git",
+      "pinnedVersion": "`main`",
+      "license": "Apache-2.0",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/shaderc/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/shaderc/LICENSE",
+          "url": "https://raw.githubusercontent.com/google/shaderc/main/LICENSE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      }
+    },
+    {
+      "name": "speex",
+      "sourceUrl": "https://github.com/xiph/speex.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/speex/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/speex/COPYING",
+          "url": "https://raw.githubusercontent.com/xiph/speex/main/COPYING",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01"
+      }
+    },
+    {
+      "name": "spirv-cross",
+      "sourceUrl": "https://github.com/KhronosGroup/SPIRV-Cross.git",
+      "pinnedVersion": "`main`",
+      "license": "Apache-2.0",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/spirv-cross/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/spirv-cross/LICENSE",
+          "url": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Cross/main/LICENSE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
+    },
+    {
+      "name": "spirv-headers",
+      "sourceUrl": "https://github.com/KhronosGroup/SPIRV-Headers.git",
+      "pinnedVersion": "`main`",
+      "license": "MIT",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/spirv-headers/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/spirv-headers/LICENSE",
+          "url": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/main/LICENSE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "ea43b1de38a6f90c488800d66dec1ed671e68cda530266bc96951fb5b6307613"
+      }
+    },
+    {
+      "name": "spirv-tools",
+      "sourceUrl": "https://github.com/KhronosGroup/SPIRV-Tools.git",
+      "pinnedVersion": "`main`",
+      "license": "Apache-2.0",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/spirv-tools/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/spirv-tools/LICENSE",
+          "url": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Tools/main/LICENSE",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "7d52847928f607914a1218a7afd40d8d0fe1570dcf094205c276c8aa52d5a816"
+      }
+    },
+    {
+      "name": "subrandr",
+      "sourceUrl": "https://github.com/afishhh/subrandr.git",
+      "pinnedVersion": "`master`",
+      "license": "MPL-2.0",
+      "retrievalRef": "master",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/subrandr/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/subrandr/LICENSE",
+          "url": "https://raw.githubusercontent.com/afishhh/subrandr/master/LICENSE",
+          "ref": "master"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+      }
+    },
+    {
+      "name": "svtav1",
+      "sourceUrl": "https://github.com/AOMediaCodec/SVT-AV1.git",
+      "pinnedVersion": "`main`",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/svtav1/LICENSE.md"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/svtav1/LICENSE.md",
+          "url": "https://raw.githubusercontent.com/AOMediaCodec/SVT-AV1/main/LICENSE.md",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.md": "0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6"
+      }
+    },
+    {
+      "name": "uavs3d",
+      "sourceUrl": "https://github.com/uavs3/uavs3d.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/uavs3d/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/uavs3d/COPYING",
+          "url": "https://raw.githubusercontent.com/uavs3/uavs3d/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "5a8dcb7da222df8a81b6e334000f859248196335e2d28e1db9f3c552827d7cdf"
+      }
+    },
+    {
+      "name": "uchardet",
+      "sourceUrl": "https://gitlab.freedesktop.org/uchardet/uchardet.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "MPL-1.1",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/uchardet/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/uchardet/COPYING",
+          "url": "https://gitlab.freedesktop.org/uchardet/uchardet/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "107a29ccdd2d778aa2df5462f85dddfa099059abd22e064e07ec2cc9bafc37cd"
+      }
+    },
+    {
+      "name": "vapoursynth",
+      "sourceUrl": "https://github.com/vapoursynth/vapoursynth.git",
+      "pinnedVersion": "`master`",
+      "license": "LGPL-2.1-or-later",
+      "retrievalRef": "master",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/vapoursynth/COPYING.LESSER"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/vapoursynth/COPYING.LESSER",
+          "url": "https://raw.githubusercontent.com/vapoursynth/vapoursynth/master/COPYING.LESSER",
+          "ref": "master"
+        }
+      ],
+      "fileSha256": {
+        "COPYING.LESSER": "b634ab5640e258563c536e658cad87080553df6f34f62269a21d554844e58bfe"
+      }
+    },
+    {
+      "name": "vorbis",
+      "sourceUrl": "https://github.com/xiph/vorbis.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "BSD-3-Clause",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/vorbis/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/vorbis/COPYING",
+          "url": "https://raw.githubusercontent.com/xiph/vorbis/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a"
+      }
+    },
+    {
+      "name": "vulkan",
+      "sourceUrl": "https://github.com/KhronosGroup/Vulkan-Loader.git",
+      "pinnedVersion": "`main`",
+      "license": "Apache-2.0",
+      "retrievalRef": "main",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/vulkan/LICENSE.txt"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/vulkan/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/main/LICENSE.txt",
+          "ref": "main"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.txt": "43c0a37e6a0fa7ff3c843b3ec5a4fac84b712558ddac103fbd4c1649662a9ece"
+      }
+    },
+    {
+      "name": "x264",
+      "sourceUrl": "https://code.videolan.org/videolan/x264.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/x264/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/x264/COPYING",
+          "url": "https://code.videolan.org/videolan/x264/-/raw/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+      }
+    },
+    {
+      "name": "x265",
+      "sourceUrl": "https://github.com/Multicorewareinc/x265.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/x265/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/x265/COPYING",
+          "url": "https://raw.githubusercontent.com/Multicorewareinc/x265/HEAD/COPYING",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49"
+      }
+    },
+    {
+      "name": "x265-10bit-lib",
+      "sourceUrl": "（同上一项的源码，构建变体）",
+      "pinnedVersion": "—",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "同 x265 源码（构建变体），许可证文本取自 x265 上游",
+      "files": [
+        "licenses/libmpv-static/x265-10bit-lib/COPYING"
+      ],
+      "fileSources": [],
+      "fileSha256": {
+        "COPYING": "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49"
+      }
+    },
+    {
+      "name": "x265-8+10bit",
+      "sourceUrl": "（同上一项的源码，构建变体）",
+      "pinnedVersion": "—",
+      "license": "GPL-2.0-or-later",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "同 x265 源码（构建变体），许可证文本取自 x265 上游",
+      "files": [
+        "licenses/libmpv-static/x265-8+10bit/COPYING"
+      ],
+      "fileSources": [],
+      "fileSha256": {
+        "COPYING": "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49"
+      }
+    },
+    {
+      "name": "xxhash",
+      "sourceUrl": "https://github.com/Cyan4973/xxHash.git",
+      "pinnedVersion": "`dev`",
+      "license": "BSD-2-Clause",
+      "retrievalRef": "dev",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/xxhash/LICENSE"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/xxhash/LICENSE",
+          "url": "https://raw.githubusercontent.com/Cyan4973/xxHash/dev/LICENSE",
+          "ref": "dev"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
+      }
+    },
+    {
+      "name": "xz",
+      "sourceUrl": "https://github.com/tukaani-project/xz.git",
+      "pinnedVersion": "未固定（默认分支，构建时 HEAD）",
+      "license": "0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later (per-file; see COPYING)",
+      "retrievalRef": "HEAD",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/xz/COPYING",
+        "licenses/libmpv-static/xz/COPYING.GPLv2"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/xz/COPYING",
+          "url": "https://raw.githubusercontent.com/tukaani-project/xz/HEAD/COPYING",
+          "ref": "HEAD"
+        },
+        {
+          "file": "licenses/libmpv-static/xz/COPYING.GPLv2",
+          "url": "https://raw.githubusercontent.com/tukaani-project/xz/HEAD/COPYING.GPLv2",
+          "ref": "HEAD"
+        }
+      ],
+      "fileSha256": {
+        "COPYING": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8",
+        "COPYING.GPLv2": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+      }
+    },
+    {
+      "name": "zlib",
+      "sourceUrl": "https://github.com/zlib-ng/zlib-ng.git",
+      "pinnedVersion": "`develop`",
+      "license": "Zlib",
+      "retrievalRef": "develop",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/zlib/LICENSE.md"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/zlib/LICENSE.md",
+          "url": "https://raw.githubusercontent.com/zlib-ng/zlib-ng/develop/LICENSE.md",
+          "ref": "develop"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE.md": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee"
+      }
+    },
+    {
+      "name": "zstd",
+      "sourceUrl": "https://github.com/meta/zstd.git",
+      "pinnedVersion": "`dev`",
+      "license": "BSD-3-Clause OR GPL-2.0-only",
+      "retrievalRef": "dev",
+      "retrievedAt": "2026-12-20",
+      "provenance": "上游仓库许可证文件（抓取日期 2026-12-20）",
+      "files": [
+        "licenses/libmpv-static/zstd/LICENSE",
+        "licenses/libmpv-static/zstd/COPYING"
+      ],
+      "fileSources": [
+        {
+          "file": "licenses/libmpv-static/zstd/LICENSE",
+          "url": "https://raw.githubusercontent.com/meta/zstd/dev/LICENSE",
+          "ref": "dev"
+        },
+        {
+          "file": "licenses/libmpv-static/zstd/COPYING",
+          "url": "https://raw.githubusercontent.com/meta/zstd/dev/COPYING",
+          "ref": "dev"
+        }
+      ],
+      "fileSha256": {
+        "LICENSE": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+        "COPYING": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+      }
+    }
+  ]
+}
