@@ -13,7 +13,7 @@
 
 ### 0.1 验收总门禁（对应 PLAN §1.3）
 
-1. **数据兼容**：新版本能打开旧版本创建的资源库；旧版本能打开新版本创建的资源库（同一份夹具双向通过）→ 见 P5-04、P5-06。
+1. **数据兼容（单向、最简单兼容）**：尝试读取旧版本创建的资源库；读取成功则使用，读取失败则提示用户并丢弃旧数据，按新版格式创建新数据；不要求旧版本能打开新版本创建或修改后的资源库 → 见 P5-04、P5-06。
 2. **配置兼容**：直接读取旧版 `settings.json`，字段语义与默认值一致 → 见 P1-36～P1-42、P5-05。
 3. **功能对等**：`legacy/wpf/README.md` 功能清单逐项回归通过；原 546 个测试中可迁移部分全部迁移并通过；关键界面交互用 Rune headless 测试 + 人工清单双重验证 → 见 Phase 1–4 及 P5-01、P5-09、P5-10。
 4. **性能不回退**：打开大资源库、滚动缩略图、切筛选/排序、查重扫描期间界面不卡顿；机械硬盘 IO 串行化原则保持 → 见 P4-18～P4-20、P5-12。
@@ -98,7 +98,7 @@
 - [ ] P1-44 **打开资源库与校验**：无 `.frameshelf/library.json` 判为非资源库并报“该文件夹不是资源库”；manifest JSON 异常/null 报“资源库标识文件已损坏”；`formatVersion > 1` 与 `< 1` 分别报对应错误（只接受 1）；name 空白回退根文件夹名；初始化存储并执行迁移 — 来源：ARCH §3.3、PLAN §1.3 门禁 1；验证：集成测试；旧实现：`Services/LibraryService.cs:19-39,93-144`
 - [ ] P1-45 **`--library` 启动参数解析**：支持 `--library <path>` 与 `--library=<path>`（不区分大小写）；无该参数时打开最近资源库；两者都没有进入空状态；打开失败不抛异常而通过状态栏/提示报告 — 来源：README「快速开始」、ARCH §3.3、PLAN Phase 3；验证：Rust 单元测试 + Rune headless 测试；旧实现：`ViewModels/MainViewModel.cs:189-218,1752-1760`
 - [ ] P1-46 **文件夹扫描器**（`FolderScanner`）：按白名单枚举文件/文件夹（递归与非递归），跳过 `.frameshelf`，为导入提供候选（含大小、修改时间、kind） — 来源：ARCH §3.4/§5.1；验证：集成测试；旧实现：`Services/FolderScanner.cs`、`Models/ImportModels.cs`、`Models/MediaItem.cs`
-- [ ] P1-47 **Phase 1 测试迁移与夹具兼容**：迁移原规则/存储/设置/资源库测试（预计 ~180–220 个）；新增旧库夹具（`tests/fixtures/legacy-library` 生成后）完整读取且字段一致的测试；双向兼容测试骨架就绪 — 来源：PLAN Phase 1；验证：Rust 单元测试 + 集成测试；旧实现：`Tests/` 中 `*RulesTests.cs`、`SqliteLibraryStoreTests.cs`、`SqliteLibraryStoreDurationQueryTests.cs`、`AppSettingsServiceTests.cs`、`LibraryServiceTests.cs`、`MediaMarkerStoreTests.cs`、`MediaFormatsTests.cs`、`ColumnRatiosTests.cs`、`BrowseZoomTests.cs`、`PlaybackRateTests.cs`、`RatingNoteRulesTests.cs`、`RevealRulesTests.cs`、`TagGroupRulesTests.cs`、`WindowSizeRulesTests.cs`、`MetadataIndexRulesTests.cs`、`ThumbnailFingerprintTests.cs`
+- [ ] P1-47 **Phase 1 测试迁移与夹具兼容**：迁移原规则/存储/设置/资源库测试（预计 ~180–220 个）；新增旧库夹具（`tests/fixtures/legacy-library` 生成后）完整读取且字段一致的测试；旧版→新版读取兼容测试骨架就绪 — 来源：PLAN Phase 1；验证：Rust 单元测试 + 集成测试；旧实现：`Tests/` 中 `*RulesTests.cs`、`SqliteLibraryStoreTests.cs`、`SqliteLibraryStoreDurationQueryTests.cs`、`AppSettingsServiceTests.cs`、`LibraryServiceTests.cs`、`MediaMarkerStoreTests.cs`、`MediaFormatsTests.cs`、`ColumnRatiosTests.cs`、`BrowseZoomTests.cs`、`PlaybackRateTests.cs`、`RatingNoteRulesTests.cs`、`RevealRulesTests.cs`、`TagGroupRulesTests.cs`、`WindowSizeRulesTests.cs`、`MetadataIndexRulesTests.cs`、`ThumbnailFingerprintTests.cs`
 
 ---
 
@@ -140,7 +140,7 @@
 - [ ] P2-24 **串行化、in-flight 合并与播放占用延后**：整个缩略图服务同一时刻只生成一张（含 ffmpeg）；同一记录并发请求共享一个任务、完成后移除；目标媒体正在预览播放时等待 `WaitWhilePlayingAsync`，取得锁后若又开始播放则释放锁重等；暂停不释放占用，只有停止/结束/出错/切换才放行 — 来源：README「机械硬盘友好的读取调度」、ARCH §5.2/§5.4、PLAN §2.4；验证：集成测试；旧实现：`Services/ThumbnailService.cs:34-37,111-182`、`Services/MediaPlaybackCoordinator.cs`（参照 `Tests/ThumbnailServiceTests.cs`）
 - [ ] P2-25 **缓存上限与 LRU 清理**：上限取 `thumbnailCacheLimitBytes`（每库独立；≤0 不清理；默认 1 GiB）；打开资源库时后台检查、命中时后台检查、生成新缩略图后检查；仅统计顶层 `.jpg`；超限按 `LastAccessUtc` 升序（同时间按路径 Ordinal）删到 ≤ 上限×0.9；访问时间写文件、距上次 ≥1 分钟才写；删除失败保留；内存跟踪目录大小避免每次枚举 — 来源：README「缩略图网格」、ARCH §5.2；验证：集成测试；旧实现：`Services/ThumbnailCache.cs`、`Services/ThumbnailService.cs:102-108,230,273-300`、`ViewModels/MainViewModel.cs:1378-1379`（参照 `Tests/ThumbnailCacheTests.cs`、`Tests/ThumbnailServiceTests.cs`）
 - [ ] P2-26 **UI 加载侧缓存与取消**（旧版 `ThumbnailLoader` 语义）：约 4 路并发、按可见性取消、约 300 张解码图 LRU；缺失/失败不重复请求；查询在后台线程；只对可见卡片请求缩略图 — 来源：ARCH §5.2、PLAN §2.3；验证：Rust 单元测试 + Rune headless 测试；旧实现：`Helpers/ThumbnailLoader.cs`、`ViewModels/BrowseViewModel.cs:808,1150`
-- [ ] P2-27 **缩略图删除与旧缓存复用**：删除文件夹时删除被删媒体 id 对应的 `<id>.jpg`（失败忽略）；单条/批量移出不主动删缓存；新实现能直接复用旧版生成的缩略图文件（按命名与 mtime 判定）；旧版也能读取新实现生成的 `<id>.jpg` — 来源：PLAN §1.3 门禁 1、§2.4；验证：集成测试；旧实现：`Services/LibraryOrganizer.cs:664-665,762-779`、`Services/ThumbnailService.cs:361-364`
+- [ ] P2-27 **缩略图删除与旧缓存复用**：删除文件夹时删除被删媒体 id 对应的 `<id>.jpg`（失败忽略）；单条/批量移出不主动删缓存；新实现能直接复用旧版生成的缩略图文件（按命名与 mtime 判定） — 来源：PLAN §1.3 门禁 1、§2.4；验证：集成测试；旧实现：`Services/LibraryOrganizer.cs:664-665,762-779`、`Services/ThumbnailService.cs:361-364`
 
 ### 2.4 元数据与时长索引（`MediaInfoMetadataService` / `MetadataIndexer` / `VideoDurationReader`）
 
@@ -364,11 +364,11 @@
 
 ### 5.2 兼容性验证
 
-- [ ] P5-04 **旧版夹具双向验证**：用旧版 WPF 生成 `tests/fixtures/legacy-library`（内容按 `tests/fixtures/README.md` §1），新版打开读取全部字段（schema/版本、媒体路径与文件夹、标签分组、评分、标记、元数据、文件夹顺序、缩略图复用）；新版在临时副本上修改/新增/删除后，旧版 WPF 仍能打开并正确读取（不报错、旧功能不丢数据）；夹具本体不被测试改写 — 来源：PLAN §1.3 门禁 1、Phase 5、§6；验证：集成测试 + 人工回归；旧实现：`Services/LibraryService.cs`、`Services/SqliteLibraryStore.cs`；夹具：`tests/fixtures/legacy-library/`
-- [ ] P5-05 **旧版 settings.json 直接读取**：读取 `tests/fixtures/legacy-settings.json` 断言字段/默认值/换算/清空旧字段/保存不回写；另用内联用例覆盖损坏文件→`.bad`、未知字段忽略、越界清洗、缺失字段回默认、非可空字段类型错误走损坏路径；新实现保存的 settings.json 可被旧版读取 — 来源：PLAN §1.3 门禁 2、Phase 5；验证：Rust 单元测试 + 集成测试；旧实现：`Services/AppSettingsService.cs`；夹具：`tests/fixtures/legacy-settings.json`
-- [ ] P5-06 **缩略图缓存复用**：旧夹具 `.frameshelf/thumbnails/<id>.jpg` 被新实现识别为新鲜并直接显示（不重复生成）；新实现生成的缩略图命名 `<id>.jpg`、JPEG、≤480 框、原子替换，旧版能直接使用；上限/LRU 行为与旧版一致 — 来源：PLAN §1.3 门禁 1、Phase 5、§2.4；验证：集成测试 + 人工回归；旧实现：`Services/ThumbnailService.cs`、`Services/ThumbnailCache.cs`
-- [ ] P5-07 **旧库自动补齐迁移**：构造/使用缺少 `tag_groups`、`tags.group_id`、`media_markers`、`folder_order` 的旧库，打开后自动补齐且 `schema_version` 仍为 1，旧版仍可打开带分组/标记/手动顺序的新库（旧版忽略未知列/表） — 来源：ARCH §6、README「数据存储」；验证：集成测试；旧实现：`Services/SqliteLibraryStore.cs:160-234`
-- [ ] P5-08 **版本错误与损坏数据保护**：`formatVersion > 1` / `schema_version > 1` 明确报“由更新版本创建，无法打开”；`< 1` 或非整数报“格式版本不受支持”；损坏 `library.json` 报“资源库标识文件已损坏”；拒绝时不修改库文件/不崩溃 — 来源：PLAN §1.3 门禁 1；验证：集成测试；旧实现：`Services/LibraryService.cs:109-132`、`Services/SqliteLibraryStore.cs:180-193`
+- [x] P5-04 **旧版夹具读取验证（最简单兼容）**：用旧版 WPF 生成 `tests/fixtures/legacy-library`（内容按 `tests/fixtures/README.md` §1），新版尝试读取全部字段（schema/版本、媒体路径与文件夹、标签分组、评分、标记、元数据、文件夹顺序、缩略图复用）；读取失败（损坏/不支持的旧格式）时提示用户并丢弃旧数据（`.frameshelf` 改名 `.frameshelf.discarded`），随后按新版格式创建资源库并可正常打开；夹具本体不被测试改写 — 来源：PLAN §1.3 门禁 1、Phase 5、§6；验证：集成测试；旧实现：`Services/LibraryService.cs`、`Services/SqliteLibraryStore.cs`；夹具：`tests/fixtures/legacy-library/`
+- [x] P5-05 **旧版 settings.json 直接读取**：读取 `tests/fixtures/legacy-settings.json` 断言字段/默认值/换算/清空旧字段/保存不回写；读取失败（损坏/类型错误）时提示用户、旧文件改名 `.bad` 并改用新版默认设置 — 来源：PLAN §1.3 门禁 2、Phase 5；验证：Rust 单元测试 + 集成测试；旧实现：`Services/AppSettingsService.cs`；夹具：`tests/fixtures/legacy-settings.json`
+- [x] P5-06 **缩略图缓存复用**：旧夹具 `.frameshelf/thumbnails/<id>.jpg` 尝试直接复用（新鲜时直接显示，不重复生成）；新实现生成的缩略图命名 `<id>.jpg`、JPEG、≤480 框、原子替换；上限/LRU 行为与旧版一致 — 来源：PLAN §1.3 门禁 1、Phase 5、§2.4；验证：集成测试 + 人工回归；旧实现：`Services/ThumbnailService.cs`、`Services/ThumbnailCache.cs`
+- [x] P5-07 **旧库读取/自动补齐迁移**：具备幂等补表/补列能力以读取缺少 `tag_groups`、`tags.group_id`、`media_markers`、`folder_order` 的旧库；读取失败则提示并丢弃旧数据后按新版重建，`schema_version` 保持为 1 — 来源：ARCH §6、README「数据存储」；验证：集成测试；旧实现：`Services/SqliteLibraryStore.cs:160-234`
+- [x] P5-08 **版本错误与损坏数据保护**：`formatVersion > 1` / `schema_version > 1` 明确报“由更新版本创建，无法打开”；`< 1` 或非整数报“格式版本不受支持”；损坏 `library.json` 报“资源库标识文件已损坏”；拒绝时不修改库文件/不崩溃 — 来源：PLAN §1.3 门禁 1；验证：集成测试；旧实现：`Services/LibraryService.cs:109-132`、`Services/SqliteLibraryStore.cs:180-193`
 
 ### 5.3 UI 自动化与人工回归
 

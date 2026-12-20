@@ -232,14 +232,28 @@ impl LibraryFactory for AppLibraryFactory {
         root_path: &str,
         name: Option<&str>,
         settings: &AppSettings,
-    ) -> Result<Arc<LibraryServices>, String> {
-        let library = match name {
-            Some(name) => frameshelf_core::services::library::create(root_path, name),
-            None => frameshelf_core::services::library::open(root_path),
-        }
-        .map_err(|error| error.to_string())?;
-        let store = frameshelf_core::services::library::open_store(&library)
-            .map_err(|error| error.to_string())?;
+    ) -> Result<frameshelf_ui::services::OpenLibraryOutcome, String> {
+        let (library, store, notice): (
+            frameshelf_core::models::Library,
+            Arc<dyn frameshelf_core::traits::LibraryBackend>,
+            Option<String>,
+        ) = match name {
+            Some(name) => {
+                let library = frameshelf_core::services::library::create(root_path, name)
+                    .map_err(|error| error.to_string())?;
+                let store = frameshelf_core::services::library::open_store(&library)
+                    .map_err(|error| error.to_string())?;
+                (library, store, None)
+            }
+            None => {
+                let opened = frameshelf_core::services::library::open_or_recreate(root_path)
+                    .map_err(|error| error.to_string())?;
+                let notice = opened.read_failure.map(|reason| {
+                    format!("读取旧版数据失败：{reason}\n已丢弃旧数据，并基于新版重新创建资源库。")
+                });
+                (opened.library, opened.store, notice)
+            }
+        };
         let playback = Arc::new(MediaPlaybackCoordinator::new());
         let shell = Arc::new(ShellThumbnailGenerator::new());
         let video = Arc::new(FfmpegThumbnailGenerator::new());
@@ -262,18 +276,21 @@ impl LibraryFactory for AppLibraryFactory {
             Arc::new(SkiaThumbnailFingerprinter::new());
         let recycle_bin: Arc<dyn frameshelf_core::traits::RecycleBin> =
             Arc::new(WindowsRecycleBin::new());
-        Ok(Arc::new(LibraryServices {
-            library,
-            backend: store,
-            thumbnails: Some(thumbnails),
-            metadata_reader,
-            fingerprinter: Some(fingerprinter),
-            recycle_bin: Some(recycle_bin),
-            thumbnail_loader: Some(Arc::new(AppThumbnailLoader)),
-            image_loader: Some(Arc::new(AppImageLoader)),
-            playback,
-            name_comparer: Arc::new(WindowsNameComparer),
-        }))
+        Ok(frameshelf_ui::services::OpenLibraryOutcome {
+            services: Arc::new(LibraryServices {
+                library,
+                backend: store,
+                thumbnails: Some(thumbnails),
+                metadata_reader,
+                fingerprinter: Some(fingerprinter),
+                recycle_bin: Some(recycle_bin),
+                thumbnail_loader: Some(Arc::new(AppThumbnailLoader)),
+                image_loader: Some(Arc::new(AppImageLoader)),
+                playback,
+                name_comparer: Arc::new(WindowsNameComparer),
+            }),
+            notice,
+        })
     }
 }
 
@@ -322,10 +339,10 @@ fn main() {
     let settings_service = AppSettingsService::default_path()
         .and_then(|path| AppSettingsService::new(path).ok())
         .map(Arc::new);
-    let settings = settings_service
+    let (settings, settings_notice) = settings_service
         .as_ref()
-        .map(|service| service.load())
-        .unwrap_or_default();
+        .map(|service| service.load_with_notice())
+        .unwrap_or_else(|| (AppSettings::default(), None));
 
     let mpv_api = MpvApi::load_default().map(Arc::new);
     if let Err(error) = &mpv_api {
@@ -342,6 +359,9 @@ fn main() {
         })),
     };
     let mut state = AppState::new(settings.clone(), services);
+    if let Some(notice) = settings_notice {
+        state.show_info("旧版设置读取失败", notice);
+    }
 
     // Startup library: --library takes precedence over the recent list.
     let startup_library = parse_library_arg(&args).or_else(|| {

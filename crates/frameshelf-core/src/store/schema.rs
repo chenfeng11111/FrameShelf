@@ -72,7 +72,7 @@ CREATE INDEX IF NOT EXISTS ix_media_markers_media ON media_markers(media_id, pos
 
 /// 初始化数据库：建表/建索引、幂等补列、校验或写入 `schema_version`。
 ///
-/// 迁移不提升 `schema_version`（保持为 `'1'`），旧版程序仍可打开新库。
+/// 迁移不提升 `schema_version`（保持为 `'1'`），以幂等补表/补列方式兼容读取旧库。
 pub(crate) fn initialize(connection: &mut Connection) -> Result<()> {
     connection.execute_batch(CREATE_SCHEMA_SQL)?;
     ensure_tag_group_column(connection)?;

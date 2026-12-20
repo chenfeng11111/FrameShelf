@@ -121,11 +121,21 @@ impl AppSettingsService {
     /// 读取失败、JSON 损坏或字段类型非法时，把原文件改名为 `<文件名>.bad`（覆盖已有
     /// `.bad`，改名失败也忽略）并返回默认值。未知 JSON 字段被忽略，缺失字段使用默认值。
     pub fn load(&self) -> AppSettings {
+        self.load_with_notice().0
+    }
+
+    /// 与 [`load`](Self::load) 相同，但在读取失败并丢弃损坏/不兼容的旧设置时返回提示文本。
+    pub fn load_with_notice(&self) -> (AppSettings, Option<String>) {
         match self.read_settings() {
-            Ok(settings) => settings,
-            Err(_) => {
+            Ok(settings) => (settings, None),
+            Err(error) => {
                 self.move_to_bad_file();
-                AppSettings::default()
+                (
+                    AppSettings::default(),
+                    Some(format!(
+                        "旧版设置读取失败（{error}），已丢弃旧设置并使用新版默认设置。"
+                    )),
+                )
             }
         }
     }
@@ -743,6 +753,28 @@ mod tests {
             std::fs::read_to_string(bad_path_for(&path)).unwrap(),
             "{ definitely not json"
         );
+    }
+
+    #[test]
+    fn load_with_notice_reports_discarded_corrupt_settings() {
+        let workspace = tempdir().unwrap();
+        let path = workspace.path().join("settings.json");
+        write_file(&path, "{ definitely not json");
+
+        let (loaded, notice) = service_at(&path).load_with_notice();
+
+        assert_eq!(loaded, AppSettings::default());
+        let notice = notice.expect("应返回读取失败提示");
+        assert!(
+            notice.contains("已丢弃旧设置并使用新版默认设置"),
+            "notice={notice}"
+        );
+        assert!(!path.exists());
+        assert!(bad_path_for(&path).exists());
+
+        let clean_path = workspace.path().join("clean.json");
+        let (_, notice) = service_at(&clean_path).load_with_notice();
+        assert!(notice.is_none());
     }
 
     #[test]

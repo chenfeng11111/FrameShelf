@@ -50,6 +50,11 @@ impl LibraryService {
         open(root_path)
     }
 
+    /// 尝试读取资源库；读取失败时丢弃旧数据并按新版格式重新创建。
+    pub fn open_or_recreate(&self, root_path: &str) -> Result<OpenedLibrary> {
+        open_or_recreate(root_path)
+    }
+
     /// 打开资源库数据库，并应用待执行的迁移。
     pub fn open_store(&self, library: &Library) -> Result<Arc<SqliteLibraryStore>> {
         open_store(library)
@@ -164,6 +169,18 @@ pub fn open(root_path: &str) -> Result<Library> {
     Ok(library)
 }
 
+/// 打开资源库并初始化存储的结果（支持旧版数据读取失败后重建）。
+///
+/// 兼容策略：仅做最简单的尝试读取；读取失败（除“由更新版本创建”外）时
+/// 提示原因、丢弃旧 `.frameshelf` 数据并按当前新版格式重新创建资源库。
+#[derive(Debug)]
+pub struct OpenedLibrary {
+    pub library: Library,
+    pub store: Arc<SqliteLibraryStore>,
+    /// 若旧数据读取失败并被丢弃后重建，这里保存失败原因；正常打开为 `None`。
+    pub read_failure: Option<String>,
+}
+
 /// 打开资源库数据库并应用待执行的迁移，返回可跨线程共享的存储。
 ///
 /// 上层只依赖抽象后端时，可以把返回的 [`Arc<SqliteLibraryStore>`] 直接强制转换为
@@ -177,6 +194,75 @@ pub fn open_store(library: &Library) -> Result<Arc<SqliteLibraryStore>> {
     let store = SqliteLibraryStore::open_library(library)?;
     store.initialize()?;
     Ok(Arc::new(store))
+}
+
+/// 尝试读取资源库；若数据读取失败，则丢弃旧数据并按新版格式重新创建。
+///
+/// - 文件夹不是资源库（没有 `.frameshelf/library.json`）时返回 [`Error::NotFound`]，不会重建；
+/// - 清单或数据库读取失败（损坏、旧格式不受支持等）时，把原 `.frameshelf` 目录改名为
+///   `.frameshelf.discarded`（覆盖已有）作为丢弃，再调用 [`create`] 生成新版资源库；
+/// - 由更新版本创建的资源库返回原错误，不丢弃数据。
+pub fn open_or_recreate(root_path: &str) -> Result<OpenedLibrary> {
+    if root_path.trim().is_empty() {
+        return Err(Error::Invalid(EMPTY_ROOT_MESSAGE.to_string()));
+    }
+
+    let full_root_path = Library::new(root_path, String::new())
+        .root_path()
+        .to_string();
+
+    let opened = open(&full_root_path).and_then(|library| {
+        let store = open_store(&library)?;
+        Ok((library, store))
+    });
+
+    match opened {
+        Ok((library, store)) => Ok(OpenedLibrary {
+            library,
+            store,
+            read_failure: None,
+        }),
+        Err(error) if is_newer_version_error(&error) => Err(error),
+        Err(error) if matches!(error, Error::NotFound(_)) => Err(error),
+        Err(error) => {
+            let reason = error.to_string();
+            discard_data_directory(&full_root_path)?;
+            let library = create(&full_root_path, "")?;
+            let store = open_store(&library)?;
+            Ok(OpenedLibrary {
+                library,
+                store,
+                read_failure: Some(reason),
+            })
+        }
+    }
+}
+
+fn is_newer_version_error(error: &Error) -> bool {
+    match error {
+        Error::Invalid(message) | Error::Unsupported(message) => message.contains("更新版本"),
+        _ => false,
+    }
+}
+
+/// 把旧数据目录移走（丢弃），确保随后可创建新版资源库；改名失败时退回删除。
+fn discard_data_directory(root_path: &str) -> Result<()> {
+    let root = Path::new(root_path);
+    let Some(data_directory) = find_child_ignore_case(root, Library::DATA_DIRECTORY_NAME) else {
+        return Ok(());
+    };
+
+    let mut discarded = root.to_path_buf();
+    discarded.push(format!("{}.discarded", Library::DATA_DIRECTORY_NAME));
+    if discarded.exists() {
+        fs::remove_dir_all(&discarded)?;
+    }
+
+    if fs::rename(&data_directory, &discarded).is_err() {
+        fs::remove_dir_all(&data_directory)?;
+    }
+
+    Ok(())
 }
 
 /// 解析创建时使用的名称：去首尾空白；空则回退为根文件夹名；再空则使用完整根路径。
@@ -638,6 +724,114 @@ mod tests {
         let store = service.open_store(&library).unwrap();
         assert_eq!(store.library(), &library);
         assert!(service.open_store(&library).is_ok());
+    }
+
+    #[test]
+    fn open_or_recreate_reads_compatible_library_without_discarding() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("Library");
+        create(&root_text(&root), "旧版库").unwrap();
+
+        let opened = open_or_recreate(&root_text(&root)).unwrap();
+
+        assert_eq!(opened.library.name(), "旧版库");
+        assert!(opened.read_failure.is_none());
+        assert!(root.join(".frameshelf").is_dir());
+        assert!(!root.join(".frameshelf.discarded").exists());
+        assert!(
+            opened
+                .store
+                .query_media(&MediaQuery::default())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn open_or_recreate_discards_corrupt_legacy_data_and_creates_new_library() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("LegacyLibrary");
+        let library = create(&root_text(&root), "旧库").unwrap();
+        fs::write(library.manifest_path(), "{ not valid json").unwrap();
+
+        let opened = open_or_recreate(&root_text(&root)).unwrap();
+
+        let failure = opened.read_failure.expect("应记录读取失败原因");
+        assert!(
+            failure.contains("资源库标识文件已损坏"),
+            "failure={failure}"
+        );
+        assert_eq!(opened.library.name(), "LegacyLibrary");
+        assert!(root.join(".frameshelf").is_dir());
+        assert!(root.join(".frameshelf.discarded").is_dir());
+        assert!(
+            opened
+                .store
+                .query_media(&MediaQuery::default())
+                .unwrap()
+                .is_empty()
+        );
+        // 重建后的清单为当前新版格式，可正常再次打开。
+        let reopened = open_or_recreate(&root_text(&root)).unwrap();
+        assert!(reopened.read_failure.is_none());
+        assert_eq!(reopened.library.name(), "LegacyLibrary");
+    }
+
+    #[test]
+    fn open_or_recreate_discards_unsupported_old_schema_and_recreates() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("OldSchemaLibrary");
+        let library = create(&root_text(&root), "旧结构库").unwrap();
+        {
+            let connection = rusqlite::Connection::open(library.database_path()).unwrap();
+            connection
+                .execute(
+                    "UPDATE library_info SET value = '0' WHERE key = 'schema_version';",
+                    [],
+                )
+                .unwrap();
+        }
+
+        let opened = open_or_recreate(&root_text(&root)).unwrap();
+
+        assert!(opened.read_failure.is_some());
+        assert!(root.join(".frameshelf.discarded").is_dir());
+        assert_eq!(opened.library.name(), "OldSchemaLibrary");
+        let reopened = open_or_recreate(&root_text(&root)).unwrap();
+        assert!(reopened.read_failure.is_none());
+    }
+
+    #[test]
+    fn open_or_recreate_keeps_newer_version_library_untouched() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        rewrite_manifest(
+            &library,
+            Library::CURRENT_FORMAT_VERSION + 1,
+            library.name(),
+        );
+
+        let error = open_or_recreate(library.root_path()).unwrap_err();
+
+        assert_invalid_message(
+            Err::<(), _>(error),
+            "该资源库由更新版本的 FrameShelf 创建，无法打开。",
+        );
+        assert!(Path::new(library.root_path()).join(".frameshelf").is_dir());
+        assert!(
+            !Path::new(library.root_path())
+                .join(".frameshelf.discarded")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn open_or_recreate_rejects_folder_that_is_not_a_library() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("Empty");
+        fs::create_dir_all(&root).unwrap();
+
+        assert_not_found_message(open_or_recreate(&root_text(&root)), "该文件夹不是资源库。");
     }
 
     #[test]

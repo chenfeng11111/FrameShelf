@@ -148,11 +148,13 @@ dotnet test FrameShelf.sln -c Release --filter "FullyQualifiedName~FixtureGenera
 
 注意：`ShellThumbnailGenerator` 依赖 WPF/COM，测试线程或主线程需是 STA（可参考 xUnit 下已有测试的写法，或在生成后改用方式 A 让界面加载一次缩略图）。千万不要把临时副本中的测试文件提交到仓库，也不要让生成过程依赖个人 `%LOCALAPPDATA%\FrameShelf\settings.json`（可用 `AppSettingsService` 的内部构造函数或直接写 `tests/fixtures/legacy-settings.json` 到临时路径，见 `AppSettingsServiceTests.cs`）。
 
-### 2.4 生成后的双向验证（Phase 5 门禁）
+### 2.4 生成后的读取验证（Phase 5 门禁，最简单兼容）
+
+> 兼容方向为**单向且最简单**：尝试读取旧版数据；读取失败则提示并丢弃旧数据，基于新版重新创建。不要求旧版 WPF 回读新版改动。
 
 1. **旧版读旧版**：用 `FrameShelf.exe --library <夹具副本>` 打开复制出的夹具确认可正常打开。
-2. **新版读旧版**：Rust 集成测试读取 `tests/fixtures/legacy-library`（建议测试先复制到 `tempfile` 临时目录，避免修改夹具本体），断言 §1.1 每类数据与 `docs/DATA_COMPATIBILITY.md` 一致。
-3. **旧版读新版**：Rust 侧在副本上写入/修改数据（新增媒体、标签、标记、评分、文件夹顺序、缩略图等）后，再用归档 WPF 版本打开同一副本，确认不报错且原有数据与新增字段可读；最后删除副本。
+2. **新版尝试读旧版**：Rust 集成测试读取 `tests/fixtures/legacy-library`（建议测试先复制到 `tempfile` 临时目录，避免修改夹具本体），断言 §1.1 每类数据与 `docs/DATA_COMPATIBILITY.md` 一致。
+3. **读取失败回退**：构造损坏/不支持的旧库副本，确认新版提示用户、把旧 `.frameshelf` 丢弃（改名 `.frameshelf.discarded`）并按新版格式重建可用的资源库；最后删除副本。
 4. 新实现**不得**在测试中手写 `library.db`；需要“旧格式库”场景（例如没有 `tags.group_id` 的库）时，由旧版夹具或临时从夹具派生副本（仅删列/删表模拟）在测试代码中构造，并注明来源。
 
 ---

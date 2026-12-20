@@ -869,6 +869,7 @@ pub enum MessageAction {
 pub enum MessageKind {
     Confirm,
     Error,
+    Info,
 }
 
 pub struct MessageState {
@@ -1066,6 +1067,17 @@ impl AppState {
     pub fn show_error(&mut self, title: impl Into<String>, message: impl Into<String>) {
         self.message = Some(MessageState {
             kind: MessageKind::Error,
+            title: title.into(),
+            message: message.into(),
+            confirm_label: "确定".to_string(),
+            action: MessageAction::None,
+        });
+    }
+
+    /// 显示普通提示弹窗（例如旧版数据读取失败后已丢弃并重建）。
+    pub fn show_info(&mut self, title: impl Into<String>, message: impl Into<String>) {
+        self.message = Some(MessageState {
+            kind: MessageKind::Info,
             title: title.into(),
             message: message.into(),
             confirm_label: "确定".to_string(),

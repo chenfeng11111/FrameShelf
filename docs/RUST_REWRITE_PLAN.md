@@ -1,6 +1,6 @@
 # FrameShelf Rust + Rune 重写计划
 
-> 目标：用 Rust 重写业务与系统能力层，用 **Rune**（原生 GPU 渲染 Rust UI 框架）重写 Windows 界面，播放后端采用 **libmpv**，交付与当前 WPF 版本**功能等价、数据文件双向兼容**的桌面应用；后续（Windows 等价完成后）再基于同一核心开发 **Android 版本**，支持通过**局域网访问另一台设备上的资源**。
+> 目标：用 Rust 重写业务与系统能力层，用 **Rune**（原生 GPU 渲染 Rust UI 框架）重写 Windows 界面，播放后端采用 **libmpv**，交付与当前 WPF 版本**功能等价、可读取旧版数据文件（单向兼容）**的桌面应用；后续（Windows 等价完成后）再基于同一核心开发 **Android 版本**，支持通过**局域网访问另一台设备上的资源**。
 >
 > 许可证：本项目已确认调整为 **GPLv2+（GPL-2.0-or-later）**，与 GPLv2+ 的 libmpv / FFmpeg 兼容；发布时仍需履行源码提供与第三方许可声明义务。改用第三方预编译 libmpv 后，其 FFmpeg 以 `--enable-gpl --enable-version3` 构建，组合作品实际按 **GPLv3** 条款分发（项目自身的 GPL-2.0-or-later 允许这一点），详见 2.4。
 >
@@ -36,7 +36,7 @@
 
 ### 1.3 关键验收门禁
 
-1. **数据兼容**：新版本能打开旧版本创建的资源库；旧版本能打开新版本创建的资源库（同一份测试夹具双向通过）。
+1. **数据兼容（单向、最简单兼容）**：尝试读取旧版本创建的资源库与配置；读取成功则直接使用，读取失败则提示用户并丢弃旧数据，按新版格式创建新数据（不要求旧版本能打开新版本的数据）。
 2. **配置兼容**：直接读取旧版 `settings.json`，字段语义与默认值一致。
 3. **功能对等**：`README.md` 功能清单逐项回归通过；原 546 个测试中可迁移部分全部迁移并通过；关键界面交互可用 Rune headless 测试 + 人工清单双重验证。
 4. **性能不回退**：打开大资源库、滚动缩略图网格、切筛选/排序、查重扫描期间界面不卡顿；机械硬盘上 IO 调度串行化原则保持不变。
@@ -203,7 +203,7 @@ FrameShelf/
 
 - 沿用现有 SQLite schema、`library_info` 版本号与迁移路径；`rusqlite` 参数化 SQL，WAL + 外键；所有访问经单一 worker 串行执行（通道 + 专用阻塞线程），不在 UI 线程做磁盘/SQL。
 - `library.json`、`settings.json` 字段名与结构不变（JSON camelCase 逐字段对齐，含旧字段 `leftColumnWidth` 等换算逻辑）。
-- 兼容性测试夹具：用当前 WPF 版本生成一个小型资源库（含文件夹、标签分组、标记、评分、缩略图）提交到 `tests/fixtures/`；双向打开验证写入结果一致。
+- 兼容性测试夹具：用当前 WPF 版本生成一个小型资源库（含文件夹、标签分组、标记、评分、缩略图）提交到 `tests/fixtures/`；由新版打开并读取全部字段与清单一致，写入结果遵循 `docs/DATA_COMPATIBILITY.md` 契约（不要求旧版回读）。
 
 #### Windows 原生能力与 Rune 内置能力
 
@@ -261,7 +261,7 @@ FrameShelf/
 - SQLite 存储与迁移（含媒体查询：文件夹/标签/评分/搜索/排序/随机、时长查询、标记、标签分组、文件夹手动顺序）。
 - 设置服务：`settings.json` 读写、旧字段换算、默认值与边界处理。
 - 资源库创建/打开/最近列表。
-- 移植对应单元测试（预计 ~180–220 个），新增旧库夹具双向兼容测试。
+- 移植对应单元测试（预计 ~180–220 个），新增旧库夹具读取兼容测试。
 
 **退出门禁**：旧版资源库夹具可完整读取且字段一致；规则与存储测试全绿。
 
@@ -314,7 +314,7 @@ FrameShelf/
 ### Phase 5 — 测试补齐、兼容性验证与发布（3–4 周）
 
 - 迁移剩余测试（目标：原测试迁移率 ≥ 90%，无法直接迁移的测试以 headless UI 测试 + 手工清单替代并记录原因）。
-- 兼容性：旧版创建资源库 → 新版打开并修改 → 旧版打开验证；旧版 `settings.json` 直接读取；缩略图缓存复用。
+- 兼容性（单向）：旧版创建资源库 → 新版打开、读取并修改（不要求旧版回读新版改动）；旧版 `settings.json` 直接读取；旧版缩略图缓存复用。
 - UI 自动化：Rune headless 场景覆盖启动、打开资源库、浏览筛选、批量重命名规则、查重分组与手动合并、导入对话框校验、快捷键路由；原生拖放/文件对话框/libmpv 实际画面与音频保留人工回归脚本。
 - 性能基准：10k+ 媒体库打开、滚动、筛选、查重耗时与内存对比旧版（允许 ±20%，不应明显回退）；检查普通 GPU 与仅有软件渲染（CpuPainter/WARP）环境的可用性。
 - 打包发布：提供 `scripts/build.ps1`（一键构建并组装 `dist/FrameShelf/`，包含主程序、`libmpv-2.dll` 及所需 FFmpeg/依赖 DLL、MediaInfo 原生库、`LICENSE`、`licenses/`、`THIRD_PARTY_NOTICES.md`、对应 mpv/FFmpeg 源码包与构建说明、版本信息）与 `scripts/run.ps1`；原生 DLL 由 `scripts/fetch-libmpv.ps1` 按 `third_party/versions.lock` 下载并校验第三方预编译包，源码包由 `scripts/package-sources.ps1` 按同版本生成；更新流程为 `git pull`（或切换 tag）后重新执行构建脚本并运行构建产物，用户资源库与 `%LOCALAPPDATA%` 配置保持不变；另可提供便携 zip 作为分发产物；图标与版本信息；ffmpeg 缩略图兜底仍由用户 PATH 或配置提供；验证 `rune_notify::adopt`/`__COMPAT_LAYER` 等打包注意事项（如用到通知/启动器）；MSIX/安装器留作后续可选。
@@ -322,7 +322,7 @@ FrameShelf/
 
 **退出门禁**：便携构建目录（`dist/FrameShelf/`）在干净环境直接运行；更新路径（拉取源码/标签后重新构建）验证通过；验收清单 100% 勾选或遗留项有明确说明。
 
-> **进度（2026-12-19）**：Phase 5 启动。测试迁移报告落地（`docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个迁移/等价覆盖，`BackgroundWorkTests` 4 项以无头流程与人工清单替代）；新增 `legacy_fixture_thumbnail_cache_is_reused_without_generating` 集成测试，确认两份旧版夹具的 `.frameshelf/thumbnails/<id>.jpg` 被 `ThumbnailService` 直接复用且不调用生成器。其余兼容性（旧版读新版改动、设置/迁移/版本拒绝复核）、性能基准、打包发布与 dogfood 待继续。
+> **进度（2026-12-19）**：Phase 5 启动。测试迁移报告落地（`docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个迁移/等价覆盖，`BackgroundWorkTests` 4 项以无头流程与人工清单替代）；新增 `legacy_fixture_thumbnail_cache_is_reused_without_generating` 集成测试，确认两份旧版夹具的 `.frameshelf/thumbnails/<id>.jpg` 被 `ThumbnailService` 直接复用且不调用生成器。其余兼容性（新版读旧版的设置/迁移/版本拒绝复核，不要求旧版读新版改动）、性能基准、打包发布与 dogfood 待继续。**兼容策略调整（2026-12-20）**：旧版兼容改为最简单模式——仅尝试读取旧版资源库/设置，读取失败时弹窗提示并把旧数据丢弃（`.frameshelf` 改名 `.frameshelf.discarded`、旧 settings 改名 `.bad`），随后按新版格式重新创建资源库/使用默认设置；由更新版本创建的库仍明确拒绝且不丢弃。
 
 ### Phase 6（后续，不阻塞 Windows 交付）— Android 与局域网资源访问
 
@@ -381,7 +381,7 @@ Windows 版本稳定（完成 Phase 0–5 并 dogfood 通过）后单独立项�
 
 - **Rust 单元测试**：规则、指纹、缓存、设置、解析等纯逻辑 1:1 迁移；依赖 Windows API 的测试在 Windows 上运行。
 - **集成测试**：`tempfile` 创建资源库，覆盖 SQLite schema/迁移、导入、整理、查重、缩略图缓存、时长索引。
-- **兼容性测试**：`tests/fixtures/legacy-library`（旧版生成）+ 双向打开；`legacy-settings.json` 读取断言。
+- **兼容性测试**：`tests/fixtures/legacy-library`（旧版生成）+ 新版打开读取断言；`legacy-settings.json` 读取断言。
 - **Rune headless UI 测试**：用 `rune::Runtime` / `App::headless_runtime` 在 `cargo test` 中驱动点击、键盘、文本输入（含快捷键路由），断言元素树（key/role/label/选中/勾选状态）与关键布局；必要时用 `--snap` / `--tree` 生成快照与结构 dump 做回归。纯视觉样式用少量快照人工评审。
 - **原生人工回归**：资源管理器拖放与置顶时序、文件/文件夹对话框、libmpv 实际画面与设备音频、DPI/多显示器、干净环境运行 `dist/FrameShelf/` 构建产物、更新源码后重新构建升级。
 - **许可证合规检查**：发布 CI 校验 `LICENSE`（GPLv2+）、`licenses/`、`THIRD_PARTY_NOTICES.md`、mpv/FFmpeg 源码包与构建说明齐全且版本与随包 DLL 一致；检查关于页署名与源码获取链接。
@@ -399,6 +399,7 @@ Windows 版本稳定（完成 Phase 0–5 并 dogfood 通过）后单独立项�
 - 视频播放采用 **libmpv**（第三方预编译 GPL 构建，经 `El::native_view` 嵌入），不采用 `rune-media-av::Player`。
 - **平台路线**：当前先交付 Windows 功能等价；后续计划开发 **Android 版本**，并支持通过**局域网访问另一台设备上的资源**（本期仅做架构预留，见 2.5）。
 - **打包与更新方式**：以「下载源码 → 执行构建脚本 → 运行构建产物（便携 `dist/FrameShelf/`）」为主要方式，更新即拉取新源码/tag 重新构建；不做强制安装器，MSIX/安装器留作可选。
+- **数据兼容方向（单向、最简单兼容）**：只保证尝试读取旧版创建的资源库、`settings.json` 与缩略图缓存；读取失败时提示并丢弃旧数据（旧 `.frameshelf` 改名 `.frameshelf.discarded`，旧设置改名 `settings.json.bad`），然后基于新版创建/初始化数据。不要求旧版 WPF 能打开新版数据。
 - **依赖获取与构建**：可直接访问 GitHub，Rune 按固定 revision 拉取（Phase 0 选定具体 revision 后写入 `.rune-pin.json`）；libmpv / FFmpeg 使用**第三方预编译版本**（`shinchiro/mpv-winbuild-cmake` 发布的 `mpv-dev-x86_64` 包），由 `third_party/versions.lock` 固定归档与包内文件 SHA-256、`scripts/fetch-libmpv.ps1` 下载并校验，源码由 `scripts/package-sources.ps1` 归档；本项目不再自行编译 mpv / FFmpeg。
 
 进入 Phase 0 前待确认：

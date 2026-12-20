@@ -47,7 +47,7 @@ pub fn build_overlay(
         };
         let ok_caption = match message.kind {
             MessageKind::Confirm => message.confirm_label.clone(),
-            MessageKind::Error => "确定".to_string(),
+            MessageKind::Error | MessageKind::Info => "确定".to_string(),
         };
         let mut buttons = row().gap(8.0).items_center();
         if message.kind == MessageKind::Confirm {
@@ -149,7 +149,7 @@ fn message_layer_child(
     };
     let ok_caption = match message.kind {
         MessageKind::Confirm => message.confirm_label.clone(),
-        MessageKind::Error => "确定".to_string(),
+        MessageKind::Error | MessageKind::Info => "确定".to_string(),
     };
     let mut buttons = row().gap(8.0).items_center();
     if message.kind == MessageKind::Confirm {

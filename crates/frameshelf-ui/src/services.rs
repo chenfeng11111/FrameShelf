@@ -129,6 +129,13 @@ impl LibraryServices {
 
 /// Opens or creates a library and wires up all services for it.
 ///
+/// 打开旧版数据时仅做最简单的尝试读取；读取失败则丢弃旧数据并按新版格式重建，
+/// 此时 `notice` 携带提示文本（由 UI 弹窗告知用户）。
+pub struct OpenLibraryOutcome {
+    pub services: Arc<LibraryServices>,
+    pub notice: Option<String>,
+}
+
 /// The concrete implementation lives in `frameshelf-app` (real platform and
 /// media backends); `CoreLibraryFactory` is the pure-core fallback used by
 /// headless tests.
@@ -138,7 +145,7 @@ pub trait LibraryFactory: Send + Sync {
         root_path: &str,
         name: Option<&str>,
         settings: &frameshelf_core::models::AppSettings,
-    ) -> Result<Arc<LibraryServices>, String>;
+    ) -> Result<OpenLibraryOutcome, String>;
 }
 
 /// Pure-core factory without media/platform generators (used by tests and as
@@ -151,15 +158,28 @@ impl LibraryFactory for CoreLibraryFactory {
         root_path: &str,
         name: Option<&str>,
         _settings: &frameshelf_core::models::AppSettings,
-    ) -> Result<Arc<LibraryServices>, String> {
-        let library = match name {
-            Some(name) => frameshelf_core::services::library::create(root_path, name),
-            None => frameshelf_core::services::library::open(root_path),
-        }
-        .map_err(|error| error.to_string())?;
-        let store = frameshelf_core::services::library::open_store(&library)
-            .map_err(|error| error.to_string())?;
-        Ok(Arc::new(LibraryServices::minimal(library, store)))
+    ) -> Result<OpenLibraryOutcome, String> {
+        let (library, store, notice) = match name {
+            Some(name) => {
+                let library = frameshelf_core::services::library::create(root_path, name)
+                    .map_err(|error| error.to_string())?;
+                let store = frameshelf_core::services::library::open_store(&library)
+                    .map_err(|error| error.to_string())?;
+                (library, store, None)
+            }
+            None => {
+                let opened = frameshelf_core::services::library::open_or_recreate(root_path)
+                    .map_err(|error| error.to_string())?;
+                let notice = opened.read_failure.map(|reason| {
+                    format!("读取旧版数据失败：{reason}\n已丢弃旧数据，并基于新版重新创建资源库。")
+                });
+                (opened.library, opened.store, notice)
+            }
+        };
+        Ok(OpenLibraryOutcome {
+            services: Arc::new(LibraryServices::minimal(library, store)),
+            notice,
+        })
     }
 }
 

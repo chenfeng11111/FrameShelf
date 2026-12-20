@@ -1085,6 +1085,38 @@ fn new_library_dialog_creates_and_opens_library_and_reports_open_failure() {
 }
 
 #[test]
+fn corrupt_legacy_library_is_discarded_and_recreated_with_notice() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("BrokenLegacy");
+    let data_dir = folder.join(".frameshelf");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(data_dir.join("library.json"), "{ broken").unwrap();
+
+    let mut rt = runtime_with(AppState::default());
+    rt.update(|s, _| s.open_library_async(folder.to_string_lossy().into_owned(), None));
+    wait_until(&mut rt, "library recreated after legacy failure", |s| {
+        s.has_library() && s.message.is_some()
+    });
+
+    assert!(
+        rt.state
+            .message
+            .as_ref()
+            .is_some_and(|m| m.kind == frameshelf_ui::app_state::MessageKind::Info)
+    );
+    let message = rt.state.message.as_ref().unwrap().message.clone();
+    assert!(message.contains("已丢弃旧数据"), "message={message}");
+    assert_eq!(rt.state.library.display_name, "BrokenLegacy");
+    assert!(folder.join(".frameshelf").join("library.json").is_file());
+    assert!(folder.join(".frameshelf.discarded").is_dir());
+    assert!(!rt.state.is_busy());
+
+    rt.click("dialog-message-ok");
+    frame(&mut rt);
+    assert!(rt.state.message.is_none());
+}
+
+#[test]
 fn video_preview_state_machine_speed_volume_and_markers() {
     let mut fx = Fixture::new("预览库");
     let clip_id = fx.add_file("clip.mp4", MediaKind::Video, b"video");

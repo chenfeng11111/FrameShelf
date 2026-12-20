@@ -222,11 +222,11 @@
      - `version > 1` → 抛“该资源库由更新版本的 FrameShelf 创建，无法打开。”（`185-188`）。
      - `version < 1` → 抛“该资源库的格式版本不受支持。”（`190-193`）。
    - `library.json` 的 `formatVersion` 在 `LibraryService.OpenAsync` 中同样校验：只接受 `1`，`> 1` 与 `< 1` 均为拒绝错误（`App/Services/LibraryService.cs:124-132`）。
-3. **实际迁移路径**：当前**没有**按版本号逐步执行的迁移脚本（因为只有版本 1）。后加的表/列都以“不提升 `schema_version`、可重复执行”的方式补齐，使旧库能自动升级且**旧版程序仍能打开新库**：
+3. **实际迁移路径**：当前**没有**按版本号逐步执行的迁移脚本（因为只有版本 1）。后加的表/列都以“不提升 `schema_version`、可重复执行”的方式补齐，使旧库能被新版自动补齐并正常读写：
    - `tag_groups` 表与 `tags.group_id` 列：`CREATE TABLE IF NOT EXISTS tag_groups` + 检测缺列后 `ALTER TABLE tags ADD COLUMN group_id …`（`App/Services/SqliteLibraryStore.cs:58-66,196-234`；`docs/ARCHITECTURE.md:466`）。
    - `media_markers` 表：`CREATE TABLE IF NOT EXISTS`（`App/Services/SqliteLibraryStore.cs:72-78`；`docs/ARCHITECTURE.md:467`）。
    - `folder_order` 表与 `library_info.folder_sort_mode`：`CREATE TABLE IF NOT EXISTS`；缺键时按 `name` 处理（`App/Services/SqliteLibraryStore.cs:79-82,767-790`；`docs/ARCHITECTURE.md:468`）。
-4. **版本约束**：新实现必须保持“版本 1 + 幂等补表/补列”的现状；若要提升 `schema_version`，必须同时实现旧版可读策略或明确拒绝并在文档/夹具中升级，否则会违反“旧版本能打开新版本创建的资源库”门禁。
+4. **版本约束**：新实现必须保持“版本 1 + 幂等补表/补列”的现状以兼容读取旧库；若要提升 `schema_version`，必须提供旧库读取/迁移方案并在本契约与夹具中更新，确保新版仍能正确读取全部旧版资源库。兼容方向为**单向**（新版读旧版），不要求旧版回读新版。
 
 ---
 
@@ -357,15 +357,17 @@
 8. 丢失状态不写入数据库，由打开/刷新时的文件存在性检查得出（§5.4；`App/ViewModels/MediaItemViewModel.cs:72-73`、`App/ViewModels/BrowseViewModel.cs:1170-1249`）。
 9. `rating` 0–5、`kind` 0/1、`location_kind` 0/1、标记备注 ≤ 200 字符、评分备注 ≤ 2000 字符、标签/分组名 ≤ 50 字符等数据值约束（`App/Services/SqliteLibraryStore.cs:36-45,72-78,874-877,1762-1794`、`App/Models/MediaMarker.cs:10,27-32`、`App/Models/RatingNoteRules.cs:10,16-21`）。
 
-## 7. 允许扩展时的兼容原则
+## 7. 允许扩展时的兼容原则（单向：新版读取旧版）
 
-1. **新增 SQLite 列**：必须可空或带默认值，并写进 `CREATE TABLE IF NOT EXISTS` 的新库建表语句；对旧库用幂等补列（`PRAGMA table_info(...)` 检查后 `ALTER TABLE ... ADD COLUMN`，如 `tags.group_id` 的做法 `App/Services/SqliteLibraryStore.cs:201-234`），**不提升或最后才提升 `schema_version`**。旧版程序对 `media` 的 `INSERT` 显式列名（`466-470`），因此新增列必须不影响旧版插入与读取。
-2. **新增 SQLite 表 / 索引**：只用 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`（与 `tag_groups`、`media_markers`、`folder_order` 相同，见 `App/Services/SqliteLibraryStore.cs:58-88`），不提升 `schema_version`，旧版忽略新表即可打开（`docs/ARCHITECTURE.md:466-468`）。
+> 兼容方向为**单向且最简单**：尝试读取旧版创建的资源库、`settings.json` 与缩略图缓存；读取成功则使用，读取失败则提示用户并丢弃旧数据（旧资源库 `.frameshelf` 改名 `.frameshelf.discarded`，旧设置改名 `settings.json.bad`），基于新版重新创建数据。不要求旧版 WPF 能打开或读取新版数据。
+
+1. **新增 SQLite 列**：必须可空或带默认值，并写进 `CREATE TABLE IF NOT EXISTS` 的新库建表语句；对旧库用幂等补列（`PRAGMA table_info(...)` 检查后 `ALTER TABLE ... ADD COLUMN`，如 `tags.group_id` 的做法 `App/Services/SqliteLibraryStore.cs:201-234`），**不提升或最后才提升 `schema_version`**；新增列不得改变既有列语义或破坏新版对旧库的读取。
+2. **新增 SQLite 表 / 索引**：只用 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`（与 `tag_groups`、`media_markers`、`folder_order` 相同，见 `App/Services/SqliteLibraryStore.cs:58-88`），不提升 `schema_version`；新版读取旧库时忽略并保留未知表/索引。
 3. **不得修改旧列语义或复用旧列名**：不得重命名已存在的 `dialogSizes` 键（`duplicateVideos`/`importMedia`/`moveTo`/`tagPicker`，`App/Helpers/DialogSizeMemory.cs:11-20`）及 `library_info` 既有键（`App/Services/SqliteLibraryStore.cs:17-20`）；不得改变 `folder_order.position` 升序（`App/Services/SqliteLibraryStore.cs:776-786`）、`media_metadata` 空行语义（`App/Services/VideoDurationReader.cs:9-23`）、`media_markers.position_ms` 单位（毫秒，`App/Models/MediaMarker.cs:16-17`）等。
-4. **新增 `settings.json` 字段**：提供合理默认值并保证缺失时按默认值工作；旧版 `System.Text.Json` 默认忽略未知字段（`App/Services/AppSettingsService.cs:24-28,142-158`），因此新增字段不会让旧版报错；不得删除/改名既有字段（`App/Models/AppSettings.cs`；`App/Services/AppSettingsService.cs:295-315`），`leftColumnWidth`/`rightColumnWidth` 继续保持“读入换算、保存不写”（`App/Models/AppSettings.cs:38-47`、`App/Services/AppSettingsService.cs:271-287`）。
-5. **新增 `library.json` 字段**：只能追加可选字段（缺失有默认值）；不改 `formatVersion` 语义（`App/Models/Library.cs:16`、`App/Services/LibraryService.cs:124-132`）；若未来必须提升 `formatVersion`，需先确认旧版本拒绝策略与新版本兼容测试方案（门禁要求旧版能打开新版库）。
+4. **新增 `settings.json` 字段**：提供合理默认值并保证缺失时按默认值工作，不影响读取旧版 `settings.json`；不得删除/改名既有字段（`App/Models/AppSettings.cs`；`App/Services/AppSettingsService.cs:295-315`），`leftColumnWidth`/`rightColumnWidth` 继续保持“读入换算、保存不写”（`App/Models/AppSettings.cs:38-47`、`App/Services/AppSettingsService.cs:271-287`）。
+5. **新增 `library.json` 字段**：只能追加可选字段（缺失有默认值）；不改 `formatVersion` 语义（`App/Models/Library.cs:16`、`App/Services/LibraryService.cs:124-132`）；若未来必须提升 `formatVersion`，需保证新版仍能识别并读取旧版 `formatVersion = 1` 的资源库（通过迁移或按版本分支读取）。
 6. **未知内容不破坏**：`library_info` 中的未知键、`settings.json` 中的未知 JSON 字段、`thumbnails/` 中的未知/残留文件应忽略而非删除（`App/Services/SqliteLibraryStore.cs:767-790,843-855`；`App/Services/AppSettingsService.cs:142-158`；`App/Services/ThumbnailCache.cs:183-205` 仅枚举 `.jpg`）；`library.db` 中未知表/索引同样保留。
-7. **写入保持旧版可读**：新实现写出的 `library.db`（列顺序、显式列名、时间格式、外键行为；`App/Services/SqliteLibraryStore.cs:466-470,1452-1466,1796-1800`）、`library.json`（camelCase、缩进，`App/Services/LibraryService.cs:12-16,83-84`）、`settings.json`（camelCase、缩进、可空字段输出，`App/Services/AppSettingsService.cs:24-28,81-83`）必须能被旧版 WPF 程序直接读取；双向验收夹具见 `tests/fixtures/README.md`。
+7. **写入格式约定**：新实现写出的 `library.db`（显式列名、时间格式、外键行为；`App/Services/SqliteLibraryStore.cs:466-470,1452-1466,1796-1800`）、`library.json`（camelCase、缩进，`App/Services/LibraryService.cs:12-16,83-84`）、`settings.json`（camelCase、缩进、可空字段输出，`App/Services/AppSettingsService.cs:24-28,81-83`）仍遵循上述字段契约写入；但验收门禁只要求**旧版生成 → 新版读取**的单向兼容，不要求旧版 WPF 回读新版写入结果。
 
 ## 8. 待确认与文档差异
 

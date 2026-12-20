@@ -94,10 +94,13 @@ impl AppState {
         let tx = self.make_poster();
         self.spawn_task("frameshelf-open-library", move || {
             let result = match factory.open_or_create(&root_path, name.as_deref(), &settings) {
-                Ok(services) => match load_snapshot(services.clone()) {
-                    Ok(snapshot) => Ok((services, snapshot)),
-                    Err(error) => Err(error),
-                },
+                Ok(outcome) => {
+                    let services = outcome.services.clone();
+                    match load_snapshot(services.clone()) {
+                        Ok(snapshot) => Ok((outcome, snapshot)),
+                        Err(error) => Err(error),
+                    }
+                }
                 Err(error) => Err(error),
             };
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
@@ -106,11 +109,16 @@ impl AppState {
                 }
                 s.library.is_busy = false;
                 match result {
-                    Ok((services, snapshot)) => {
+                    Ok((outcome, snapshot)) => {
+                        let notice = outcome.notice.clone();
+                        let services = outcome.services.clone();
                         if matches!(s.dialog, Some(super::DialogState::NewLibrary(_))) {
                             s.dialog = None;
                         }
                         s.install_snapshot_inner(snapshot, services, None, true);
+                        if let Some(notice) = notice {
+                            s.show_info("旧版数据读取失败", notice);
+                        }
                     }
                     Err(error) => {
                         s.library.error_text = Some(error.clone());
@@ -138,8 +146,14 @@ impl AppState {
             .clone()
             .ok_or_else(|| "未配置资源库服务。".to_string())?;
         let settings = self.settings.clone();
-        let services = factory.open_or_create(&root_path, name, &settings)?;
-        self.install_library_services_sync(services)
+        let outcome = factory.open_or_create(&root_path, name, &settings)?;
+        let notice = outcome.notice.clone();
+        let services = outcome.services.clone();
+        self.install_library_services_sync(services)?;
+        if let Some(notice) = notice {
+            self.show_info("旧版数据读取失败", notice);
+        }
+        Ok(())
     }
 
     pub fn install_library_services_sync(
