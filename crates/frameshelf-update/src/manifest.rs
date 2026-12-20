@@ -85,7 +85,7 @@ mod tests {
     fn parses_manifest_and_selects_asset() {
         let json = r#"{
             "schema": 1,
-            "version": "1.1",
+            "version": "1.1.0",
             "pubDate": "2026-12-20T08:00:00Z",
             "notes": "修复若干问题",
             "assets": [{
@@ -97,7 +97,7 @@ mod tests {
             }]
         }"#;
         let manifest = UpdateManifest::parse(json.as_bytes()).unwrap();
-        assert_eq!(manifest.version().unwrap(), Version::new(1, 1));
+        assert_eq!(manifest.version().unwrap(), Version::new(1, 1, 0));
         assert_eq!(manifest.notes, "修复若干问题");
         let asset = manifest.asset_for(WINDOWS_TARGET).unwrap();
         assert_eq!(asset.size, 123);
@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_schema_and_bad_version() {
-        let wrong_schema = br#"{"schema": 2, "version": "1.1"}"#;
+        let wrong_schema = br#"{"schema": 2, "version": "1.1.0"}"#;
         assert!(UpdateManifest::parse(wrong_schema).is_err());
         let bad_version = br#"{"schema": 1, "version": "1.2.3.4.5"}"#;
         assert!(UpdateManifest::parse(bad_version).is_err());

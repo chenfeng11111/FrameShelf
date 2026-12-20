@@ -136,7 +136,7 @@ pub struct AppSettings {
     pub theme: AppTheme,
     /// 启动后是否在后台自动检查更新（旧版设置缺少该字段时默认开启）。
     pub auto_check_update: bool,
-    /// 用户选择“跳过此版本”的两位式版本号（例如 `1.1`）。
+    /// 用户选择“跳过此版本”的三段式版本号（例如 `1.1.0`）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped_version: Option<String>,
 }

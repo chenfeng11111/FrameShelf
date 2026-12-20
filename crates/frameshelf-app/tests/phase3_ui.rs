@@ -562,7 +562,7 @@ fn about_dialog_shows_version_license_and_third_party_links() {
     );
     let body = elem_text(&rt, "dialog-message-body").unwrap_or_default();
     for needle in [
-        "1.0",
+        "1.0.0",
         "GPL-2.0-or-later",
         "mpv",
         "FFmpeg",

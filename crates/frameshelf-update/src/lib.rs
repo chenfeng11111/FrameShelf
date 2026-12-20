@@ -1,7 +1,7 @@
 //! FrameShelf 客户端更新系统：清单检查、下载校验、解压暂存与更新助手。
 //!
-//! 版本号采用两段式（`major.minor`，如 `1.0`、`1.10`），Cargo 内部版本
-//! 三段式的 patch 固定为 0。
+//! 版本号采用三段式（`major.minor.patch`，如 `1.0.0`），与 Cargo 版本和
+//! `v<version>` tag 保持一致。
 
 pub mod apply;
 pub mod http;
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn checks_local_signed_manifest_and_stages_update() {
         let dir = tempfile::tempdir().unwrap();
-        let (manifest_path, _) = write_signed_manifest(dir.path(), "1.1", "update.zip");
+        let (manifest_path, _) = write_signed_manifest(dir.path(), "1.1.0", "update.zip");
         let config = UpdateConfig {
             manifest_source: manifest_path.to_string_lossy().into_owned(),
             mirror_prefix: None,
@@ -423,16 +423,17 @@ mod tests {
             target: WINDOWS_TARGET.to_string(),
         };
         assert_eq!(
-            check_for_update(&config, Version::new(1, 1)).unwrap(),
+            check_for_update(&config, Version::new(1, 1, 0)).unwrap(),
             CheckOutcome::UpToDate {
-                latest: Version::new(1, 1)
+                latest: Version::new(1, 1, 0)
             }
         );
-        let CheckOutcome::Available(info) = check_for_update(&config, Version::new(1, 0)).unwrap()
+        let CheckOutcome::Available(info) =
+            check_for_update(&config, Version::new(1, 0, 0)).unwrap()
         else {
             panic!("expected available update");
         };
-        assert_eq!(info.version, Version::new(1, 1));
+        assert_eq!(info.version, Version::new(1, 1, 0));
         assert_eq!(info.notes, "测试更新");
 
         let cancel = AtomicBool::new(false);
@@ -447,7 +448,7 @@ mod tests {
         )
         .unwrap();
         assert!(last.load(Ordering::Relaxed) > 0);
-        assert_eq!(staged.version, Version::new(1, 1));
+        assert_eq!(staged.version, Version::new(1, 1, 0));
         assert_eq!(
             fs::read(staged.root_dir.join("frameshelf.exe")).unwrap(),
             b"new-exe"
@@ -457,7 +458,7 @@ mod tests {
     #[test]
     fn rejects_tampered_manifest_signature() {
         let dir = tempfile::tempdir().unwrap();
-        let (manifest_path, _) = write_signed_manifest(dir.path(), "1.1", "update.zip");
+        let (manifest_path, _) = write_signed_manifest(dir.path(), "1.1.0", "update.zip");
         let mut text = fs::read_to_string(&manifest_path).unwrap();
         text.push(' ');
         fs::write(&manifest_path, text).unwrap();
@@ -467,7 +468,7 @@ mod tests {
             public_key_hex: pubkey_hex(),
             target: WINDOWS_TARGET.to_string(),
         };
-        let error = check_for_update(&config, Version::new(1, 0)).unwrap_err();
+        let error = check_for_update(&config, Version::new(1, 0, 0)).unwrap_err();
         assert!(error.contains("签名校验失败"), "{error}");
     }
 
@@ -476,7 +477,7 @@ mod tests {
         let cancel = AtomicBool::new(true);
         cancel.store(true, Ordering::Relaxed);
         let info = UpdateInfo {
-            version: Version::new(1, 1),
+            version: Version::new(1, 1, 0),
             notes: String::new(),
             pub_date: String::new(),
             urls: vec!["http://127.0.0.1:1/never".to_string()],

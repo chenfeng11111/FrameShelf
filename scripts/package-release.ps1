@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Assemble GitHub Release assets from dist\FrameShelf\ for a two-part version.
+    Assemble GitHub Release assets from dist\FrameShelf\ for the current Cargo version.
 
 .DESCRIPTION
     Produces under publish\ (git-ignored):
@@ -13,7 +13,7 @@
       - FrameShelf-<ver>-sources.tar.gz     corresponding source bundle for GPL
 
 .PARAMETER Version
-    Two-part version (e.g. 1.0). Defaults to major.minor from Cargo.toml.
+    Three-part version (e.g. 1.0.0). Defaults to the workspace version from Cargo.toml.
 
 .PARAMETER NotesPath
     Optional release notes file. Defaults to docs\releases\v<ver>.md when present.
@@ -63,14 +63,11 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     $cargoToml = Get-Content -LiteralPath (Join-Path $RepoRoot 'Cargo.toml') -Raw -Encoding UTF8
     $match = [regex]::Match($cargoToml, '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"')
     if (-not $match.Success) { Stop-WithError 'Unable to read workspace version from Cargo.toml.' }
-    if ($match.Groups[3].Value -ne '0') {
-        Stop-WithError "Workspace version must use patch 0 (two-part release scheme), got $($match.Value)."
-    }
-    $Version = "$($match.Groups[1].Value).$($match.Groups[2].Value)"
+    $Version = "$($match.Groups[1].Value).$($match.Groups[2].Value).$($match.Groups[3].Value)"
 } else {
-    $displayMatch = [regex]::Match($Version, '^(\d+)\.(\d+)$')
-    if (-not $displayMatch.Success) { Stop-WithError "Version must be two-part major.minor (e.g. 1.0), got '$Version'." }
-    $Version = "$($displayMatch.Groups[1].Value).$($displayMatch.Groups[2].Value)"
+    $displayMatch = [regex]::Match($Version, '^(\d+)\.(\d+)\.(\d+)$')
+    if (-not $displayMatch.Success) { Stop-WithError "Version must be three-part major.minor.patch (e.g. 1.0.0), got '$Version'." }
+    $Version = "$($displayMatch.Groups[1].Value).$($displayMatch.Groups[2].Value).$($displayMatch.Groups[3].Value)"
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $DistDir 'frameshelf.exe') -PathType Leaf)) {

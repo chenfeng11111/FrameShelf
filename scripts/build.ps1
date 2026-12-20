@@ -367,11 +367,6 @@ try {
         $versionText = [string]$exeInfo.FileVersion
         if ([string]::IsNullOrWhiteSpace($versionText)) { $versionText = 'dev' }
         $versionText = $versionText.Trim()
-        # 用户可见版本使用两位式 major.minor（例如 1.0 / 1.1 / 1.10）。
-        $versionParts = @($versionText.Split('.'))
-        if ($versionParts.Count -ge 2) {
-            $versionText = "$($versionParts[0]).$($versionParts[1])"
-        }
         $zipName = "FrameShelf-$versionText-win64.zip"
         $zipPath = Join-Path $distRoot $zipName
         $zipTemp = Join-Path $distRoot ".$zipName.$runId.tmp.zip"

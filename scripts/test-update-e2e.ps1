@@ -108,7 +108,7 @@ function New-SignedManifest([string]$Version, [string]$Sha) {
 }
 
 # Negative case first: bad hash must abort without touching the install.
-$badManifest = New-SignedManifest '99.1' ('0' * 64)
+$badManifest = New-SignedManifest '99.9.0' ('0' * 64)
 $oldExe = Join-Path $oldApp 'frameshelf.exe'
 $isolation = Join-Path $root 'localappdata'
 $oldLocal = $env:LOCALAPPDATA
@@ -124,8 +124,8 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $oldApp 'old-marker.txt'))) { throw 'Install was modified by failed update.' }
     Write-Info 'Bad-hash update rejected without modifying install.'
 
-    # Positive case: update 99.0.
-    $goodManifest = New-SignedManifest '99.0' $zipSha
+    # Positive case: update 99.8.0.
+    $goodManifest = New-SignedManifest '99.8.0' $zipSha
     $goodArgs = "--update-manifest `"$goodManifest`" --update-auto"
     $p = Start-Process -FilePath $oldExe -ArgumentList $goodArgs `
         -WorkingDirectory $oldApp -PassThru -RedirectStandardOutput (Join-Path $root 'good-out.txt') -RedirectStandardError (Join-Path $root 'good-err.txt')

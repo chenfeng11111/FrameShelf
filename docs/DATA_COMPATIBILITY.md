@@ -248,7 +248,7 @@
 - **Rust 版新增字段**（旧版设置缺少时按默认值读取，不影响上述旧字段契约）：
   - `theme`（`light` / `dark`，默认 `dark`）：界面主题。
   - `autoCheckUpdate`（bool，默认 `true`）：启动后自动检查更新。
-  - `skippedVersion`（string，可选）：用户跳过的两位式版本号（如 `1.1`）；为空/空白时清洗为 `null` 且不写出。
+  - `skippedVersion`（string，可选）：用户跳过的三段式版本号（如 `1.1.0`）；为空/空白时清洗为 `null` 且不写出。
 
 ### 4.2 字段清单（共 20 个顶层字段）
 

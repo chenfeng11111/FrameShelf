@@ -2,38 +2,80 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**/Cargo.toml'
+      - 'third_party/versions.lock'
+      - 'scripts/**'
+      - 'docs/releases/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Validate version and tag
+      - name: Resolve version and release mode
+        id: version
         shell: pwsh
         run: |
           $cargoToml = Get-Content -LiteralPath Cargo.toml -Raw -Encoding UTF8
           $match = [regex]::Match($cargoToml, '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"')
-          if (-not $match.Success) { throw 'Unable to read workspace version from Cargo.toml.' }
-          if ($match.Groups[3].Value -ne '0') { throw 'Workspace version must use patch 0 (e.g. 1.0.0 for release 1.0).' }
-          $display = "$($match.Groups[1].Value).$($match.Groups[2].Value)"
-          $expectedTag = "v$display"
-          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
-            throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $display (expected $expectedTag)."
-          }
-          Write-Host "Release version: $display ($expectedTag)"
+          if (-not $match.Success) { throw 'Unable to read three-part workspace version from Cargo.toml.' }
+          $version = "$($match.Groups[1].Value).$($match.Groups[2].Value).$($match.Groups[3].Value)"
+          $tag = "v$version"
+
+          git fetch --tags --force
+          & git rev-parse -q --verify "refs/tags/$tag" *> $null
+          $tagExists = ($LASTEXITCODE -eq 0)
+
+          & gh release view $tag --json tagName *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+
+          # 新版本（该版本 Release 尚不存在）→ 构建并发布；
+          # 依赖变更但版本号未变（Release 已存在）→ 只做预热构建。
+          $mode = if ($releaseExists) { 'warm' } else { 'release' }
+          Write-Host "version=$version tag=$tag tagExists=$tagExists releaseExists=$releaseExists mode=$mode"
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version" -Encoding utf8
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag" -Encoding utf8
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "mode=$mode" -Encoding utf8
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-release
+          cache-on-failure: true
+
+      - name: Cache native dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/libmpv
+            target/mediainfo-cache
+            target/mediainfo
+            dist/sources
+          key: native-${{ runner.os }}-${{ hashFiles('third_party/versions.lock', 'scripts/fetch-mediainfo.ps1', 'scripts/fetch-libmpv.ps1') }}
 
       - name: Fetch pinned libmpv
         shell: pwsh
@@ -47,30 +89,40 @@ jobs:
         run: ./scripts/fetch-mediainfo.ps1
 
       - name: Build portable package
+        if: steps.version.outputs.mode == 'release'
         shell: pwsh
         run: ./scripts/build.ps1 -Zip
 
       - name: Verify release materials
+        if: steps.version.outputs.mode == 'release'
         shell: pwsh
         run: ./scripts/verify-release.ps1
 
       - name: Install Inno Setup
+        if: steps.version.outputs.mode == 'release'
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
       - name: Package release artifacts
+        if: steps.version.outputs.mode == 'release'
         shell: pwsh
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: ./scripts/package-release.ps1
 
       - name: Create GitHub Release
+        if: steps.version.outputs.mode == 'release'
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          $version = $tag.TrimStart('v')
+          $version = "${{ steps.version.outputs.version }}"
+          $tag = "${{ steps.version.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          & git rev-parse -q --verify "refs/tags/$tag" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            git tag -a $tag -m "FrameShelf $version"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create tag $tag." }
+            git push origin $tag
+            if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $tag." }
+          }
           $assets = @(Get-ChildItem -LiteralPath publish -File | ForEach-Object { $_.FullName })
           if ($assets.Count -eq 0) { throw 'No release assets found in publish/.' }
           $notesFile = "docs/releases/v$version.md"
@@ -82,3 +134,11 @@ jobs:
           }
           & gh @ghArgs
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE." }
+
+      - name: Warm build for existing release
+        if: steps.version.outputs.mode == 'warm'
+        shell: pwsh
+        run: |
+          Write-Host 'Release already exists for this version; warming dependency cache only.'
+          cargo build --release -p frameshelf-app
+          if ($LASTEXITCODE -ne 0) { throw "Warm build failed with exit code $LASTEXITCODE." }
