@@ -414,6 +414,34 @@ fn main() {
     app.run();
 }
 
+#[cfg(test)]
+mod tests {
+    use super::parse_library_arg;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn parse_library_arg_accepts_both_forms_and_ignores_case() {
+        assert_eq!(
+            parse_library_arg(&args(&["--library", r"D:\Media\Lib"])),
+            Some(r"D:\Media\Lib".to_string())
+        );
+        assert_eq!(
+            parse_library_arg(&args(&["--LIBRARY=D:\\Media\\Lib"])),
+            Some(r"D:\Media\Lib".to_string())
+        );
+        assert_eq!(
+            parse_library_arg(&args(&["--other", "x", "--library", "C:\\Lib"])),
+            Some("C:\\Lib".to_string())
+        );
+        assert_eq!(parse_library_arg(&args(&["--library"])), None);
+        assert_eq!(parse_library_arg(&args(&["--other"])), None);
+        assert_eq!(parse_library_arg(&[]), None);
+    }
+}
+
 #[allow(dead_code)]
 fn _unused_pathbuf() -> PathBuf {
     PathBuf::new()

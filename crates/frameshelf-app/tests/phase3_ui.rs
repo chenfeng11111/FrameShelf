@@ -781,6 +781,90 @@ fn rename_bar_and_remove_confirmation_work() {
 }
 
 #[test]
+fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
+    let mut fx = Fixture::new("批量重命名库");
+    let a_id = fx.add_file("a.jpg", MediaKind::Image, b"aaa");
+    let b_id = fx.add_file("b.jpg", MediaKind::Image, b"bbb");
+    let c_id = fx.add_file("c.jpg", MediaKind::Image, b"ccc");
+    let clip_id = fx.add_file("clip.mp4", MediaKind::Video, b"video");
+    let mut rt = runtime_with(fx.state());
+    wait_until(&mut rt, "all media", |s| s.browse.items.len() == 4);
+
+    // Display order: a.jpg, b.jpg, c.jpg, clip.mp4. Ctrl+A then F2 opens batch rename.
+    rt.update(|_, tx| tx.focus("pane-center", true));
+    rt.frame(0.0);
+    key_mods(&mut rt, Key::Command('a'), Mods::CTRL);
+    assert_eq!(rt.state.browse.selection.selected_count(), 4);
+    key(&mut rt, Key::Function(2));
+    assert!(rt.find("browse-rename-input").is_some());
+    rt.update(|s, _| {
+        s.browse.rename.as_mut().unwrap().edit = TextEdit::new("合集");
+    });
+    rt.update(|s, _| {
+        s.commit_rename_sync().unwrap();
+    });
+    wait_until(&mut rt, "batch renamed", |s| {
+        s.browse
+            .items
+            .iter()
+            .any(|item| item.record.file_name == "合集 (1).jpg")
+    });
+    // 按显示顺序依次编号，并保留各文件内容与扩展名。
+    assert_eq!(fs::read(fx.root.join("合集 (1).jpg")).unwrap(), b"aaa");
+    assert_eq!(fs::read(fx.root.join("合集 (2).jpg")).unwrap(), b"bbb");
+    assert_eq!(fs::read(fx.root.join("合集 (3).jpg")).unwrap(), b"ccc");
+    assert!(fx.root.join("合集 (4).mp4").is_file());
+    assert!(!fx.root.join("a.jpg").exists());
+    let _ = (a_id, b_id, c_id, clip_id);
+
+    // 随机排序：选择 random 字段并切换种子。
+    rt.click("browse-sort");
+    frame(&mut rt);
+    rt.resolve_popup(Some("random")).unwrap();
+    wait_until(&mut rt, "random sort", |s| {
+        s.browse.sort_field == frameshelf_core::models::MediaSortField::Random
+            && s.browse.items.len() == 4
+    });
+    rt.frame(0.0);
+    let first_seed = rt.state.browse.random_seed;
+    assert!(rt.find("browse-shuffle").is_some());
+    rt.click("browse-shuffle");
+    frame(&mut rt);
+    assert_ne!(rt.state.browse.random_seed, first_seed);
+    assert_eq!(
+        rt.state.browse.sort_field,
+        frameshelf_core::models::MediaSortField::Random
+    );
+
+    // 预览控件获得焦点时不应被预览快捷键抢走方向键。
+    rt.update(|s, _| s.select_single(clip_id));
+    wait_until(&mut rt, "video metadata", |s| {
+        s.item_by_id(clip_id)
+            .and_then(|item| item.metadata.clone())
+            .is_some()
+    });
+    rt.click("play-toggle");
+    frame(&mut rt);
+    assert!(rt.state.preview.show_video);
+    rt.state.seek_preview_to(0);
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("seek-slider", true));
+    rt.frame(0.0);
+    key(&mut rt, Key::Right);
+    // 滑块获得焦点时方向键按滑块步长调整，不触发预览 5 秒快进。
+    assert_eq!(rt.state.preview.position_ms, 500);
+    rt.update(|_, tx| tx.focus("speed-combo", true));
+    rt.frame(0.0);
+    let rate_before = rt.state.preview.playback_rate;
+    key(&mut rt, Key::Text("[".to_string()));
+    assert_eq!(rt.state.preview.playback_rate, rate_before);
+    rt.update(|_, tx| tx.focus("pane-preview", true));
+    rt.frame(0.0);
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.preview.position_ms, 1_200);
+}
+
+#[test]
 fn drag_drop_opens_import_dialog_on_next_turn_and_filters_paths() {
     let fx = Fixture::new("拖放库");
     let drop_dir = fx._temp.path().join("drop");

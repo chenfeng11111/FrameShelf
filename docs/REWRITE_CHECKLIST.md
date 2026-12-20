@@ -374,7 +374,7 @@
 
 ### 5.3 UI 自动化与人工回归
 
-- [ ] P5-09 **Rune headless 场景覆盖**：启动（含最近资源库/`--library`）、打开资源库、浏览筛选、排序/随机、缩放、批量重命名规则显示顺序、查重分组与手动合并、导入对话框校验与方式文案、快捷键路由、焦点归属（滑块/下拉框/文本框）、标签选择器搜索展开、评分/标签/备注、定位文件夹；元素树断言 + 脚本化点击/键盘/输入 + 必要快照 — 来源：PLAN Phase 5、§6、门禁 3；验证：Rune headless 测试；旧实现：对照 `legacy/wpf/tests/FrameShelf.App.Tests` 中可迁移规则测试
+- [x] P5-09 **Rune headless 场景覆盖**：启动（含最近资源库/`--library`）、打开资源库、浏览筛选、排序/随机、缩放、批量重命名规则显示顺序、查重分组与手动合并、导入对话框校验与方式文案、快捷键路由、焦点归属（滑块/下拉框/文本框）、标签选择器搜索展开、评分/标签/备注、定位文件夹；元素树断言 + 脚本化点击/键盘/输入 + 必要快照 — 来源：PLAN Phase 5、§6、门禁 3；验证：Rune headless 测试；旧实现：对照 `legacy/wpf/tests/FrameShelf.App.Tests` 中可迁移规则测试。**结果（2026-12-20）**：`phase3_ui` 15 个场景 + `phase4_ui` 7 个场景 + `headless_smoke` 覆盖上述交互；补充 `--library` 两种写法解析单测、批量重命名显示顺序、随机排序换种子、焦点归属（滑块步进/下拉框不抢快捷键）、定位文件夹与标签选择器搜索展开
 - [ ] P5-10 **原生人工回归脚本与记录**：资源管理器拖放与置顶时序；文件/文件夹选择对话框；libmpv 实际画面、音频、精确 seek、倍速保调、音量/静音、结束/错误提示；DPI/多显示器（100%/150%/200%）；干净 Windows 10 2004+/Windows 11 x64 运行 `dist/FrameShelf/`；`git pull`/切 tag 重建升级保留用户数据；每项有执行记录与结果 — 来源：PLAN Phase 5/§6；验证：人工回归；旧实现：无（对照旧行为回归）
 - [ ] P5-11 **中文 IME 人工验证**：搜索框、重命名输入、标签/分组输入、评分备注、文本输入弹窗在真实中文输入法下的候选框定位、组合态、Enter/Esc 行为；若 Rune 不满足，记录问题与兜底方案 — 来源：PLAN §2.4/风险表、README「文件夹整理/重命名/评分备注」、ARCH §3.5；验证：人工回归；旧实现：对照 `Views/TextPromptDialog.xaml.cs`、`Views/BrowseView.xaml`、`Views/DetailView.xaml`
 - [ ] P5-12 **性能基线与对比存档**：脚本生成 10k 媒体记录库，测量打开、筛选、滚动加载、查重耗时与内存，与 WPF 版本对比存档（允许 ±20%，不应明显回退）；测试 `CpuFirst::Maybe` 无独显/WARP 环境可用性；大库不卡顿（门禁 4） — 来源：PLAN §1.3 门禁 4、§6、Phase 5；验证：性能基准 + 人工回归；旧实现：无（与旧版运行数据对比）。**进度（2026-12-20）**：新增 `crates/frameshelf-core/examples/benchmark_10k.rs` 与 `scripts/benchmark-10k.ps1`，已记录 Rust 核心层 10k 库基准（结果见 `docs/PERFORMANCE.md`、`docs/PERFORMANCE_BASELINE_RUST.json`）；WPF 对照与界面层滚动/WARP 实测待补
