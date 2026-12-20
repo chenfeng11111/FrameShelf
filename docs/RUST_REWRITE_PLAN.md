@@ -322,7 +322,7 @@ FrameShelf/
 
 **退出门禁**：便携构建目录（`dist/FrameShelf/`）在干净环境直接运行；更新路径（拉取源码/标签后重新构建）验证通过；验收清单 100% 勾选或遗留项有明确说明。
 
-> **进度（2026-12-19）**：Phase 5 启动。测试迁移报告落地（`docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个迁移/等价覆盖，`BackgroundWorkTests` 4 项以无头流程与人工清单替代）；新增 `legacy_fixture_thumbnail_cache_is_reused_without_generating` 集成测试，确认两份旧版夹具的 `.frameshelf/thumbnails/<id>.jpg` 被 `ThumbnailService` 直接复用且不调用生成器。其余兼容性（新版读旧版的设置/迁移/版本拒绝复核，不要求旧版读新版改动）、性能基准、打包发布与 dogfood 待继续。**兼容策略调整（2026-12-20）**：旧版兼容改为最简单模式——仅尝试读取旧版资源库/设置，读取失败时弹窗提示并把旧数据丢弃（`.frameshelf` 改名 `.frameshelf.discarded`、旧 settings 改名 `.bad`），随后按新版格式重新创建资源库/使用默认设置；由更新版本创建的库仍明确拒绝且不丢弃。
+> **进度（2026-12-19）**：Phase 5 启动。测试迁移报告落地（`docs/TEST_MIGRATION.md`，552 个旧版用例中 548 个迁移/等价覆盖，`BackgroundWorkTests` 4 项以无头流程与人工清单替代）；新增 `legacy_fixture_thumbnail_cache_is_reused_without_generating` 集成测试，确认两份旧版夹具的 `.frameshelf/thumbnails/<id>.jpg` 被 `ThumbnailService` 直接复用且不调用生成器。其余兼容性（新版读旧版的设置/迁移/版本拒绝复核，不要求旧版读新版改动）、性能基准、打包发布与 dogfood 待继续。**兼容策略调整（2026-12-20）**：旧版兼容改为最简单模式——仅尝试读取旧版资源库/设置，读取失败时弹窗提示并把旧数据丢弃（`.frameshelf` 改名 `.frameshelf.discarded`、旧 settings 改名 `.bad`），随后按新版格式重新创建资源库/使用默认设置；由更新版本创建的库仍明确拒绝且不丢弃。**CI 与打包验证（2026-12-20）**：CI 增加 `fetch-libmpv.ps1`、`build.ps1 -AllowIncomplete` 与 `scripts/verify-release.ps1`（许可证材料/版本/DLL 哈希检查）；本地已用 `build.ps1 -MediaInfoDir target/mediainfo` 成功组装 `dist/FrameShelf/`（含 `frameshelf.exe`、`libmpv-2.dll`、`libmediainfo.dll`、LICENSE、licenses/、THIRD_PARTY_NOTICES.md），`dist/sources/` 源码包与干净环境/性能/dogfood 仍待完成。
 
 ### Phase 6（后续，不阻塞 Windows 交付）— Android 与局域网资源访问
 
