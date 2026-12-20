@@ -2,8 +2,8 @@
 //!
 //! 对应旧版 `Services/AppSettingsService.cs`（以及 `IAppSettingsService.cs` 的职责）。
 //! 设置文件默认位于 `%LOCALAPPDATA%\FrameShelf\settings.json`，字段与
-//! [`AppSettings`] 的 19 个顶层字段一一对应（严格 camelCase）；旧版 `ffmpegPath`
-//! 字段已废弃，读取时忽略、保存时不再写出。
+//! [`AppSettings`] 的顶层字段对应（严格 camelCase；含 Rust 版新增的 `theme`）；
+//! 旧版 `ffmpegPath` 字段已废弃，读取时忽略、保存时不再写出。
 //!
 //! 本模块把文件 IO 与纯逻辑分开：
 //!
@@ -547,7 +547,7 @@ mod tests {
     use tempfile::{TempDir, tempdir};
 
     use super::*;
-    use crate::models::{AppSettings, Library, RecentLibrary, WindowSize};
+    use crate::models::{AppSettings, AppTheme, Library, RecentLibrary, WindowSize};
 
     const LEGACY_FIXTURE: &str = include_str!("../../../../tests/fixtures/legacy-settings.json");
     const NOW_ISO: &str = "2026-12-19T08:30:00+00:00";
@@ -1262,10 +1262,36 @@ mod tests {
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let object = saved.as_object().unwrap();
         assert!(!object.contains_key("unknownFutureField"));
-        assert_eq!(object.len(), 17);
+        assert_eq!(object.len(), 18);
         assert_eq!(saved["duplicatePreviewRatio"].as_f64(), Some(0.4));
+        assert_eq!(saved["theme"], json!("dark"));
 
         assert_eq!(service.load(), loaded);
+    }
+
+    #[test]
+    fn theme_preference_round_trips_and_defaults_to_dark_for_legacy_files() {
+        let workspace = tempdir().unwrap();
+        let path = workspace.path().join("settings.json");
+        let service = service_at(&path);
+
+        // 旧版设置没有 theme 字段：读取后默认暗色主题。
+        write_file(&path, r#"{ "windowWidth": 1320 }"#);
+        let legacy = service.load();
+        assert_eq!(legacy.theme, AppTheme::Dark);
+
+        let mut settings = legacy;
+        settings.theme = AppTheme::Light;
+        service.save(&settings).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["theme"], json!("light"));
+        assert_eq!(service.load().theme, AppTheme::Light);
+
+        settings.theme = AppTheme::Dark;
+        service.save(&settings).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["theme"], json!("dark"));
+        assert_eq!(service.load().theme, AppTheme::Dark);
     }
 
     #[test]
@@ -1357,7 +1383,7 @@ mod tests {
 
         let saved: Value = serde_json::from_str(&saved_text).unwrap();
         let object = saved.as_object().unwrap();
-        assert_eq!(object.len(), 17);
+        assert_eq!(object.len(), 18);
         assert!(!object.contains_key("leftColumnWidth"));
         assert!(!object.contains_key("rightColumnWidth"));
         assert!(!object.contains_key("ffmpegPath"));
@@ -1383,6 +1409,7 @@ mod tests {
             saved["thumbnailCacheLimitBytes"].as_i64(),
             Some(1_073_741_824)
         );
+        assert_eq!(saved["theme"], json!("dark"));
         assert_eq!(saved["recentLibraries"].as_array().unwrap().len(), 2);
         assert_eq!(
             saved["recentLibraries"][0]["path"],

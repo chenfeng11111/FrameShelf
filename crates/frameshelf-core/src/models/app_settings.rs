@@ -1,7 +1,8 @@
 //! 应用级偏好设置（对应旧版 `Models/AppSettings.cs`）。
 //!
-//! 字段与 `settings.json` 的 19 个顶层字段一一对应，JSON 名称严格 camelCase
-//! （旧版额外的 `ffmpegPath` 字段已废弃）。
+//! 字段覆盖 `settings.json` 的全部顶层字段，JSON 名称严格 camelCase
+//! （旧版额外的 `ffmpegPath` 字段已废弃；`theme` 为 Rust 版新增的界面主题偏好，
+//! 旧版设置缺少该字段时默认使用暗色主题）。
 //! 旧版 `leftColumnWidth` / `rightColumnWidth` 标有
 //! `[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]`，因此为 `None`
 //! 时不序列化；其余可空字段（`windowLeft`、`windowTop`）保持写出 `null`。
@@ -37,7 +38,41 @@ pub struct WindowSize {
     pub height: f64,
 }
 
-/// 应用级偏好设置，存储在资源库之外（窗口、布局、最近打开的资源库）。
+/// 界面配色主题。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppTheme {
+    /// 亮色主题。
+    Light,
+    /// 暗色主题（旧版设置缺少 `theme` 时的默认值）。
+    #[default]
+    Dark,
+}
+
+impl AppTheme {
+    /// 返回 JSON / 设置文件使用的规范文本：`light`、`dark`。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// 是否为暗色主题。
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Dark)
+    }
+
+    /// 返回另一种主题（亮色 ↔ 暗色）。
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Light,
+        }
+    }
+}
+
+/// 应用级偏好设置，存储在资源库之外（窗口、布局、最近打开的资源库、界面主题）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -97,6 +132,8 @@ pub struct AppSettings {
     /// [`Self::dialog_size`]、[`Self::set_dialog_size`]、[`Self::remove_dialog_size`]、
     /// [`Self::contains_dialog_size`] 进行大小写不敏感的读写。
     pub dialog_sizes: BTreeMap<String, WindowSize>,
+    /// 界面配色主题（`light` / `dark`）；旧版设置缺少该字段时默认为暗色。
+    pub theme: AppTheme,
 }
 
 impl AppSettings {
@@ -200,6 +237,7 @@ impl Default for AppSettings {
             thumbnail_cache_limit_bytes: Self::DEFAULT_THUMBNAIL_CACHE_LIMIT_BYTES,
             recent_libraries: Vec::new(),
             dialog_sizes: BTreeMap::new(),
+            theme: AppTheme::Dark,
         }
     }
 }
@@ -265,6 +303,7 @@ mod tests {
         );
         assert!(settings.recent_libraries.is_empty());
         assert!(settings.dialog_sizes.is_empty());
+        assert_eq!(settings.theme, AppTheme::Dark);
         assert_eq!(
             AppSettings::DEFAULT_THUMBNAIL_CACHE_LIMIT_BYTES,
             1_073_741_824
@@ -279,8 +318,8 @@ mod tests {
         let value = serde_json::to_value(&settings).unwrap();
 
         let object = value.as_object().unwrap();
-        // 19 个顶层字段中 leftColumnWidth / rightColumnWidth 为 None，不写出。
-        assert_eq!(object.len(), 17);
+        // 20 个顶层字段中 leftColumnWidth / rightColumnWidth 为 None，不写出。
+        assert_eq!(object.len(), 18);
         assert_eq!(object["windowWidth"], json!(1320.0));
         assert_eq!(object["windowHeight"], json!(840.0));
         assert!(object.contains_key("windowLeft"));
@@ -303,6 +342,29 @@ mod tests {
         assert_eq!(object["thumbnailCacheLimitBytes"], json!(1_073_741_824i64));
         assert_eq!(object["recentLibraries"], json!([]));
         assert_eq!(object["dialogSizes"], json!({}));
+        assert_eq!(object["theme"], json!("dark"));
+    }
+
+    #[test]
+    fn theme_round_trips_as_lowercase_and_toggles() {
+        assert_eq!(AppTheme::default(), AppTheme::Dark);
+        assert_eq!(AppTheme::Light.as_str(), "light");
+        assert_eq!(AppTheme::Dark.as_str(), "dark");
+        assert_eq!(AppTheme::Light.toggled(), AppTheme::Dark);
+        assert_eq!(AppTheme::Dark.toggled(), AppTheme::Light);
+        assert!(!AppTheme::Light.is_dark());
+        assert!(AppTheme::Dark.is_dark());
+
+        let settings = AppSettings {
+            theme: AppTheme::Light,
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&settings).unwrap();
+        assert_eq!(value["theme"], json!("light"));
+        assert_eq!(
+            serde_json::from_value::<AppSettings>(value).unwrap(),
+            settings
+        );
     }
 
     #[test]
@@ -371,6 +433,7 @@ mod tests {
             "2026-12-10T08:05:00+00:00"
         );
         assert_eq!(settings.dialog_sizes.len(), 4);
+        assert_eq!(settings.theme, AppTheme::Dark);
         assert_eq!(
             settings.dialog_size("duplicateVideos"),
             Some(&WindowSize {
@@ -399,6 +462,7 @@ mod tests {
             json!("2026-12-18T10:15:30+00:00")
         );
         assert_eq!(value["dialogSizes"]["moveTo"]["width"], json!(520.0));
+        assert_eq!(value["theme"], json!("dark"));
     }
 
     #[test]

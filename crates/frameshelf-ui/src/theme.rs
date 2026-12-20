@@ -3,11 +3,14 @@
 //! Colours come from `rune::tok::theme`; status, focus and selection colours follow the
 //! `rune-kit` neutral palette (OKLCH state tints) so the whole app shares one look.
 
+use frameshelf_core::models::AppTheme;
 use rune::tok::{self, Theme};
-use rune::{Color, TextStyle, oklch, oklcha};
+use rune::{Color, ColorScheme, TextStyle, oklch, oklcha};
 
 /// Shared font for expand/collapse triangle arrows across trees and lists.
 pub const ARROW_FONT: TextStyle = TextStyle::new(12.0, 600.0);
+/// Theme toggle glyph (sun / moon) in the toolbar.
+pub const ICON_FONT: TextStyle = TextStyle::new(15.0, 500.0).lh(18.0);
 
 /// Small caption text (11/16), matching Rune's compact label scale.
 pub const CAPTION: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
@@ -39,6 +42,14 @@ pub const RADIUS_OVERLAY: f32 = tok::radius::LG;
 
 pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
     Color { r, g, b, a }
+}
+
+/// 把应用主题映射为 Rune 原生窗口外观，使标题栏、原生菜单与页面配色一致。
+pub const fn color_scheme(theme: AppTheme) -> ColorScheme {
+    match theme {
+        AppTheme::Light => ColorScheme::Light,
+        AppTheme::Dark => ColorScheme::Dark,
+    }
 }
 
 pub fn accent(dark: bool) -> Color {

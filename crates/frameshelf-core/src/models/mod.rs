@@ -23,7 +23,7 @@ pub mod move_result;
 pub mod tag;
 pub mod tag_group;
 
-pub use app_settings::{AppSettings, RecentLibrary, WindowSize};
+pub use app_settings::{AppSettings, AppTheme, RecentLibrary, WindowSize};
 pub use duplicate_scan_models::{
     DuplicateCandidate, DuplicateGroup, DuplicateGroupVisualKind, DuplicateScanOptions,
     DuplicateScanProgress, DuplicateScanResult, DuplicateScanStage, VideoDurationEntry,

@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{
-    AppSettings, DuplicateGroup, DuplicateScanResult, FolderSortMode, ImportMode, Library,
-    MediaKind, MediaLocationKind, MediaMarker, MediaMetadata, MediaQuery, MediaRecord,
+    AppSettings, AppTheme, DuplicateGroup, DuplicateScanResult, FolderSortMode, ImportMode,
+    Library, MediaKind, MediaLocationKind, MediaMarker, MediaMetadata, MediaQuery, MediaRecord,
     MediaSortField, Tag, TagGroup, TagMatchMode,
 };
 use frameshelf_core::rules::folder_tree::FolderNode;
@@ -1188,6 +1188,40 @@ impl AppState {
             }
         }
         changed
+    }
+
+    /// 当前界面配色主题（来自持久化设置）。
+    pub fn theme(&self) -> AppTheme {
+        self.settings.theme
+    }
+
+    /// 当前是否使用暗色主题。
+    pub fn is_dark_theme(&self) -> bool {
+        self.settings.theme.is_dark()
+    }
+
+    /// 在亮色与暗色主题之间切换，并同步主窗口 / 查重窗口的原生外观后持久化。
+    pub fn toggle_theme(&mut self, tx: &mut Tx) {
+        self.set_theme(self.settings.theme.toggled(), tx);
+    }
+
+    /// 设置界面主题；同时更新 Rune 窗口外观（标题栏、原生菜单）并保存设置。
+    pub fn set_theme(&mut self, theme: AppTheme, tx: &mut Tx) {
+        let changed = self.settings.theme != theme;
+        self.settings.theme = theme;
+        self.apply_theme_to_windows(tx);
+        if changed {
+            self.persist_settings();
+        }
+    }
+
+    /// 把当前主题同步到原生窗口外观（主窗口走 `Tx`，已打开的查重窗口走窗口句柄）。
+    pub fn apply_theme_to_windows(&self, tx: &mut Tx) {
+        let scheme = crate::theme::color_scheme(self.settings.theme);
+        tx.set_color_scheme(scheme);
+        if let Some(handle) = self.duplicate_handle.handle.as_ref() {
+            handle.set_color_scheme(scheme);
+        }
     }
 
     /// Persist settings asynchronously (best-effort, like the legacy app).

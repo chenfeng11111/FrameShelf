@@ -158,7 +158,7 @@ fn similarity_text(
 }
 
 pub fn duplicates_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
-    let dark = cx.system_dark();
+    let dark = s.is_dark_theme();
     let t = tok::theme(dark);
     let accent = crate::theme::accent(dark);
     let red = crate::theme::danger(dark);

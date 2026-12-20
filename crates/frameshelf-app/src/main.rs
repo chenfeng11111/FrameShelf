@@ -412,7 +412,8 @@ fn main() {
         .on_close(|state, _tx| {
             state.save_layout_snapshot();
         })
-        .maximized(settings.window_maximized);
+        .maximized(settings.window_maximized)
+        .color_scheme(frameshelf_ui::theme::color_scheme(settings.theme));
     if let (Some(left), Some(top)) = (settings.window_left, settings.window_top) {
         app = app.logical_position((left, top));
     }

@@ -1,13 +1,40 @@
 //! Main toolbar: library display name, recent libraries and command entries.
 
-use rune::tok::{Theme, type_};
-use rune::{Color, El, FileDialogOptions, PopupMenu, Tx, el, row, text};
+use rune::tok::{Theme, radius, type_};
+use rune::{Color, Cursor, El, FileDialogOptions, PopupMenu, Tx, el, row, text};
 
 use crate::app_state::AppState;
 use crate::components;
 
 fn toolbar_separator(t: Theme) -> El {
     el().w(1.0).h(18.0).fill(t.separator)
+}
+
+/// Top-right theme switch: shows the theme it will switch to (sun → light, moon → dark).
+fn theme_toggle_button(dark: bool, t: Theme) -> El {
+    let (glyph, target) = if dark {
+        ("☀", "亮色")
+    } else {
+        ("☾", "暗色")
+    };
+    let label = format!("切换到{target}主题");
+    el().key("toolbar-theme-toggle")
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .size(28.0, 28.0)
+        .center()
+        .radius(radius::SM)
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .hover(t.hover)
+        .press(t.press)
+        .shadow(1.0, 1.5, t.shadow_soft)
+        .help(label)
+        .on_press(|s: &mut AppState, tx: &mut Tx| s.toggle_theme(tx))
+        .child(text(glyph).font(crate::theme::ICON_FONT).color(t.text))
 }
 
 pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
@@ -239,4 +266,5 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
             .help("关于 FrameShelf")
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_about()),
     )
+    .child(theme_toggle_button(dark, t))
 }

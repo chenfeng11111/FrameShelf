@@ -398,6 +398,7 @@ impl AppState {
                 crate::views::duplicates_window,
             )
             .min_size((1000.0, 640.0))
+            .color_scheme(crate::theme::color_scheme(self.settings.theme))
             .on_close(|s: &mut AppState, _| {
                 s.on_duplicate_window_closed();
             }),
