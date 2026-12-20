@@ -19,6 +19,8 @@ use crate::layout;
 pub use duplicates::duplicates_window;
 
 pub fn main_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
+    // 不显示键盘焦点环；焦点本身保留，快捷键与键盘操作不受影响。
+    cx.focus_ring(0.0, 0.0, Color::TRANSPARENT);
     let dark = s.is_dark_theme();
     let t = tok::theme(dark);
     let accent = crate::theme::accent(dark);
