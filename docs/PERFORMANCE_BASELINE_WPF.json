@@ -1,0 +1,16 @@
+{
+    "media_count":  10000,
+    "video_count":  2000,
+    "create_ms":  125.12,
+    "seed_ms":  14698.92,
+    "reopen_ms":  12.3,
+    "query_all_ms":  45.64,
+    "query_folder_ms":  3.34,
+    "search_ms":  4.38,
+    "sort_duration_desc_ms":  37.68,
+    "folders_ms":  4.1,
+    "video_durations_ms":  12.67,
+    "duplicate_regroup_ms":  7.93,
+    "duplicate_groups":  200,
+    "peak_working_set_mb":  70.9
+}

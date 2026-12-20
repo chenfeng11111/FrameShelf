@@ -38,6 +38,24 @@ FrameShelf 不自行编译 mpv / FFmpeg。随发布物分发的 `libmpv-2.dll` �
   `third_party/libmpv-dependencies.md` 中的上游仓库地址与构建日期说明，相关残余风险由维护者确认接受。
   相关说明见 `third_party/README.md`、`third_party/libmpv-dependencies.md` 与 `docs/RUST_REWRITE_PLAN.md` 2.4 节。
 
+## 随包运行库：Microsoft Visual C++ Runtime（x64）
+
+FrameShelf 的 `frameshelf.exe` 由 MSVC 工具链构建并动态链接 C++ 运行库，导入
+`MSVCP140.dll` 与 `VCRUNTIME140.dll`，其中 `msvcp140.dll` 还依赖
+`VCRUNTIME140_1.dll`。为保证便携目录在干净 Windows 10 2004+ / Windows 11 x64 上
+无需预装 VC++ Redistributable 即可直接运行，`scripts/build.ps1` 会从本机 Visual Studio
+的 VC Redist 目录复制以下未修改的 x64 运行库到 `dist/FrameShelf/` 根目录：
+
+- `msvcp140.dll`
+- `vcruntime140.dll`
+- `vcruntime140_1.dll`
+
+当前构建随附版本：`14.44.35211.0`（Visual Studio 2022，VC Redist `14.44.35112`）。
+许可证：Microsoft Visual C++ Redistributable 许可条款；官方可再发行组件与可分发代码清单见
+<https://aka.ms/vs/17/release/vc_redist.x64.exe>、<https://aka.ms/vs/17/redist.txt>；
+说明见 `licenses/msvc-runtime/README.md`。Windows 10 2004+ / Windows 11 的 Universal CRT
+（`api-ms-win-crt-*.dll`）属于操作系统组件，不随包分发。
+
 ## 其他组件清单
 
 | 组件 | 版本 | 许可证 | 源码获取地址 | 用途 | 核验状态 / 备注 |

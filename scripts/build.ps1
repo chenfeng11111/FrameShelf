@@ -25,11 +25,21 @@
 
 .PARAMETER MediaInfoDir
     Optional directory to search for MediaInfo*.dll before the default paths.
+
+.PARAMETER VCRuntimeDir
+    Optional directory containing the x64 Microsoft.VC143.CRT runtime DLLs
+    (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll). When omitted the
+    script discovers the newest Visual Studio VC Redist directory.
+
+.PARAMETER Zip
+    Also create dist/FrameShelf-<version>-win64.zip and its .sha256 file.
 #>
 [CmdletBinding()]
 param(
     [switch]$AllowIncomplete,
-    [string]$MediaInfoDir = ''
+    [string]$MediaInfoDir = '',
+    [string]$VCRuntimeDir = '',
+    [switch]$Zip
 )
 
 Set-StrictMode -Version Latest
@@ -54,9 +64,53 @@ function Get-Sha256Lower([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Test-VCRuntimeDir([string]$Dir) {
+    if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+    foreach ($name in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $name) -PathType Leaf)) { return $false }
+    }
+    return $true
+}
+
+function Find-VCRuntimeDir([string]$ExplicitDir) {
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitDir)) {
+        if (Test-VCRuntimeDir $ExplicitDir) { return (Resolve-Path -LiteralPath $ExplicitDir).Path }
+        return $null
+    }
+
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($env:VCToolsRedistDir)) {
+        $candidates.Add((Join-Path $env:VCToolsRedistDir 'x64\Microsoft.VC143.CRT'))
+    }
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+        $installs = @(& $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null)
+        foreach ($install in $installs) {
+            if ([string]::IsNullOrWhiteSpace($install)) { continue }
+            $redistRoot = Join-Path $install.Trim() 'VC\Redist\MSVC'
+            if (-not (Test-Path -LiteralPath $redistRoot -PathType Container)) { continue }
+            foreach ($versionDir in @(Get-ChildItem -LiteralPath $redistRoot -Directory | Sort-Object Name -Descending)) {
+                $candidates.Add((Join-Path $versionDir.FullName 'x64\Microsoft.VC143.CRT'))
+            }
+        }
+    }
+    foreach ($pattern in @(
+        'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT',
+        'C:\Program Files (x86)\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT')) {
+        foreach ($dir in @(Get-Item -Path $pattern -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)) {
+            $candidates.Add($dir.FullName)
+        }
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-VCRuntimeDir $candidate) { return (Resolve-Path -LiteralPath $candidate).Path }
+    }
+    return $null
+}
+
 Push-Location $RepoRoot
 $stageDir = $null
 $backupDir = $null
+$zipTemp = $null
 $swapped = $false
 try {
     # -----------------------------------------------------------------------
@@ -134,6 +188,22 @@ try {
         $msg = 'libmpv-2.dll is missing from dist/FrameShelf/. Run scripts/fetch-libmpv.ps1 to download and verify the pinned prebuilt libmpv.'
         $missing.Add('libmpv-2.dll')
         Write-Warn $msg
+    }
+
+    # -----------------------------------------------------------------------
+    # 3b. Microsoft Visual C++ Runtime (x64) for clean Windows environments
+    # -----------------------------------------------------------------------
+    $resolvedVcDir = Find-VCRuntimeDir $VCRuntimeDir
+    if ($null -ne $resolvedVcDir) {
+        foreach ($rtName in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+            $rtSrc = Join-Path $resolvedVcDir $rtName
+            Copy-Item -LiteralPath $rtSrc -Destination (Join-Path $outDir $rtName) -Force
+            $rtVersion = (Get-Item -LiteralPath $rtSrc).VersionInfo.FileVersion
+            Write-Info "Copied VC Runtime $rtName ($rtVersion) from $resolvedVcDir"
+        }
+    } else {
+        $missing.Add('VC++ Runtime x64 DLLs (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll)')
+        Write-Warn 'Visual C++ x64 Runtime DLLs were not found. Install the MSVC redistributable files or pass -VCRuntimeDir <dir>.'
     }
 
     # -----------------------------------------------------------------------
@@ -234,6 +304,16 @@ try {
         Write-Warn "dist/sources/ is missing; run scripts/package-sources.ps1 first."
     }
 
+    # ZIP (DOS) timestamps cannot represent files older than 1980 (some upstream
+    # license texts carry 1970 mtimes); clamp those timestamps in the staged copy.
+    $minZipTime = [datetime]'1980-01-02'
+    foreach ($oldFile in @(Get-ChildItem -LiteralPath $outDir -Recurse -File -Force | Where-Object { $_.LastWriteTime -lt $minZipTime })) {
+        try { $oldFile.LastWriteTime = $minZipTime } catch { }
+    }
+    foreach ($oldDir in @(Get-ChildItem -LiteralPath $outDir -Recurse -Directory -Force | Where-Object { $_.LastWriteTime -lt $minZipTime } | Sort-Object FullName -Descending)) {
+        try { $oldDir.LastWriteTime = $minZipTime } catch { }
+    }
+
     # -----------------------------------------------------------------------
     # 6. Summary
     # -----------------------------------------------------------------------
@@ -283,11 +363,32 @@ try {
         }
     }
 
+    if ($Zip) {
+        $versionText = [string]$exeInfo.FileVersion
+        if ([string]::IsNullOrWhiteSpace($versionText)) { $versionText = 'dev' }
+        $versionText = $versionText.Trim()
+        $zipName = "FrameShelf-$versionText-win64.zip"
+        $zipPath = Join-Path $distRoot $zipName
+        $zipTemp = Join-Path $distRoot ".$zipName.$runId.tmp.zip"
+        if (Test-Path -LiteralPath $zipTemp) { Remove-Item -LiteralPath $zipTemp -Force }
+        Write-Info "Creating portable zip $zipName"
+        Compress-Archive -Path $finalDir -DestinationPath $zipTemp -CompressionLevel Optimal
+        Move-Item -LiteralPath $zipTemp -Destination $zipPath -Force
+        $zipTemp = $null
+        $zipHash = Get-Sha256Lower $zipPath
+        $hashPath = "$zipPath.sha256"
+        [System.IO.File]::WriteAllText($hashPath, "$zipHash  $zipName`n", (New-Object System.Text.UTF8Encoding($false)))
+        Write-Info "Portable zip ready: $zipPath (sha256 $zipHash)"
+    }
+
     Write-Info "Package complete: $finalDir"
     exit 0
 } finally {
     if ($null -ne $stageDir -and (Test-Path -LiteralPath $stageDir)) {
         Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $zipTemp -and (Test-Path -LiteralPath $zipTemp)) {
+        Remove-Item -LiteralPath $zipTemp -Force -ErrorAction SilentlyContinue
     }
     Pop-Location
 }

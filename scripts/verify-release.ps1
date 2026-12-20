@@ -123,6 +123,7 @@ try {
         'licenses/skia/LICENSE-rust-skia',
         'licenses/libmpv-static/README.md',
         'licenses/libmpv-static/manifest.json',
+        'licenses/msvc-runtime/README.md',
         'licenses/mediainfo/LICENSE',
         'licenses/rusqlite/LICENSE',
         'licenses/rusqlite/LICENSE-libsqlite3-sys',
@@ -313,6 +314,22 @@ try {
             } else {
                 Write-Info 'Package MediaInfo dependency libcrypto-4-x64.dll present'
             }
+        }
+
+        $vcRuntimeMissing = 0
+        foreach ($rtName in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+            $rtPath = Join-Path $DistDir $rtName
+            if (-not (Test-Path -LiteralPath $rtPath -PathType Leaf)) {
+                if ($AllowIncomplete) {
+                    Write-WarnLine "Package VC Runtime $rtName is missing (allowed by -AllowIncomplete)."
+                } else {
+                    Add-Error "Package VC Runtime DLL is missing: $rtName"
+                }
+                $vcRuntimeMissing++
+            }
+        }
+        if ($vcRuntimeMissing -eq 0) {
+            Write-Info 'Package VC Runtime x64 DLLs present (msvcp140, vcruntime140, vcruntime140_1)'
         }
 
         $sourcesDir = Join-Path $RepoRoot 'dist\sources'

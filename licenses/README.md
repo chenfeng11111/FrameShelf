@@ -72,6 +72,12 @@ LICENSE 外，其余均从 Cargo.lock 锁定版本的 crates.io 包或上游源�
 - 固定版本：mpv / FFmpeg 来自固定 commit 源码归档；其余按 `third_party/libmpv-dependencies.md` 标注的 tag/分支或上游默认分支 HEAD 抓取，未固定项无法保证与二进制构建时逐字节一致。
 - `third_party/libmpv-dependencies.md` 中未逐项固定的静态依赖：维护者已确认（2026-12-20）接受现状，不逐项固定/归档其源码，保留上游仓库地址与构建日期说明，残余风险由维护者确认接受。
 
+## Microsoft Visual C++ Runtime（x64）
+
+- 随包文件：`dist/FrameShelf/msvcp140.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`（从本机 Visual Studio VC Redist 目录复制，未修改；当前版本 `14.44.35211.0`）。
+- 说明：`msvc-runtime/README.md` — 来源、版本、官方可再发行组件与许可说明。
+- 许可：Microsoft Visual C++ Redistributable 许可条款（可分发代码清单见 <https://aka.ms/vs/17/redist.txt>）。
+
 ## rusqlite / libsqlite3-sys
 
 - 上游：https://github.com/rusqlite/rusqlite
