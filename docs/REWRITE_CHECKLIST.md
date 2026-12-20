@@ -386,7 +386,7 @@
 - [ ] P5-15 **更新路径验证**：拉取新源码/标签后重新执行构建脚本并运行构建产物；用户资源库（`.frameshelf` 在库文件夹内）与 `%LOCALAPPDATA%\FrameShelf\settings.json` 保持不变、继续可用；不依赖 WebView2 等额外运行时 — 来源：PLAN §1.3 门禁 6、§2.1、Phase 5；验证：人工回归；旧实现：对照 `Services/AppSettingsService.cs:136-140`、`Models/Library.cs:32-38`
 - [ ] P5-16 **干净环境与分发产物**：`dist/FrameShelf/` 在干净 Windows 10 2004+ / Windows 11 x64 可直接运行；MSVC 运行库依赖已处理（静态 CRT 或随附 VC Runtime）；可提供便携 zip；MSIX/安装器为可选，不作为必需项；ffmpeg 缩略图兜底仍由用户 PATH 或 `ffmpegPath` 配置提供 — 来源：PLAN §1.3 门禁 6、Phase 5、README「环境要求」；验证：人工回归；旧实现：`Services/FfmpegThumbnailGenerator.cs:41-49`
 - [ ] P5-17 **许可证合规**：随发布物提供 GPLv2+ 许可证全文、第三方许可声明（`licenses/`、`THIRD_PARTY_NOTICES.md`）、对应版本 mpv/FFmpeg 源码获取方式（源码包或有效书面 offer）与构建脚本；关于页包含 mpv/FFmpeg 等署名与源码获取地址；`LICENSE` 为 GPLv2 全文且源码/README 标注“or later”；确认第三方预编译带来的 GPLv3 组合条款与静态依赖源码提供方式已由维护者认可；发布校验脚本校验版本与随包 DLL 一致 — 来源：PLAN §1.3 门禁 5、§2.4、§6；验证：人工回归 + 发布校验脚本；旧实现：`legacy/wpf/README.md:169-176`（归档说明；Rust 新发布物按 PLAN 补齐）
-- [ ] P5-18 **应用图标与版本信息**：主程序图标、版本信息、关于页（含第三方署名/源码地址）、中文界面文案完整 — 来源：PLAN Phase 5；验证：人工回归；旧实现：`legacy/wpf/src/FrameShelf.App/Assets/FrameShelf.ico`、`FrameShelf-icon.png`、`AssemblyInfo.cs`
+- [x] P5-18 **应用图标与版本信息**：主程序图标、版本信息、关于页（含第三方署名/源码地址）、中文界面文案完整 — 来源：PLAN Phase 5；验证：人工回归；旧实现：`legacy/wpf/src/FrameShelf.App/Assets/FrameShelf.ico`、`FrameShelf-icon.png`、`AssemblyInfo.cs`。**结果（2026-12-20）**：新增 `crates/frameshelf-app/assets/FrameShelf.ico`、`app.rc` 与 `build.rs`，通过 Windows SDK `rc.exe` 嵌入图标与版本资源；工具栏新增「关于」按钮，弹窗展示版本、GPL-2.0-or-later 许可证、mpv/FFmpeg 等第三方署名与源码地址；`verify-release.ps1` 校验 exe 版本信息
 
 ### 5.5 Dogfood、退出门禁与架构预留
 

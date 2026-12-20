@@ -161,7 +161,15 @@ try {
     } else {
         Write-Info "Checking package: $DistDir"
 
-        Require-File (Join-Path $DistDir 'frameshelf.exe') 'frameshelf.exe' | Out-Null
+        $exePath = Join-Path $DistDir 'frameshelf.exe'
+        if (Require-File $exePath 'frameshelf.exe') {
+            $versionInfo = (Get-Item -LiteralPath $exePath).VersionInfo
+            if ([string]::IsNullOrWhiteSpace($versionInfo.ProductName) -or [string]::IsNullOrWhiteSpace($versionInfo.FileVersion)) {
+                Add-Error 'Package frameshelf.exe has no embedded version information.'
+            } else {
+                Write-Info "Package frameshelf.exe version: $($versionInfo.ProductName) $($versionInfo.FileVersion)"
+            }
+        }
 
         $packagedDll = Join-Path $DistDir 'libmpv-2.dll'
         if (Require-File $packagedDll 'libmpv-2.dll') {

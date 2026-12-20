@@ -523,6 +523,44 @@ fn rating_tag_picker_and_rating_note_flow() {
 }
 
 #[test]
+fn about_dialog_shows_version_license_and_third_party_links() {
+    let mut rt = runtime_with(AppState::default());
+    rt.click("toolbar-about");
+    frame(&mut rt);
+    assert!(rt.find("dialog-message").is_some());
+    assert!(
+        elem_text(&rt, "dialog-message-title")
+            .unwrap_or_default()
+            .contains("关于 FrameShelf")
+    );
+    let body = elem_text(&rt, "dialog-message-body").unwrap_or_default();
+    for needle in [
+        "0.1.0",
+        "GPL-2.0-or-later",
+        "mpv",
+        "FFmpeg",
+        "https://github.com/mpv-player/mpv",
+        "https://github.com/FFmpeg/FFmpeg",
+        "THIRD_PARTY_NOTICES.md",
+        "dist/sources/",
+    ] {
+        assert!(
+            body.contains(needle),
+            "about body missing {needle:?}: {body}"
+        );
+    }
+    assert!(
+        rt.state
+            .message
+            .as_ref()
+            .is_some_and(|m| m.kind == frameshelf_ui::app_state::MessageKind::Info)
+    );
+    rt.click("dialog-message-ok");
+    frame(&mut rt);
+    assert!(rt.state.message.is_none());
+}
+
+#[test]
 fn reveal_folder_and_tag_picker_search_expansion_work() {
     let mut fx = Fixture::new("定位标签库");
     let nested_id = fx.add_file("旅行/2024/a.jpg", MediaKind::Image, b"a");

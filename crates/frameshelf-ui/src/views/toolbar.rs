@@ -193,6 +193,18 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         )
         .child(el().grow(1.0))
         .child(
+            components::button(
+                "toolbar-about",
+                "关于",
+                "关于 FrameShelf",
+                false,
+                true,
+                t,
+                accent,
+            )
+            .on_press(|s: &mut AppState, _tx: &mut Tx| s.open_about()),
+        )
+        .child(
             // simple library badge / hint when empty
             text(if has_library {
                 s.library.window_title()

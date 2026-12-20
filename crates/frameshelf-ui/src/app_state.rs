@@ -1085,6 +1085,11 @@ impl AppState {
         });
     }
 
+    /// 显示「关于 FrameShelf」对话框：版本、许可证与第三方署名/源码地址。
+    pub fn open_about(&mut self) {
+        self.show_info("关于 FrameShelf", about_text());
+    }
+
     pub fn confirm(
         &mut self,
         title: impl Into<String>,
@@ -1329,6 +1334,29 @@ impl Default for AppState {
     fn default() -> Self {
         Self::new(AppSettings::default(), AppServices::default())
     }
+}
+
+/// 构建「关于」对话框文本（版本、许可证、第三方组件署名与源码地址）。
+pub fn about_text() -> String {
+    format!(
+        "FrameShelf 版本 {version}\n\
+许可证：GPL-2.0-or-later（GNU General Public License v2 或更高版本）\n\
+\n\
+播放后端与媒体组件：\n\
+· libmpv（预编译包来自 shinchiro/mpv-winbuild-cmake）\n\
+  源码：https://github.com/mpv-player/mpv\n\
+· FFmpeg（GPL-3.0-or-later，组合分发自 libmpv）\n\
+  源码：https://github.com/FFmpeg/FFmpeg\n\
+  https://github.com/shinchiro/mpv-winbuild-cmake\n\
+· MediaInfo（BSD-2-Clause） https://mediaarea.net/MediaInfo\n\
+· Rune（MIT） https://github.com/anomalyco/rune\n\
+· Skia / skia-safe（BSD-3-Clause） https://skia.org\n\
+· rusqlite / SQLite（MIT / Public Domain） https://github.com/rusqlite/rusqlite\n\
+· windows-rs（MIT OR Apache-2.0） https://github.com/microsoft/windows-rs\n\
+\n\
+随发布物提供 THIRD_PARTY_NOTICES.md、licenses/ 与 dist/sources/（mpv/FFmpeg 对应源码包与构建说明）。",
+        version = env!("CARGO_PKG_VERSION"),
+    )
 }
 
 impl Drop for AppState {
