@@ -742,11 +742,7 @@ impl LibraryState {
     }
 
     pub fn window_title(&self) -> String {
-        if self.has_library() {
-            format!("FrameShelf — {}", self.display_name)
-        } else {
-            "FrameShelf".to_string()
-        }
+        "FrameShelf".to_string()
     }
 }
 

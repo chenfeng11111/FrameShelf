@@ -106,9 +106,9 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
         .child(
             text(if has_library {
-                format!("FrameShelf — {}", s.library.display_name)
+                s.library.display_name.clone()
             } else {
-                "FrameShelf".to_string()
+                String::new()
             })
             .key("app-title")
             .font(type_::TITLE)

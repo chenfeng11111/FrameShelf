@@ -289,7 +289,7 @@ fn empty_state_renders_columns_and_new_library_dialog_validates() {
     let center = rt.presented("pane-center").expect("center").0;
     let right = rt.presented("pane-right").expect("right").0;
     assert!(left[0] < center[0] && center[0] < right[0]);
-    assert!(text_exists(&rt, "FrameShelf"));
+    assert!(elem_text(&rt, "app-title").unwrap_or_default().is_empty());
     assert!(text_exists(&rt, "尚未打开资源库"));
     assert!(rt.find("empty-new-library").is_some());
     assert!(rt.find("empty-open-library").is_some());
@@ -322,16 +322,12 @@ fn open_library_browse_folder_filter_search_sort_zoom_selection_and_thumbs() {
     fx.store.add_tag_to_media(&[clip_id], tag.id).unwrap();
 
     let mut rt = runtime_with(fx.state());
-    let title = rt.state.library.window_title();
-    assert!(title.contains("FrameShelf — 测试资源库"));
+    assert_eq!(rt.state.library.window_title(), "FrameShelf");
     rt.frame(0.0);
+    assert_eq!(rt.window_title(), Some("FrameShelf"));
     assert_eq!(rt.state.browse.items.len(), 3);
     assert_eq!(rt.state.folder_tree.roots.len(), 2);
-    assert!(
-        elem_text(&rt, "app-title")
-            .unwrap_or_default()
-            .contains("测试资源库")
-    );
+    assert_eq!(elem_text(&rt, "app-title").as_deref(), Some("测试资源库"));
     assert!(
         elem_text(&rt, "browse-result-count")
             .unwrap_or_default()
@@ -1293,11 +1289,8 @@ fn new_library_dialog_creates_and_opens_library_and_reports_open_failure() {
     assert!(folder.join(".frameshelf").join("library.json").is_file());
     assert_eq!(rt.state.library.display_name, "NewLibrary");
     assert!(rt.state.dialog.is_none());
-    assert!(
-        elem_text(&rt, "app-title")
-            .unwrap_or_default()
-            .contains("FrameShelf — NewLibrary")
-    );
+    assert_eq!(elem_text(&rt, "app-title").as_deref(), Some("NewLibrary"));
+    assert_eq!(rt.window_title(), Some("FrameShelf"));
 
     // Opening a plain folder (not a library) fails gracefully with an error.
     let plain = temp.path().join("plain");

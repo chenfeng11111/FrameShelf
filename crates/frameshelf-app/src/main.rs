@@ -531,6 +531,10 @@ fn main() {
     if let (Some(left), Some(top)) = (settings.window_left, settings.window_top) {
         app = app.logical_position((left, top));
     }
+    // Use the icon resource embedded by build.rs so Rune applies it to the
+    // native title bar, taskbar and Alt+Tab for every window it creates.
+    #[cfg(target_os = "windows")]
+    rune::set_app_icon_resource(1);
     app.run();
 }
 
