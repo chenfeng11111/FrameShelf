@@ -268,103 +268,69 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .on_submit(|s: &mut AppState, _tx: &mut Tx| s.submit_search());
 
     let sort_label = sort_display_label(s.browse.sort_field, s.browse.sort_descending);
-    let sort_combo = el()
-        .key("browse-sort")
-        .role("combobox")
-        .label("排序方式")
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .w(176.0)
-        .h(28.0)
-        .px(8.0)
-        .gap(4.0)
-        .justify_between()
-        .items_center()
-        .radius(radius::SM)
-        .fill(t.bg)
-        .border(1.0, t.card_border)
-        .hover(t.hover)
-        .press(t.press)
-        .help("排序方式（含升序/降序）；选择“随机”会重新打乱顺序")
-        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            let entries = sort_entries();
-            let selected = sort_choice_id(s.browse.sort_field, s.browse.sort_descending);
-            tx.popup_menu(
-                PopupMenu::picker(entries, &selected),
-                "browse-sort",
-                |s: &mut AppState, picked, tx| {
-                    if let Some(id) = picked
-                        && let Some((field, descending)) = parse_sort_choice(&id)
-                    {
-                        s.set_sort(field, descending);
-                        tx.focus("pane-center", false);
-                    }
-                },
-            );
-        })
-        .child(
-            text(format!("排序：{sort_label}"))
-                .font(type_::LABEL)
-                .color(t.text)
-                .truncate(),
-        )
-        .child(
-            text("▾")
-                .font(crate::theme::CAPTION)
-                .color(t.text_secondary),
+    let sort_combo = components::dropdown_trigger(
+        "browse-sort",
+        "combobox",
+        "排序方式",
+        format!("排序：{sort_label}"),
+        true,
+        false,
+        t,
+        accent,
+    )
+    .w(176.0)
+    .help("排序方式（含升序/降序）；选择“随机”会重新打乱顺序")
+    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+        let entries = sort_entries();
+        let selected = sort_choice_id(s.browse.sort_field, s.browse.sort_descending);
+        tx.popup_menu(
+            PopupMenu::picker(entries, &selected),
+            "browse-sort",
+            |s: &mut AppState, picked, tx| {
+                if let Some(id) = picked
+                    && let Some((field, descending)) = parse_sort_choice(&id)
+                {
+                    s.set_sort(field, descending);
+                    tx.focus("pane-center", false);
+                }
+            },
         );
+    });
 
     let rating_filter = RatingFilter::OPTIONS[s.browse.rating_filter.index()];
-    let rating_combo = el()
-        .key("browse-rating-filter")
-        .role("combobox")
-        .label("评分筛选")
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .w(156.0)
-        .h(28.0)
-        .px(8.0)
-        .gap(4.0)
-        .justify_between()
-        .items_center()
-        .radius(radius::SM)
-        .fill(t.bg)
-        .border(1.0, t.card_border)
-        .hover(t.hover)
-        .press(t.press)
-        .help("评分筛选")
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
-            let entries: Vec<(String, String)> = RatingFilter::OPTIONS
-                .iter()
-                .enumerate()
-                .map(|(index, filter)| (index.to_string(), filter.label().to_string()))
-                .collect();
-            let selected = s.browse.rating_filter.index().to_string();
-            tx.popup_menu(
-                PopupMenu::picker(entries, &selected),
-                "browse-rating-filter",
-                |s: &mut AppState, picked, tx| {
-                    if let Some(id) = picked
-                        && let Ok(index) = id.parse::<usize>()
-                        && let Some(filter) = RatingFilter::OPTIONS.get(index)
-                    {
-                        s.set_rating_filter(*filter);
-                        tx.focus("pane-center", false);
-                    }
-                },
-            );
-        })
-        .child(
-            text(format!("评分：{}", rating_filter.label()))
-                .font(type_::LABEL)
-                .color(t.text)
-                .truncate(),
-        )
-        .child(
-            text("▾")
-                .font(crate::theme::CAPTION)
-                .color(t.text_secondary),
+    let rating_combo = components::dropdown_trigger(
+        "browse-rating-filter",
+        "combobox",
+        "评分筛选",
+        format!("评分：{}", rating_filter.label()),
+        true,
+        false,
+        t,
+        accent,
+    )
+    .w(156.0)
+    .help("评分筛选")
+    .on_press(|s: &mut AppState, tx: &mut Tx| {
+        let entries: Vec<(String, String)> = RatingFilter::OPTIONS
+            .iter()
+            .enumerate()
+            .map(|(index, filter)| (index.to_string(), filter.label().to_string()))
+            .collect();
+        let selected = s.browse.rating_filter.index().to_string();
+        tx.popup_menu(
+            PopupMenu::picker(entries, &selected),
+            "browse-rating-filter",
+            |s: &mut AppState, picked, tx| {
+                if let Some(id) = picked
+                    && let Ok(index) = id.parse::<usize>()
+                    && let Some(filter) = RatingFilter::OPTIONS.get(index)
+                {
+                    s.set_rating_filter(*filter);
+                    tx.focus("pane-center", false);
+                }
+            },
         );
+    });
 
     let checked_tag_count = s.browse.checked_tag_ids.len();
     let tag_filter_caption = if checked_tag_count == 0 {
@@ -373,43 +339,21 @@ fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         format!("标签筛选（{checked_tag_count}）")
     };
     let tag_filter_active = s.browse.tag_filter_open || checked_tag_count > 0;
-    let tag_filter_button = el()
-        .key("browse-tag-filter")
-        .role("button")
-        .label("按标签筛选")
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
-        .h(28.0)
-        .px(12.0)
-        .center()
-        .radius(radius::SM)
-        .fill(if tag_filter_active {
-            accent.alpha(0.16)
-        } else {
-            t.card
-        })
-        .border(
-            1.0,
-            if tag_filter_active {
-                accent
-            } else {
-                t.card_border
-            },
-        )
-        .hover(t.hover)
-        .press(t.press)
-        .shadow(1.0, 1.5, t.shadow_soft)
-        .help("按标签筛选")
-        .on_layout(|s: &mut AppState, rect: [f32; 4]| {
-            s.layout_probe.tag_filter_rect.set(rect);
-        })
-        .on_press(|s: &mut AppState, _tx: &mut Tx| s.toggle_tag_filter_popup())
-        .child(
-            text(format!("{tag_filter_caption} ▾"))
-                .font(type_::LABEL)
-                .color(t.text),
-        );
+    let tag_filter_button = components::dropdown_trigger(
+        "browse-tag-filter",
+        "button",
+        "按标签筛选",
+        tag_filter_caption,
+        true,
+        tag_filter_active,
+        t,
+        accent,
+    )
+    .help("按标签筛选")
+    .on_layout(|s: &mut AppState, rect: [f32; 4]| {
+        s.layout_probe.tag_filter_rect.set(rect);
+    })
+    .on_press(|s: &mut AppState, _tx: &mut Tx| s.toggle_tag_filter_popup());
 
     let mut toolbar = row()
         .key("browse-toolbar")

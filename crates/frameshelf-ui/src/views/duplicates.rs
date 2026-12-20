@@ -303,56 +303,44 @@ fn build_left_results(
     let selected_tolerance =
         frameshelf_core::rules::duplicate_scan::resolve_tolerance(dup.tolerance_ms);
     let controls_disabled = dup.is_scanning;
-    let tolerance_combo = el()
-        .key("dup-tolerance-combo")
-        .role("combobox")
-        .label("时长容差")
-        .focusable(!controls_disabled)
-        .cursor(if controls_disabled {
-            Cursor::Default
-        } else {
-            Cursor::Pointer
-        })
-        .w(132.0)
-        .h(26.0)
-        .px(6.0)
-        .center()
-        .radius(radius::SM)
-        .fill(t.bg)
-        .border(1.0, t.card_border)
-        .disabled(controls_disabled)
-        .help("组成员之间允许的最大时长差；改变容差只重新分组，不重新读取文件")
-        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            if s.duplicate.as_ref().is_some_and(|d| d.is_scanning) {
-                return;
-            }
-            let entries: Vec<(String, String)> = TOLERANCE_OPTIONS
-                .iter()
-                .map(|option| (option.tolerance_ms.to_string(), option.label.to_string()))
-                .collect();
-            let selected = s
-                .duplicate
-                .as_ref()
-                .map(|d| d.tolerance_ms)
-                .unwrap_or(1000)
-                .to_string();
-            tx.popup_menu(
-                PopupMenu::picker(entries, &selected),
-                "dup-tolerance-combo",
-                |s: &mut AppState, picked, _| {
-                    if let Some(id) = picked
-                        && let Ok(ms) = id.parse::<i64>()
-                    {
-                        s.duplicate_change_tolerance(ms);
-                    }
-                },
-            );
-        })
-        .child(
-            text(selected_tolerance.label)
-                .font(type_::LABEL)
-                .color(t.text),
+    let tolerance_combo = components::dropdown_trigger(
+        "dup-tolerance-combo",
+        "combobox",
+        "时长容差",
+        selected_tolerance.label,
+        !controls_disabled,
+        false,
+        t,
+        accent,
+    )
+    .w(140.0)
+    .help("组成员之间允许的最大时长差；改变容差只重新分组，不重新读取文件")
+    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+        if s.duplicate.as_ref().is_some_and(|d| d.is_scanning) {
+            return;
+        }
+        let entries: Vec<(String, String)> = TOLERANCE_OPTIONS
+            .iter()
+            .map(|option| (option.tolerance_ms.to_string(), option.label.to_string()))
+            .collect();
+        let selected = s
+            .duplicate
+            .as_ref()
+            .map(|d| d.tolerance_ms)
+            .unwrap_or(1000)
+            .to_string();
+        tx.popup_menu(
+            PopupMenu::picker(entries, &selected),
+            "dup-tolerance-combo",
+            |s: &mut AppState, picked, _| {
+                if let Some(id) = picked
+                    && let Ok(ms) = id.parse::<i64>()
+                {
+                    s.duplicate_change_tolerance(ms);
+                }
+            },
         );
+    });
 
     let include_subfolders = components::checkbox(
         "dup-include-subfolders",
@@ -933,48 +921,42 @@ fn build_preview_pane(
     let is_video = candidate.is_some_and(|c| c.record.kind == MediaKind::Video);
     let speed_combo = if is_video {
         Some(
-            el().key("dup-speed-combo")
-                .role("combobox")
-                .label("播放速度")
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .w(82.0)
-                .h(26.0)
-                .px(6.0)
-                .center()
-                .radius(radius::SM)
-                .fill(t.bg)
-                .border(1.0, t.card_border)
-                .help("播放速度（倍速）；播放时也可按 [ / ] 减速 / 加速")
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    let entries: Vec<(String, String)> = playback_rates::SUPPORTED
-                        .iter()
-                        .map(|rate| (rate.to_string(), playback_rates::format(*rate)))
-                        .collect();
-                    let selected = s
-                        .duplicate
-                        .as_ref()
-                        .map(|d| playback_rates::normalize(d.preview.playback_rate))
-                        .unwrap_or(1.0)
-                        .to_string();
-                    tx.popup_menu(
-                        PopupMenu::picker(entries, &selected),
-                        "dup-speed-combo",
-                        |s: &mut AppState, picked, tx| {
-                            if let Some(id) = picked
-                                && let Ok(rate) = id.parse::<f64>()
-                            {
-                                s.duplicate_preview_set_speed(rate);
-                            }
-                            tx.focus("preview-pane", true);
-                        },
-                    );
-                })
-                .child(
-                    text(playback_rates::format(dup.preview.playback_rate))
-                        .font(type_::LABEL)
-                        .color(t.text),
-                ),
+            components::dropdown_trigger(
+                "dup-speed-combo",
+                "combobox",
+                "播放速度",
+                playback_rates::format(dup.preview.playback_rate),
+                true,
+                false,
+                t,
+                accent,
+            )
+            .w(92.0)
+            .help("播放速度（倍速）；播放时也可按 [ / ] 减速 / 加速")
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                let entries: Vec<(String, String)> = playback_rates::SUPPORTED
+                    .iter()
+                    .map(|rate| (rate.to_string(), playback_rates::format(*rate)))
+                    .collect();
+                let selected = s
+                    .duplicate
+                    .as_ref()
+                    .map(|d| playback_rates::normalize(d.preview.playback_rate))
+                    .unwrap_or(1.0)
+                    .to_string();
+                tx.popup_menu(
+                    PopupMenu::picker(entries, &selected),
+                    "dup-speed-combo",
+                    |s: &mut AppState, picked, tx| {
+                        if let Some(id) = picked
+                            && let Ok(rate) = id.parse::<f64>()
+                        {
+                            s.duplicate_preview_set_speed(rate);
+                        }
+                        tx.focus("preview-pane", true);
+                    },
+                );
+            })
         )
     } else {
         None

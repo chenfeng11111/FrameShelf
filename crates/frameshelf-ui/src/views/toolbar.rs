@@ -16,16 +16,13 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     let busy = s.is_busy();
 
     let recent_enabled = !s.settings.recent_libraries.is_empty();
-    let recent = components::button(
+    let recent = components::dropdown_trigger(
         "toolbar-recent",
+        "button",
         "最近打开的资源库",
-        if recent_enabled {
-            "最近 ▾"
-        } else {
-            "最近"
-        },
-        false,
+        "最近",
         recent_enabled,
+        false,
         t,
         accent,
     )

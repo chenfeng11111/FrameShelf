@@ -114,6 +114,65 @@ pub fn danger_button(
         }))
 }
 
+/// Shared style for every button that opens a dropdown menu or popup panel.
+///
+/// Keeps dropdown triggers aligned with the neutral raised-button look: card surface,
+/// hairline border, trailing chevron, and the same hover/press/shadow feedback.
+pub fn dropdown_trigger(
+    key: impl Into<String>,
+    role: &'static str,
+    label: impl Into<String>,
+    caption: impl Into<String>,
+    enabled: bool,
+    active: bool,
+    t: Theme,
+    accent: Color,
+) -> El {
+    let caption = caption.into();
+    let background = if active { accent.alpha(0.16) } else { t.card };
+    let border = if active { accent } else { t.card_border };
+    let foreground = if enabled { t.text } else { t.text_secondary };
+    let caret = if active {
+        accent
+    } else if enabled {
+        t.text_secondary
+    } else {
+        t.text_secondary
+    };
+    let mut base = el()
+        .key(key.into())
+        .role(role)
+        .label(label.into())
+        .focusable(enabled)
+        .cursor(if enabled {
+            Cursor::Pointer
+        } else {
+            Cursor::Default
+        })
+        .h(28.0)
+        .px(10.0)
+        .gap(6.0)
+        .justify_between()
+        .items_center()
+        .radius(radius::SM)
+        .fill(background)
+        .border(1.0, border);
+    if enabled {
+        base = base
+            .hover(t.hover)
+            .press(t.press)
+            .shadow(1.0, 1.5, t.shadow_soft);
+    }
+    base.disabled(!enabled)
+        .child(
+            text(caption)
+                .font(type_::LABEL)
+                .color(foreground)
+                .truncate(),
+        )
+        .child(text("▾").font(theme::CAPTION).color(caret))
+}
+
 pub fn section_heading(caption: impl Into<String>, t: Theme) -> El {
     let caption: String = caption.into();
     text(caption).font(type_::SECTION).color(t.text_secondary)

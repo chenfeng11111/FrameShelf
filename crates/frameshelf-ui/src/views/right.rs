@@ -69,44 +69,37 @@ fn build_preview(s: &AppState, width: f32, height: f32, t: Theme, accent: Color,
 
     // Speed selector only applies to videos (legacy IsVideo visibility).
     let speed_controls = if is_video {
-        let speed_combo = el()
-            .key("speed-combo")
-            .role("combobox")
-            .label("播放速度")
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .w(82.0)
-            .h(26.0)
-            .px(6.0)
-            .center()
-            .radius(radius::SM)
-            .fill(t.bg)
-            .border(1.0, t.card_border)
-            .help("播放速度（倍速）；播放时也可按 [ / ] 减速 / 加速")
-            .on_press(|s: &mut AppState, tx: &mut Tx| {
-                let entries: Vec<(String, String)> = playback_rates::SUPPORTED
-                    .iter()
-                    .map(|rate| (rate.to_string(), playback_rates::format(*rate)))
-                    .collect();
-                let selected = playback_rates::normalize(s.preview.playback_rate).to_string();
-                tx.popup_menu(
-                    PopupMenu::picker(entries, &selected),
-                    "speed-combo",
-                    |s: &mut AppState, picked, tx| {
-                        if let Some(id) = picked
-                            && let Ok(rate) = id.parse::<f64>()
-                        {
-                            s.preview_set_speed(rate);
-                        }
-                        tx.focus("pane-preview", true);
-                    },
-                );
-            })
-            .child(
-                text(playback_rates::format(s.preview.playback_rate))
-                    .font(type_::LABEL)
-                    .color(t.text),
+        let speed_combo = components::dropdown_trigger(
+            "speed-combo",
+            "combobox",
+            "播放速度",
+            playback_rates::format(s.preview.playback_rate),
+            true,
+            false,
+            t,
+            accent,
+        )
+        .w(92.0)
+        .help("播放速度（倍速）；播放时也可按 [ / ] 减速 / 加速")
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            let entries: Vec<(String, String)> = playback_rates::SUPPORTED
+                .iter()
+                .map(|rate| (rate.to_string(), playback_rates::format(*rate)))
+                .collect();
+            let selected = playback_rates::normalize(s.preview.playback_rate).to_string();
+            tx.popup_menu(
+                PopupMenu::picker(entries, &selected),
+                "speed-combo",
+                |s: &mut AppState, picked, tx| {
+                    if let Some(id) = picked
+                        && let Ok(rate) = id.parse::<f64>()
+                    {
+                        s.preview_set_speed(rate);
+                    }
+                    tx.focus("pane-preview", true);
+                },
             );
+        });
         let mut controls = row().gap(6.0).items_center().child(
             text("倍速")
                 .font(type_::LABEL)

@@ -108,50 +108,41 @@ fn build_folder_tree(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
         );
     if s.folder_tree.has_folders {
         header = header.child(
-            el().key("folder-sort-combo")
-                .role("combobox")
-                .label("文件夹排序方式")
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .h(24.0)
-                .px(6.0)
-                .center()
-                .radius(radius::SM)
-                .fill(t.bg)
-                .border(1.0, t.card_border)
-                .help("顶层文件夹可按名称排序，或按「置顶」记录的手动顺序显示；子文件夹始终按名称排序")
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    let entries = vec![
-                        ("name".to_string(), "按名称排序".to_string()),
-                        ("manual".to_string(), "手动排序".to_string()),
-                    ];
-                    let selected = s.folder_tree.sort_mode.as_str();
-                    tx.popup_menu(
-                        PopupMenu::picker(entries, selected),
-                        "folder-sort-combo",
-                        |s: &mut AppState, picked, _| {
-                            let mode = match picked {
-                                Some("manual") => {
-                                    frameshelf_core::models::FolderSortMode::Manual
-                                }
-                                Some("name") => frameshelf_core::models::FolderSortMode::Name,
-                                _ => return,
-                            };
-                            s.set_folder_sort_mode(mode);
-                        },
-                    );
-                })
-                .child(
-                    text(format!(
-                        "{} ▾",
-                        match s.folder_tree.sort_mode {
-                            frameshelf_core::models::FolderSortMode::Name => "按名称排序",
-                            frameshelf_core::models::FolderSortMode::Manual => "手动排序",
-                        }
-                    ))
-                    .font(type_::LABEL)
-                    .color(t.text),
-                ),
+            components::dropdown_trigger(
+                "folder-sort-combo",
+                "combobox",
+                "文件夹排序方式",
+                match s.folder_tree.sort_mode {
+                    frameshelf_core::models::FolderSortMode::Name => "按名称排序",
+                    frameshelf_core::models::FolderSortMode::Manual => "手动排序",
+                },
+                true,
+                false,
+                t,
+                accent,
+            )
+            .help("顶层文件夹可按名称排序，或按「置顶」记录的手动顺序显示；子文件夹始终按名称排序")
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                let entries = vec![
+                    ("name".to_string(), "按名称排序".to_string()),
+                    ("manual".to_string(), "手动排序".to_string()),
+                ];
+                let selected = s.folder_tree.sort_mode.as_str();
+                tx.popup_menu(
+                    PopupMenu::picker(entries, selected),
+                    "folder-sort-combo",
+                    |s: &mut AppState, picked, _| {
+                        let mode = match picked {
+                            Some("manual") => {
+                                frameshelf_core::models::FolderSortMode::Manual
+                            }
+                            Some("name") => frameshelf_core::models::FolderSortMode::Name,
+                            _ => return,
+                        };
+                        s.set_folder_sort_mode(mode);
+                    },
+                );
+            })
         );
     }
     header = header
@@ -470,60 +461,53 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
         );
     if has_groups {
         new_row = new_row.child(
-            el().key("tag-target-group")
-                .role("combobox")
-                .label("添加到分组")
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .w(92.0)
-                .h(28.0)
-                .px(8.0)
-                .center()
-                .radius(radius::SM)
-                .fill(t.bg)
-                .border(1.0, t.card_border)
-                .help(format!(
-                    "添加到分组：新建的标签会放入「{target_group_name}」"
-                ))
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    let entries: Vec<(String, String)> = s
-                        .tag_group_options()
-                        .into_iter()
-                        .map(|option| {
-                            (
-                                option
-                                    .id
-                                    .map(|id| id.to_string())
-                                    .unwrap_or_else(|| "-1".to_string()),
-                                option.name,
-                            )
-                        })
-                        .collect();
-                    let selected = s
-                        .catalog
-                        .selected_target_group
-                        .map(|id| id.to_string())
-                        .unwrap_or_else(|| "-1".to_string());
-                    tx.popup_menu(
-                        PopupMenu::picker(entries, &selected),
-                        "tag-target-group",
-                        |s: &mut AppState, picked, _| {
-                            if let Some(id) = picked {
-                                s.catalog.selected_target_group = if id == "-1" {
-                                    None
-                                } else {
-                                    id.parse::<i64>().ok()
-                                };
-                            }
-                        },
-                    );
-                })
-                .child(
-                    text(format!("{target_group_name} ▾"))
-                        .font(type_::LABEL)
-                        .color(t.text)
-                        .truncate(),
-                ),
+            components::dropdown_trigger(
+                "tag-target-group",
+                "combobox",
+                "添加到分组",
+                target_group_name.clone(),
+                true,
+                false,
+                t,
+                accent,
+            )
+            .w(96.0)
+            .help(format!(
+                "添加到分组：新建的标签会放入「{target_group_name}」"
+            ))
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                let entries: Vec<(String, String)> = s
+                    .tag_group_options()
+                    .into_iter()
+                    .map(|option| {
+                        (
+                            option
+                                .id
+                                .map(|id| id.to_string())
+                                .unwrap_or_else(|| "-1".to_string()),
+                            option.name,
+                        )
+                    })
+                    .collect();
+                let selected = s
+                    .catalog
+                    .selected_target_group
+                    .map(|id| id.to_string())
+                    .unwrap_or_else(|| "-1".to_string());
+                tx.popup_menu(
+                    PopupMenu::picker(entries, &selected),
+                    "tag-target-group",
+                    |s: &mut AppState, picked, _| {
+                        if let Some(id) = picked {
+                            s.catalog.selected_target_group = if id == "-1" {
+                                None
+                            } else {
+                                id.parse::<i64>().ok()
+                            };
+                        }
+                    },
+                );
+            })
         );
     }
     panel = panel.child(new_row);
