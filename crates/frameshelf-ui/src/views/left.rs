@@ -237,6 +237,36 @@ impl PaneSizeExt for El {
     }
 }
 
+fn count_badge(count: i32, key: Option<String>, t: Theme, dark: bool) -> El {
+    let _ = t;
+    let (bg, border, fg) = if dark {
+        (
+            crate::theme::rgba(0.22, 0.26, 0.34, 1.0),
+            crate::theme::rgba(0.32, 0.37, 0.47, 1.0),
+            crate::theme::rgba(0.94, 0.96, 1.0, 1.0),
+        )
+    } else {
+        (
+            crate::theme::rgba(0.84, 0.87, 0.93, 1.0),
+            crate::theme::rgba(0.68, 0.73, 0.82, 1.0),
+            crate::theme::rgba(0.16, 0.20, 0.27, 1.0),
+        )
+    };
+    let mut label = text(count.to_string())
+        .font(rune::TextStyle::new(10.0, 700.0))
+        .color(fg);
+    if let Some(key) = key {
+        label = label.key(key);
+    }
+    el().px(6.0)
+        .h(18.0)
+        .center()
+        .radius(9.0)
+        .fill(bg)
+        .border(1.0, border)
+        .child(label)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_folder_node(
     s: &AppState,
@@ -331,19 +361,12 @@ fn build_folder_node(
                 .grow(1.0)
                 .help(node.folder.clone().unwrap_or_default()),
         )
-        .child(
-            el().px(6.0)
-                .h(18.0)
-                .center()
-                .radius(8.0)
-                .fill(t.control_off)
-                .child(
-                    text(count.to_string())
-                        .key(format!("{row_key}-count"))
-                        .font(rune::TextStyle::new(10.0, 500.0))
-                        .color(crate::theme::muted(dark)),
-                ),
-        );
+        .child(count_badge(
+            count,
+            Some(format!("{row_key}-count")),
+            t,
+            dark,
+        ));
 
     let mut output = col().w_full().gap(1.0).child(row_el);
     if has_children && is_expanded {
@@ -425,9 +448,15 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
     );
 
     let has_groups = !s.catalog.groups.is_empty();
-    let new_row = row()
+    let target_group_name = s
+        .tag_group_options()
+        .into_iter()
+        .find(|option| option.id == s.catalog.selected_target_group)
+        .map(|option| option.name)
+        .unwrap_or_else(|| "未分组".to_string());
+    let mut new_row = row()
         .w_full()
-        .gap(6.0)
+        .gap(4.0)
         .items_center()
         .child(
             text_input(&s.catalog.new_tag_edit, type_::LABEL)
@@ -436,9 +465,10 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                 .placeholder("新标签名称", t.text_secondary)
                 .single_line()
                 .align_y(Align::Center)
-                .h(28.0)
-                .px(7.0)
+                .h(26.0)
+                .px(6.0)
                 .grow(1.0)
+                .min_w(60.0)
                 .radius(radius::SM)
                 .fill(t.bg)
                 .border(1.0, t.card_border)
@@ -458,82 +488,69 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                 t,
                 accent,
             )
-            .h(28.0)
+            .h(26.0)
+            .px(8.0)
             .on_press(|s: &mut AppState, _tx: &mut Tx| s.create_tag_from_input()),
         );
-    panel = panel.child(new_row);
-
     if has_groups {
-        let target_row = row()
-            .w_full()
-            .gap(6.0)
-            .items_center()
-            .child(
-                text("添加到")
-                    .font(type_::LABEL)
-                    .color(crate::theme::muted(dark)),
-            )
-            .child(
-                el().key("tag-target-group")
-                    .role("combobox")
-                    .label("新标签的分组")
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .grow(1.0)
-                    .h(26.0)
-                    .px(7.0)
-                    .center()
-                    .radius(radius::SM)
-                    .fill(t.bg)
-                    .border(1.0, t.card_border)
-                    .help("新建的标签放入这个分组")
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        let entries: Vec<(String, String)> = s
-                            .tag_group_options()
-                            .into_iter()
-                            .map(|option| {
-                                (
-                                    option
-                                        .id
-                                        .map(|id| id.to_string())
-                                        .unwrap_or_else(|| "-1".to_string()),
-                                    option.name,
-                                )
-                            })
-                            .collect();
-                        let selected = s
-                            .catalog
-                            .selected_target_group
-                            .map(|id| id.to_string())
-                            .unwrap_or_else(|| "-1".to_string());
-                        tx.popup_menu(
-                            PopupMenu::picker(entries, &selected),
-                            "tag-target-group",
-                            |s: &mut AppState, picked, _| {
-                                if let Some(id) = picked {
-                                    s.catalog.selected_target_group = if id == "-1" {
-                                        None
-                                    } else {
-                                        id.parse::<i64>().ok()
-                                    };
-                                }
-                            },
-                        );
-                    })
-                    .child(
-                        text(
-                            s.tag_group_options()
-                                .into_iter()
-                                .find(|option| option.id == s.catalog.selected_target_group)
-                                .map(|option| option.name)
-                                .unwrap_or_else(|| "未分组".to_string()),
-                        )
+        new_row = new_row.child(
+            el().key("tag-target-group")
+                .role("combobox")
+                .label("添加到分组")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .w(92.0)
+                .h(26.0)
+                .px(6.0)
+                .center()
+                .radius(radius::SM)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
+                .help(format!(
+                    "添加到分组：新建的标签会放入「{target_group_name}」"
+                ))
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    let entries: Vec<(String, String)> = s
+                        .tag_group_options()
+                        .into_iter()
+                        .map(|option| {
+                            (
+                                option
+                                    .id
+                                    .map(|id| id.to_string())
+                                    .unwrap_or_else(|| "-1".to_string()),
+                                option.name,
+                            )
+                        })
+                        .collect();
+                    let selected = s
+                        .catalog
+                        .selected_target_group
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "-1".to_string());
+                    tx.popup_menu(
+                        PopupMenu::picker(entries, &selected),
+                        "tag-target-group",
+                        |s: &mut AppState, picked, _| {
+                            if let Some(id) = picked {
+                                s.catalog.selected_target_group = if id == "-1" {
+                                    None
+                                } else {
+                                    id.parse::<i64>().ok()
+                                };
+                            }
+                        },
+                    );
+                })
+                .child(
+                    text(format!("{target_group_name} ▾"))
                         .font(type_::LABEL)
-                        .color(t.text),
-                    ),
-            );
-        panel = panel.child(target_row);
+                        .color(t.text)
+                        .truncate(),
+                ),
+        );
     }
+    panel = panel.child(new_row);
 
     if let Some(error) = &s.catalog.error_text {
         panel = panel.child(
@@ -664,17 +681,13 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                                 .help(tag_name.clone()),
                         )
                         .child(
-                            el().px(6.0)
-                                .h(18.0)
-                                .center()
-                                .radius(8.0)
-                                .fill(t.control_off)
-                                .help("使用该标签的媒体数量")
-                                .child(
-                                    text(tag.media_count.to_string())
-                                        .font(rune::TextStyle::new(10.0, 500.0))
-                                        .color(crate::theme::muted(dark)),
-                                ),
+                            count_badge(
+                                tag.media_count,
+                                Some(format!("tag-count-{tag_id}")),
+                                t,
+                                dark,
+                            )
+                            .help("使用该标签的媒体数量"),
                         )
                         .child(
                             components::flat_button(
