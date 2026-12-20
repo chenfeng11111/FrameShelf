@@ -196,7 +196,7 @@ impl AppState {
                     })) = state.dialog.as_mut()
                     {
                         *current = downloaded;
-                        *current_total = total.max(expected_size);
+                        *current_total = total;
                     }
                 });
             };

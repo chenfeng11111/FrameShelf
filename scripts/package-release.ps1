@@ -99,9 +99,12 @@ foreach ($oldFile in @(Get-ChildItem -LiteralPath $appStage -Recurse -File -Forc
 
 $files = @(Get-ChildItem -LiteralPath $appStage -Recurse -File -Force | Where-Object { $_.Name -ne 'files.sha256' } | Sort-Object FullName)
 $lines = New-Object System.Collections.Generic.List[string]
+$fileEntries = New-Object System.Collections.Generic.List[object]
 foreach ($file in $files) {
     $rel = $file.FullName.Substring($appStage.Length).TrimStart('\').Replace('\', '/')
-    $lines.Add("$(Get-Sha256Lower $file.FullName)  $rel")
+    $hash = Get-Sha256Lower $file.FullName
+    $lines.Add("$hash  $rel")
+    $fileEntries.Add([ordered]@{ path = $rel; size = $file.Length; sha256 = $hash })
 }
 Write-Utf8NoBom (Join-Path $appStage 'files.sha256') (($lines -join "`n") + "`n")
 Write-Info "files.sha256 lists $($lines.Count) file(s)"
@@ -126,6 +129,7 @@ if (-not [string]::IsNullOrWhiteSpace($NotesPath)) {
     $notes = (Get-Content -LiteralPath $NotesPath -Raw -Encoding UTF8).Replace("`r`n", "`n").Trim()
 }
 
+$fileEntriesArray = $fileEntries.ToArray()
 $manifest = [ordered]@{
     schema = 1
     version = $Version
@@ -138,11 +142,12 @@ $manifest = [ordered]@{
             url = "$($ReleaseBaseUrl.TrimEnd('/'))/v$Version/$updateZipName"
             size = $updateSize
             sha256 = $updateSha
+            files = $fileEntriesArray
         }
     )
 }
 $manifestPath = Join-Path $OutputDir 'latest.json'
-$manifestJson = ($manifest | ConvertTo-Json -Depth 6).Replace("`r`n", "`n")
+$manifestJson = ($manifest | ConvertTo-Json -Depth 8).Replace("`r`n", "`n")
 Write-Utf8NoBom $manifestPath ($manifestJson + "`n")
 Write-Info "Manifest: $manifestPath"
 

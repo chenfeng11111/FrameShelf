@@ -5,6 +5,7 @@
 
 pub mod apply;
 pub mod http;
+pub mod incremental;
 pub mod manifest;
 pub mod package;
 pub mod verify;
@@ -17,8 +18,8 @@ use std::sync::atomic::AtomicBool;
 use frameshelf_core::version::Version;
 pub use frameshelf_core::version::{current_version, current_version_text};
 
-use crate::manifest::{UpdateAsset, UpdateManifest, WINDOWS_TARGET};
-use crate::package::APP_EXE_NAME;
+use crate::manifest::{UpdateAsset, UpdateFile, UpdateManifest, WINDOWS_TARGET};
+use crate::package::{APP_EXE_NAME, FILES_MANIFEST_NAME};
 
 pub const GITHUB_REPO: &str = "chenfeng11111/FrameShelf";
 pub const DEFAULT_MANIFEST_URL: &str =
@@ -84,6 +85,8 @@ pub struct UpdateInfo {
     pub urls: Vec<String>,
     pub size: u64,
     pub sha256: String,
+    /// Optional complete target file list for incremental updates.
+    pub files: Vec<UpdateFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +148,7 @@ pub fn check_for_update(config: &UpdateConfig, current: Version) -> Result<Check
     }
     if latest > current {
         validate_asset(&asset)?;
+        let files = normalize_manifest_files(&asset.files)?;
         Ok(CheckOutcome::Available(UpdateInfo {
             version: latest,
             notes: manifest.notes,
@@ -152,6 +156,7 @@ pub fn check_for_update(config: &UpdateConfig, current: Version) -> Result<Check
             urls,
             size: asset.size,
             sha256: asset.sha256.trim().to_ascii_lowercase(),
+            files,
         }))
     } else {
         Ok(CheckOutcome::UpToDate { latest })
@@ -172,6 +177,39 @@ fn validate_asset(asset: &UpdateAsset) -> Result<(), String> {
     Ok(())
 }
 
+fn normalize_manifest_files(files: &[UpdateFile]) -> Result<Vec<UpdateFile>, String> {
+    let mut normalized = Vec::with_capacity(files.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for file in files {
+        let path = package::normalize_relative_path(&file.path)?;
+        if path == FILES_MANIFEST_NAME {
+            return Err(format!(
+                "更新清单的文件列表不能包含 {FILES_MANIFEST_NAME}"
+            ));
+        }
+        let sha = file.sha256.trim().to_ascii_lowercase();
+        if sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(format!("更新清单中文件 {path} 的 sha256 无效"));
+        }
+        if !seen.insert(path.clone()) {
+            return Err(format!("更新清单的文件列表包含重复路径：{path}"));
+        }
+        normalized.push(UpdateFile {
+            path,
+            size: file.size,
+            sha256: sha,
+        });
+    }
+    if !normalized.is_empty()
+        && !normalized
+            .iter()
+            .any(|file| file.path == APP_EXE_NAME)
+    {
+        return Err(format!("更新清单的文件列表缺少 {APP_EXE_NAME}"));
+    }
+    Ok(normalized)
+}
+
 fn asset_urls(asset: &UpdateAsset, mirror_prefix: Option<&str>) -> Vec<String> {
     let mut urls = Vec::new();
     for original in asset.candidate_urls() {
@@ -188,15 +226,64 @@ fn asset_urls(asset: &UpdateAsset, mirror_prefix: Option<&str>) -> Vec<String> {
 
 /// Download the update zip (trying mirrors in order), verify size + SHA-256,
 /// then extract and verify the staged package.
+///
+/// Uses the current executable's directory as the install directory for
+/// incremental updates.
 pub fn download_and_stage(
     info: &UpdateInfo,
     work_root: &Path,
     progress: &(dyn Fn(u64, u64) + Send + Sync),
     cancel: &AtomicBool,
 ) -> Result<StagedUpdate, String> {
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    download_and_stage_with_install_dir(
+        info,
+        work_root,
+        install_dir.as_deref(),
+        progress,
+        cancel,
+    )
+}
+
+/// Like [`download_and_stage`], but with an explicit install directory.
+/// When the manifest carries a file list, unchanged local files are reused and
+/// only changed entries are fetched from the update zip; any failure falls back
+/// to the full download path.
+pub fn download_and_stage_with_install_dir(
+    info: &UpdateInfo,
+    work_root: &Path,
+    install_dir: Option<&Path>,
+    progress: &(dyn Fn(u64, u64) + Send + Sync),
+    cancel: &AtomicBool,
+) -> Result<StagedUpdate, String> {
     let work_dir = work_root.join(info.version.to_string());
     fs::create_dir_all(&work_dir)
         .map_err(|error| format!("无法创建更新目录 {}：{error}", work_dir.display()))?;
+
+    if !info.files.is_empty()
+        && let Some(install_dir) = install_dir.filter(|dir| dir.is_dir())
+    {
+        match incremental::stage_incremental(info, install_dir, &work_dir, progress, cancel) {
+            Ok(root_dir) => {
+                return Ok(StagedUpdate {
+                    version: info.version,
+                    zip_path: work_dir.join("update.zip"),
+                    work_dir,
+                    root_dir,
+                });
+            }
+            Err(error) if error == "已取消" => {
+                let _ = fs::remove_dir_all(work_dir.join("stage"));
+                return Err(error);
+            }
+            Err(_) => {
+                // Fall back to the full update zip below.
+            }
+        }
+    }
+
     let part_path = work_dir.join("update.zip.part");
     let zip_path = work_dir.join("update.zip");
 
@@ -455,6 +542,195 @@ mod tests {
         );
     }
 
+    fn write_incremental_package(
+        dir: &Path,
+        version: &str,
+        files: &[(&str, &[u8])],
+    ) -> PathBuf {
+        let zip_path = dir.join(format!("update-{version}.zip"));
+        let app_dir = dir.join(format!("source-{version}")).join("FrameShelf");
+        fs::create_dir_all(&app_dir).unwrap();
+        for (relative, content) in files {
+            let path = app_dir.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(&path, content).unwrap();
+        }
+        let manifest_text = package::build_files_manifest(&app_dir).unwrap();
+        let manifest_map = package::parse_files_manifest(&manifest_text).unwrap();
+        {
+            let file = File::create(&zip_path).unwrap();
+            let mut writer = ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for (relative, content) in files {
+                writer
+                    .start_file(format!("FrameShelf\\{relative}"), options)
+                    .unwrap();
+                writer.write_all(content).unwrap();
+            }
+            writer
+                .start_file("FrameShelf\\files.sha256", options)
+                .unwrap();
+            writer.write_all(manifest_text.as_bytes()).unwrap();
+            writer.finish().unwrap();
+        }
+        let size = fs::metadata(&zip_path).unwrap().len();
+        let sha = verify::sha256_file(&zip_path).unwrap();
+        let url = zip_path.to_string_lossy().replace('\\', "/");
+        let file_entries: Vec<_> = manifest_map
+            .iter()
+            .map(|(path, hash)| {
+                let file_size = files
+                    .iter()
+                    .find(|(name, _)| *name == path)
+                    .map(|(_, content)| content.len())
+                    .unwrap_or(0);
+                serde_json::json!({
+                    "path": path,
+                    "size": file_size,
+                    "sha256": hash,
+                })
+            })
+            .collect();
+        let manifest = serde_json::json!({
+            "schema": 1,
+            "version": version,
+            "pubDate": "2026-12-20T08:00:00Z",
+            "notes": "测试更新",
+            "assets": [{
+                "target": "windows-x86_64",
+                "url": url,
+                "size": size,
+                "sha256": sha,
+                "files": file_entries,
+            }]
+        });
+        let manifest_text = serde_json::to_string(&manifest).unwrap();
+        let manifest_path = dir.join("latest.json");
+        fs::write(&manifest_path, &manifest_text).unwrap();
+        let signing = SigningKey::from_bytes(&KEY_SEED);
+        let signature = signing.sign(manifest_text.as_bytes());
+        fs::write(
+            dir.join("latest.json.sig"),
+            verify::hex_encode(&signature.to_bytes()),
+        )
+        .unwrap();
+        manifest_path
+    }
+
+    fn test_config(manifest_path: &Path) -> UpdateConfig {
+        UpdateConfig {
+            manifest_source: manifest_path.to_string_lossy().into_owned(),
+            mirror_prefix: None,
+            public_key_hex: pubkey_hex(),
+            target: WINDOWS_TARGET.to_string(),
+        }
+    }
+
+    #[test]
+    fn incremental_update_reuses_unchanged_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = write_incremental_package(
+            dir.path(),
+            "1.2.0",
+            &[
+                ("frameshelf.exe", b"new-exe"),
+                ("lib.dat", b"same-lib"),
+                ("extra.txt", b"new-extra"),
+            ],
+        );
+        let CheckOutcome::Available(info) =
+            check_for_update(&test_config(&manifest_path), Version::new(1, 1, 0)).unwrap()
+        else {
+            panic!("expected available update");
+        };
+        assert_eq!(info.files.len(), 3);
+
+        let install_dir = dir.path().join("install").join("FrameShelf");
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::write(install_dir.join("frameshelf.exe"), b"old-exe").unwrap();
+        fs::write(install_dir.join("lib.dat"), b"same-lib").unwrap();
+        fs::write(install_dir.join("old-marker.txt"), b"old").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let last_total = std::sync::atomic::AtomicU64::new(0);
+        let staged = download_and_stage_with_install_dir(
+            &info,
+            &dir.path().join("updates"),
+            Some(&install_dir),
+            &|_downloaded, total| {
+                last_total.store(total, Ordering::Relaxed);
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(staged.root_dir.join("frameshelf.exe")).unwrap(),
+            b"new-exe"
+        );
+        assert_eq!(
+            fs::read(staged.root_dir.join("lib.dat")).unwrap(),
+            b"same-lib"
+        );
+        assert_eq!(
+            fs::read(staged.root_dir.join("extra.txt")).unwrap(),
+            b"new-extra"
+        );
+        assert!(!staged.root_dir.join("old-marker.txt").exists());
+        assert!(!staged.work_dir.join("update.zip").exists());
+        assert!(last_total.load(Ordering::Relaxed) > 0);
+        let files_manifest =
+            fs::read_to_string(staged.root_dir.join("files.sha256")).unwrap();
+        assert!(files_manifest.contains("  lib.dat\n"));
+    }
+
+    #[test]
+    fn incremental_failure_falls_back_to_full_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = write_incremental_package(
+            dir.path(),
+            "1.2.0",
+            &[
+                ("frameshelf.exe", b"new-exe"),
+                ("lib.dat", b"same-lib"),
+                ("extra.txt", b"new-extra"),
+            ],
+        );
+        let CheckOutcome::Available(mut info) =
+            check_for_update(&test_config(&manifest_path), Version::new(1, 1, 0)).unwrap()
+        else {
+            panic!("expected available update");
+        };
+        let extra = info
+            .files
+            .iter_mut()
+            .find(|file| file.path == "extra.txt")
+            .unwrap();
+        extra.sha256 = "0".repeat(64);
+
+        let install_dir = dir.path().join("install").join("FrameShelf");
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::write(install_dir.join("frameshelf.exe"), b"old-exe").unwrap();
+        fs::write(install_dir.join("lib.dat"), b"same-lib").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let staged = download_and_stage_with_install_dir(
+            &info,
+            &dir.path().join("updates"),
+            Some(&install_dir),
+            &|_, _| {},
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(staged.root_dir.join("extra.txt")).unwrap(),
+            b"new-extra"
+        );
+        assert!(staged.work_dir.join("update.zip").is_file());
+    }
+
     #[test]
     fn rejects_tampered_manifest_signature() {
         let dir = tempfile::tempdir().unwrap();
@@ -483,6 +759,7 @@ mod tests {
             urls: vec!["http://127.0.0.1:1/never".to_string()],
             size: 1,
             sha256: "0".repeat(64),
+            files: Vec::new(),
         };
         let dir = tempfile::tempdir().unwrap();
         let result = download_and_stage(&info, dir.path(), &|_, _| {}, &cancel);

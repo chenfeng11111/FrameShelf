@@ -6,7 +6,8 @@
 .DESCRIPTION
     Uses a local signed manifest (file path) and a local update zip containing a
     copy of the given executable plus a marker file. Verifies:
-      - download, SHA-256 verification, files.sha256 verification and staging;
+      - download, SHA-256 verification, files.sha256 verification and staging
+        (both legacy full-package download and incremental file-list updates);
       - helper handoff: old process exits, install directory is swapped, new app
         is restarted, backup directory is removed;
       - a manifest with a bad asset hash fails without modifying the install.
@@ -82,24 +83,31 @@ $zipSize = (Get-Item -LiteralPath $zipPath).Length
 $zipSha = Get-Sha256Lower $zipPath
 $zipUrl = $zipPath.Replace('\', '/')
 
-function New-SignedManifest([string]$Version, [string]$Sha) {
+function New-SignedManifest([string]$Version, [string]$Sha, [switch]$IncludeFiles) {
+    $asset = [ordered]@{
+        target = 'windows-x86_64'
+        url = $zipUrl
+        size = $zipSize
+        sha256 = $Sha
+    }
+    if ($IncludeFiles) {
+        $fileEntries = New-Object System.Collections.Generic.List[object]
+        foreach ($file in @(Get-ChildItem -LiteralPath $newApp -Recurse -File | Where-Object { $_.Name -ne 'files.sha256' } | Sort-Object FullName)) {
+            $rel = $file.FullName.Substring($newApp.Length).TrimStart('\').Replace('\', '/')
+            $fileEntries.Add([ordered]@{ path = $rel; size = $file.Length; sha256 = (Get-Sha256Lower $file.FullName) })
+        }
+        $asset['files'] = $fileEntries.ToArray()
+    }
     $manifest = [ordered]@{
         schema = 1
         version = $Version
         channel = 'stable'
         pubDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         notes = 'E2E local update test'
-        assets = @(
-            [ordered]@{
-                target = 'windows-x86_64'
-                url = $zipUrl
-                size = $zipSize
-                sha256 = $Sha
-            }
-        )
+        assets = @($asset)
     }
     $manifestPath = Join-Path $root "latest-$Version.json"
-    Write-Utf8NoBom $manifestPath (($manifest | ConvertTo-Json -Depth 6).Replace("`r`n", "`n") + "`n")
+    Write-Utf8NoBom $manifestPath (($manifest | ConvertTo-Json -Depth 8).Replace("`r`n", "`n") + "`n")
     $cargo = Get-Command cargo -ErrorAction SilentlyContinue
     if ($null -eq $cargo) { throw 'cargo not found in PATH (needed for frameshelf-release-signer).' }
     & $cargo.Source run --quiet -p frameshelf-release-signer -- sign $manifestPath "$manifestPath.sig" | Out-Null
@@ -124,8 +132,9 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $oldApp 'old-marker.txt'))) { throw 'Install was modified by failed update.' }
     Write-Info 'Bad-hash update rejected without modifying install.'
 
-    # Positive case: update 99.8.0.
-    $goodManifest = New-SignedManifest '99.8.0' $zipSha
+    # Positive case: update 99.8.0 using the incremental manifest file list
+    # (unchanged files reused from the install, missing marker fetched from zip).
+    $goodManifest = New-SignedManifest '99.8.0' $zipSha -IncludeFiles
     $goodArgs = "--update-manifest `"$goodManifest`" --update-auto"
     $p = Start-Process -FilePath $oldExe -ArgumentList $goodArgs `
         -WorkingDirectory $oldApp -PassThru -RedirectStandardOutput (Join-Path $root 'good-out.txt') -RedirectStandardError (Join-Path $root 'good-err.txt')

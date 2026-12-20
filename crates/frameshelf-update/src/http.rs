@@ -260,6 +260,26 @@ fn winhttp_get(
     progress_total: &mut dyn FnMut(Option<u64>),
     sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<u64, String> {
+    winhttp_get_impl(url, cancel, None, progress_total, sink)
+}
+
+/// 发起带 `Range: bytes=start-end` 的 GET 请求，要求服务器返回 206。
+fn winhttp_get_range(
+    url: &Url,
+    range: (u64, u64),
+    cancel: &AtomicBool,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<u64, String> {
+    winhttp_get_impl(url, cancel, Some(range), &mut |_| {}, sink)
+}
+
+fn winhttp_get_impl(
+    url: &Url,
+    cancel: &AtomicBool,
+    range: Option<(u64, u64)>,
+    progress_total: &mut dyn FnMut(Option<u64>),
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<u64, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("已取消".to_string());
     }
@@ -317,7 +337,11 @@ fn winhttp_get(
         );
     }
 
-    let headers = wide("Accept: */*\r\nAccept-Encoding: identity\r\n");
+    let mut header_text = String::from("Accept: */*\r\nAccept-Encoding: identity\r\n");
+    if let Some((start, end)) = range {
+        header_text.push_str(&format!("Range: bytes={start}-{end}\r\n"));
+    }
+    let headers = wide(&header_text);
     let headers_len = (headers.len() - 1) as u32;
     let sent = unsafe {
         WinHttpSendRequest(
@@ -345,7 +369,14 @@ fn winhttp_get(
     }
 
     let status = query_status(request_handle.0)?;
-    if !(200..=299).contains(&status) {
+    if range.is_some() {
+        if status == 200 {
+            return Err("更新服务器不支持分段下载".to_string());
+        }
+        if status != 206 {
+            return Err(format!("更新服务器返回 HTTP {status}"));
+        }
+    } else if !(200..=299).contains(&status) {
         return Err(format!("更新服务器返回 HTTP {status}"));
     }
     progress_total(query_content_length(request_handle.0));
@@ -492,7 +523,7 @@ fn query_content_length(request: *mut c_void) -> Option<u64> {
     (ok != 0).then_some(u64::from(length))
 }
 
-fn local_path_from_source(source: &str) -> Option<PathBuf> {
+pub(crate) fn local_path_from_source(source: &str) -> Option<PathBuf> {
     if let Some(rest) = source.strip_prefix("file://") {
         let trimmed = rest.trim_start_matches('/');
         let decoded = percent_decode(trimmed);
@@ -521,6 +552,48 @@ fn percent_decode(text: &str) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Fetch an exact byte range from a local path or HTTP(S) URL.
+pub fn fetch_range(
+    source: &str,
+    start: u64,
+    len: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    if let Some(path) = local_path_from_source(source) {
+        use std::io::{Seek, SeekFrom};
+        let mut file =
+            File::open(&path).map_err(|error| format!("无法打开 {}：{error}", path.display()))?;
+        file.seek(SeekFrom::Start(start))
+            .map_err(|error| format!("无法定位 {}：{error}", path.display()))?;
+        let mut bytes = vec![0u8; len];
+        file.read_exact(&mut bytes)
+            .map_err(|error| format!("读取 {} 分段失败：{error}", path.display()))?;
+        return Ok(bytes);
+    }
+    let url = parse_http_url(source)?;
+    let end = start
+        .checked_add(len as u64 - 1)
+        .ok_or_else(|| "分段范围溢出".to_string())?;
+    let mut bytes = Vec::with_capacity(len);
+    winhttp_get_range(&url, (start, end), cancel, &mut |chunk| {
+        if bytes.len() + chunk.len() > len {
+            return Err("更新服务器返回了超出请求范围的数据".to_string());
+        }
+        bytes.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    if bytes.len() != len {
+        return Err(format!(
+            "分段响应长度不匹配（期望 {len}，实际 {}）",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Fetch a small resource (e.g. manifest/signature) fully into memory.
@@ -671,6 +744,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(disabled.explicit_proxy(), None);
+    }
+
+    #[test]
+    fn fetch_range_reads_local_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.bin");
+        std::fs::write(&path, b"0123456789").unwrap();
+        let cancel = AtomicBool::new(false);
+        let bytes = fetch_range(&path.to_string_lossy(), 3, 4, &cancel).unwrap();
+        assert_eq!(bytes, b"3456");
+        let url = format!("file:///{}", path.to_string_lossy().replace('\\', "/"));
+        assert_eq!(fetch_range(&url, 0, 10, &cancel).unwrap(), b"0123456789");
+        assert!(fetch_range(&path.to_string_lossy(), 8, 4, &cancel).is_err());
     }
 
     #[test]

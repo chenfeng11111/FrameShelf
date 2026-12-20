@@ -47,7 +47,7 @@ FrameShelf 以 **GitHub Releases** 为发布源，客户端内置检查、下载
 | `FrameShelf-<version>-win64-setup.exe` | Inno Setup 安装包，按用户安装到 `%LOCALAPPDATA%\Programs\FrameShelf`（无需管理员权限，方便应用内更新） |
 | `FrameShelf-<version>-win64.zip` + `.sha256` | 便携完整包（含 `sources/`） |
 | `FrameShelf-<version>-win64-update.zip` | 自动更新载荷：`frameshelf.exe` + DLL + 许可证文本 + `files.sha256`，**不含 `sources/`** |
-| `latest.json` | 更新清单（`version` 为三段式版本号） |
+| `latest.json` | 更新清单（`version` 为三段式版本号；`assets[].files` 为目标文件列表，用于增量更新） |
 | `latest.json.sig` | 更新清单的 Ed25519 签名（十六进制文本） |
 | `FrameShelf-<version>-sources.tar.gz` | 对应源码归档（GPL 源码提供） |
 
@@ -90,10 +90,19 @@ cargo run -q --release -p frameshelf-release-signer -- sign publish\latest.json 
 2. 读取 `latest.json` 与 `latest.json.sig`，校验 Ed25519 签名，解析三段式版本并与当前版本比较（`1.10.0 > 1.9.0`）。
 3. 有新版本时弹出更新窗口，展示版本号、发布时间、包大小与更新说明；可「立即更新 / 稍后 / 跳过此版本」。
 4. 下载到 `%LOCALAPPDATA%\FrameShelf\updates\<version>\update.zip.part`，完成后校验大小与 SHA-256（失败时切换清单中的下一个镜像/地址重试），可取消。
+   - 若清单的 `assets[].files` 提供目标版本完整文件列表（路径、大小、SHA-256），客户端优先走增量更新：对照当前安装目录逐文件校验，未变化的文件直接硬链接/复制到暂存目录，只通过 HTTP Range 从更新 zip 中读取变化的条目（见下节）。
+   - 增量下载失败（例如服务器/镜像不支持 Range、更新包缺少条目或哈希不匹配）时自动回退为完整 zip 下载。
 5. 解压到 `updates\<version>\stage\FrameShelf\`，校验 `files.sha256` 逐文件哈希，拒绝未登记文件、路径穿越与符号链接。
 6. 用户点击「重启并安装」：暂存的新版 `frameshelf.exe` 复制到 `updates\<version>\apply\frameshelf.exe` 作为更新助手，以 `--apply-update` 启动。
 7. 主程序同步保存设置后退出；助手等待旧进程退出，将安装目录改名为 `FrameShelf.old-<时间戳>`，把暂存目录移入安装目录，启动新版；若新版启动后立即异常退出则自动回滚旧目录并重启旧版。
 8. 下次启动清理旧的 `FrameShelf.old-*` 与过期更新目录。资源库和 `settings.json` 位于安装目录之外，不会被修改。
+
+### 增量更新
+
+- `scripts/package-release.ps1` 会把更新载荷的完整文件清单写入 `latest.json` 的 `assets[].files`（随清单一起由 Ed25519 签名保护），无需额外发布资产。
+- 客户端在 `crates/frameshelf-update/src/incremental.rs` 中筛选变化的文件，通过 HTTP `Range` 请求（每个缓存块 256 KiB）随机读取更新 zip 的对应条目，并在写入暂存目录时逐文件校验大小与 SHA-256；未变化文件优先硬链接复用。
+- 旧的更新清单没有 `files` 字段时仍按原流程完整下载，保持向后兼容。增量模式只信任签名清单中的逐文件哈希，因此不依赖完整 zip 的 SHA-256；失败时回退到完整下载。
+- 进度条在增量模式下按实际需要读取的变化条目显示，因此总大小小于更新窗口里展示的完整包大小。
 
 ### 系统代理
 
@@ -118,7 +127,7 @@ cargo run -q --release -p frameshelf-release-signer -- sign publish\latest.json 
 1. 复制当前构建的 `frameshelf.exe` 构造“旧版安装目录”。
 2. 构造带标记文件的“新版”更新 zip 与 `files.sha256`，生成并签名本地 `latest.json`（版本号高于当前版本，如 `99.8.0`）。
 3. 先验证错误哈希的清单会失败且不修改安装目录。
-4. 再运行 `--update-manifest <本地清单> --update-auto`，验证目录替换、重启、备份清理与 `apply.log`。
+4. 再运行 `--update-manifest <本地清单> --update-auto`，验证目录替换、重启、备份清理与 `apply.log`；其中正向用例的清单带 `files` 文件列表，会走增量暂存流程，负向用例走完整下载流程。
 
 运行方式（需要 `UPDATE_SIGNING_KEY`）：
 

@@ -49,7 +49,7 @@ pub fn parse_files_manifest(text: &str) -> Result<BTreeMap<String, String>, Stri
     Ok(entries)
 }
 
-fn normalize_relative_path(path: &str) -> Result<String, String> {
+pub(crate) fn normalize_relative_path(path: &str) -> Result<String, String> {
     let cleaned = path.trim().trim_start_matches("./").replace('\\', "/");
     if cleaned.is_empty() {
         return Err("files.sha256 包含空路径".to_string());

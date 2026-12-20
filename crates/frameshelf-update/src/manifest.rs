@@ -32,6 +32,21 @@ pub struct UpdateAsset {
     #[serde(default)]
     pub size: u64,
     pub sha256: String,
+    /// Complete target file list (relative to `FrameShelf/`) with per-file
+    /// hashes. Optional for backwards compatibility with older manifests;
+    /// when present, the client can reuse unchanged local files and only
+    /// download changed entries from the update zip.
+    #[serde(default)]
+    pub files: Vec<UpdateFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateFile {
+    pub path: String,
+    #[serde(default)]
+    pub size: u64,
+    pub sha256: String,
 }
 
 impl UpdateAsset {
@@ -102,6 +117,30 @@ mod tests {
         let asset = manifest.asset_for(WINDOWS_TARGET).unwrap();
         assert_eq!(asset.size, 123);
         assert_eq!(asset.candidate_urls().len(), 2);
+        assert!(asset.files.is_empty());
+    }
+
+    #[test]
+    fn parses_optional_file_list() {
+        let json = r#"{
+            "schema": 1,
+            "version": "1.2.0",
+            "assets": [{
+                "target": "windows-x86_64",
+                "url": "https://example.com/update.zip",
+                "sha256": "aa",
+                "files": [
+                    {"path": "frameshelf.exe", "size": 3, "sha256": "bb"},
+                    {"path": "licenses/LICENSE", "size": 4, "sha256": "cc"}
+                ]
+            }]
+        }"#;
+        let manifest = UpdateManifest::parse(json.as_bytes()).unwrap();
+        let asset = manifest.asset_for(WINDOWS_TARGET).unwrap();
+        assert_eq!(asset.files.len(), 2);
+        assert_eq!(asset.files[0].path, "frameshelf.exe");
+        assert_eq!(asset.files[0].size, 3);
+        assert_eq!(asset.files[1].sha256, "cc");
     }
 
     #[test]
