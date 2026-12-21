@@ -193,6 +193,9 @@ impl AppState {
 
         self.library.display_name = services.library.name.clone();
         self.library.services = Some(services.clone());
+        if !same_library || self.metadata_indexer.is_none() {
+            self.start_metadata_indexing(&services);
+        }
         self.library.total_media_count = snapshot.records.len();
         self.library.rating_note = snapshot.rating_note;
         self.library.error_text = None;
@@ -285,6 +288,10 @@ impl AppState {
         );
         self.persist_settings();
 
+        // 时长遍历只有在浏览区按时长排序且选中真实文件夹时才会开始；
+        // 打开或刷新资源库只是让索引器就绪，并让它跟上当前选中的文件夹。
+        self.apply_metadata_indexing_scope();
+
         if is_new_library {
             self.set_status(format!("已打开资源库：{}", services.library.name));
         } else {
@@ -341,6 +348,7 @@ impl AppState {
     }
 
     pub fn close_library(&mut self) {
+        self.stop_metadata_indexing();
         self.library.services = None;
         self.library.display_name.clear();
         self.library.total_media_count = 0;

@@ -321,6 +321,7 @@ impl AppState {
         self.expand_path_to(&key);
         self.browse.selection.clear();
         self.reload_browse_async(true);
+        self.apply_metadata_indexing_scope();
     }
 
     pub fn toggle_folder_expanded(&mut self, key: FolderKey) {

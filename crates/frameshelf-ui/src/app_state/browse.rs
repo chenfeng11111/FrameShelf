@@ -1,16 +1,19 @@
 //! Browse query, filtering, sorting, selection, zoom, rename and drag/drop.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use frameshelf_core::models::{
     MediaLocationKind, MediaQuery, MediaRecord, MediaSortField, Tag, TagMatchMode,
 };
-use frameshelf_core::rules::{browse_drop, media_formats, playback_rates};
+use frameshelf_core::rules::{browse_drop, media_formats, metadata_index, playback_rates};
+use frameshelf_core::services::metadata_indexer::{MetadataIndexProgress, MetadataIndexer};
 use rune::{Key, KeyEvent, PointerPress, PopupItem, PopupMenu, TextEdit, Tx, WheelEvent};
 
 use super::{
     AppState, BrowseItem, FolderKey, RatingFilter, SEARCH_DEBOUNCE, ScrollTarget, UiMessage,
 };
+use crate::services::LibraryServices;
 
 /// Free helper kept for call sites that only need a map clone.
 pub fn build_all_tags_map(map: &HashMap<i64, Vec<Tag>>) -> HashMap<i64, Vec<Tag>> {
@@ -57,6 +60,147 @@ impl AppState {
             },
             random_seed: self.browse.random_seed,
         }
+    }
+
+    // ── Background duration indexing ────────────────────────────────────────
+
+    /// Prepare the background duration indexer for a newly opened library.
+    pub fn start_metadata_indexing(&mut self, services: &LibraryServices) {
+        self.stop_metadata_indexing();
+        let Some(reader) = services.metadata_reader.clone() else {
+            return;
+        };
+        let generation = self.metadata_indexer_generation;
+        let progress_tx = self.make_poster();
+        let finished_tx = self.make_poster();
+        let indexer = MetadataIndexer::new(
+            services.library.clone(),
+            services.backend.clone(),
+            reader,
+            Some(services.playback.clone()),
+        )
+        .with_progress_callback(Arc::new(move |progress| {
+            let tx = progress_tx.clone();
+            let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                if s.metadata_indexer_generation == generation {
+                    s.on_metadata_index_progress(progress);
+                }
+            })));
+        }))
+        .with_finished_callback(Arc::new(move |progress| {
+            let tx = finished_tx.clone();
+            let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                if s.metadata_indexer_generation == generation {
+                    s.on_metadata_index_finished(progress);
+                }
+            })));
+        }));
+        self.metadata_indexer = Some(indexer);
+    }
+
+    /// Stop the indexer and discard any in-flight progress notifications.
+    pub fn stop_metadata_indexing(&mut self) {
+        self.metadata_indexer_generation = self.metadata_indexer_generation.wrapping_add(1);
+        self.metadata_indexer = None;
+        self.progress.metadata_index.clear();
+    }
+
+    /// Point the background duration walk at the selected folder, but only
+    /// while the browse list is sorted by duration and the node is a real
+    /// folder (aggregate views such as "全部媒体" have no folder to read).
+    pub fn apply_metadata_indexing_scope(&mut self) {
+        let selected = self.folder_tree.selected.clone();
+        let scope = metadata_index::resolve_scope(
+            self.browse.sort_field,
+            selected.location_kind,
+            selected.folder.as_deref(),
+        )
+        .map(|(kind, folder)| (kind, folder.to_string()));
+
+        let Some((kind, folder)) = scope else {
+            self.stop_metadata_walk();
+            if self.browse.sort_field == MediaSortField::Duration {
+                self.set_status(
+                    "「全部媒体」这类汇总视图不读取时长：请在左侧选中一个文件夹，读完后按时长排序。",
+                );
+            }
+            return;
+        };
+
+        if self.metadata_indexer.is_none() {
+            return;
+        }
+
+        let same_scope = self.progress.metadata_index.scope.as_ref().is_some_and(
+            |(current_kind, current_folder)| {
+                *current_kind == kind && current_folder.eq_ignore_ascii_case(&folder)
+            },
+        );
+        if !same_scope {
+            self.progress.metadata_index.clear();
+            self.progress.metadata_index.scope = Some((kind, folder.clone()));
+        }
+
+        let query = MediaQuery {
+            location_kind: Some(kind),
+            folder: Some(folder),
+            include_subfolders: false,
+            ..MediaQuery::default()
+        };
+        if let Some(indexer) = &self.metadata_indexer {
+            indexer.request(query);
+        }
+    }
+
+    /// Stop walking the current folder without discarding the indexer.
+    pub fn stop_metadata_walk(&mut self) {
+        if let Some(indexer) = &self.metadata_indexer {
+            indexer.stop();
+        }
+        self.progress.metadata_index.clear();
+    }
+
+    fn on_metadata_index_progress(&mut self, progress: MetadataIndexProgress) {
+        if self.progress.metadata_index.scope.is_none()
+            || self.browse.sort_field != MediaSortField::Duration
+        {
+            return;
+        }
+        let text = format!("正在读取视频时长 {}/{}", progress.completed, progress.total);
+        let ui = &mut self.progress.metadata_index;
+        ui.text = text;
+        ui.completed = progress.completed.min(i32::MAX as usize) as i32;
+        ui.total = progress.total.min(i32::MAX as usize) as i32;
+    }
+
+    fn on_metadata_index_finished(&mut self, progress: MetadataIndexProgress) {
+        let measured = self.progress.metadata_index.scope.clone();
+        self.progress.metadata_index.clear();
+
+        let Some((kind, folder)) = measured else {
+            return;
+        };
+        if progress.indexed == 0 || self.browse.sort_field != MediaSortField::Duration {
+            return;
+        }
+        if self.folder_tree.selected.location_kind != Some(kind)
+            || !self
+                .folder_tree
+                .selected
+                .folder
+                .as_deref()
+                .is_some_and(|current| current.eq_ignore_ascii_case(&folder))
+        {
+            return;
+        }
+
+        // 该文件夹中的每个视频都会被测量，因此只在全部完成后重新排序一次，
+        // 避免时长陆续到达时列表反复跳动。
+        self.reload_browse_async(true);
+        self.set_status(format!(
+            "已读取 {} 个视频的时长，并按完整时长重新排序。",
+            progress.indexed
+        ));
     }
 
     pub fn browse_has_query_filters(&self) -> bool {
@@ -308,6 +452,7 @@ impl AppState {
             self.new_random_seed();
         }
         self.reload_browse_async(true);
+        self.apply_metadata_indexing_scope();
     }
 
     pub fn set_sort(&mut self, field: MediaSortField, descending: bool) {
@@ -316,6 +461,7 @@ impl AppState {
             self.browse.sort_descending = false;
             self.new_random_seed();
             self.reload_browse_async(true);
+            self.apply_metadata_indexing_scope();
             return;
         }
         if self.browse.sort_field == field && self.browse.sort_descending == descending {
@@ -324,6 +470,7 @@ impl AppState {
         self.browse.sort_field = field;
         self.browse.sort_descending = descending;
         self.reload_browse_async(true);
+        self.apply_metadata_indexing_scope();
     }
 
     pub fn set_sort_descending(&mut self, descending: bool) {
@@ -359,6 +506,7 @@ impl AppState {
         self.new_random_seed();
         self.set_status("已重新随机排序");
         self.reload_browse_async(true);
+        self.apply_metadata_indexing_scope();
     }
 
     pub fn set_rating_filter(&mut self, filter: RatingFilter) {
@@ -412,6 +560,7 @@ impl AppState {
         self.browse.checked_tag_ids.clear();
         self.folder_tree.selected = FolderKey::all_media();
         self.reload_browse_async(true);
+        self.apply_metadata_indexing_scope();
     }
 
     // ── Zoom ────────────────────────────────────────────────────────────────
@@ -768,11 +917,13 @@ impl AppState {
         self.browse.pending_select_after_reload = Some(media_id);
         if same_folder && self.item_index(media_id).is_some() {
             self.browse.pending_select_after_reload = None;
+            self.apply_metadata_indexing_scope();
             if self.select_by_id(media_id) {
                 self.set_status(format!("已定位到文件夹：{folder_label}"));
             }
         } else {
             self.reload_browse_async(true);
+            self.apply_metadata_indexing_scope();
             self.set_status(format!("已定位到文件夹：{folder_label}"));
         }
     }

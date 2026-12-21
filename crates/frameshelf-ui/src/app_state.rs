@@ -1036,6 +1036,8 @@ pub struct AppState {
     pub browse: BrowseState,
     pub preview: PreviewState,
     pub progress: ProgressState,
+    pub metadata_indexer: Option<frameshelf_core::services::metadata_indexer::MetadataIndexer>,
+    pub metadata_indexer_generation: u64,
     pub dialog: Option<DialogState>,
     pub message: Option<MessageState>,
     pub duplicate: Option<DuplicateWindowState>,
@@ -1088,6 +1090,8 @@ impl AppState {
             },
             preview,
             progress: ProgressState::default(),
+            metadata_indexer: None,
+            metadata_indexer_generation: 0,
             dialog: None,
             message: None,
             duplicate: None,
@@ -1529,6 +1533,7 @@ pub fn about_text() -> String {
 
 impl Drop for AppState {
     fn drop(&mut self) {
+        self.stop_metadata_indexing();
         if let Some(cancel) = self.duplicate.as_mut().and_then(|dup| dup.cancel.take()) {
             cancel.cancel();
         }

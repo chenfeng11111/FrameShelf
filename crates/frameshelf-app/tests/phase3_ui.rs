@@ -312,6 +312,40 @@ fn empty_state_renders_columns_and_new_library_dialog_validates() {
 }
 
 #[test]
+fn duration_sort_indexes_the_selected_folder_and_reorders_after_measuring() {
+    let mut fx = Fixture::new("时长排序");
+    fx.add_file("视频/z_short.mp4", MediaKind::Video, b"1");
+    fx.add_file("视频/clip_mid.mp4", MediaKind::Video, b"22");
+    fx.add_file("视频/other_long.mp4", MediaKind::Video, b"333");
+
+    let mut rt = runtime_with(fx.state());
+
+    // 汇总视图没有自己的文件夹：不会读取时长，只提示用户选择文件夹。
+    rt.update(|s, _| {
+        s.set_sort(frameshelf_core::models::MediaSortField::Duration, false);
+    });
+    wait_until(&mut rt, "aggregate duration hint", |s| {
+        !s.browse.is_loading && s.status_text().contains("汇总视图")
+    });
+    assert!(rt.state.progress.metadata_index.scope.is_none());
+
+    // 选中真实文件夹后，后台索引测量时长，完成时按完整时长重新排序一次。
+    rt.update(|s, _| s.select_folder(FolderKey::library("视频")));
+    wait_until(&mut rt, "duration indexed and reordered", |s| {
+        let names: Vec<&str> = s
+            .browse
+            .items
+            .iter()
+            .map(|item| item.record.file_name.as_str())
+            .collect();
+        !s.browse.is_loading
+            && names.as_slice() == ["z_short.mp4", "clip_mid.mp4", "other_long.mp4"]
+    });
+    assert!(rt.state.status_text().contains("已读取 3 个视频的时长"));
+    assert!(rt.state.progress.metadata_index.text.is_empty());
+}
+
+#[test]
 fn open_library_browse_folder_filter_search_sort_zoom_selection_and_thumbs() {
     let mut fx = Fixture::new("测试资源库");
     let a_id = fx.add_file("旅行/a.jpg", MediaKind::Image, b"aaa");
