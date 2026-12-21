@@ -105,7 +105,7 @@ cargo run -q --release -p frameshelf-release-signer -- sign publish\latest.json 
 - `scripts/package-release.ps1` 会把更新载荷的完整文件清单写入 `latest.json` 的 `assets[].files`（随清单一起由 Ed25519 签名保护），无需额外发布资产。
 - 客户端在 `crates/frameshelf-update/src/incremental.rs` 中筛选变化的文件，通过 HTTP `Range` 请求（每个缓存块 256 KiB）随机读取更新 zip 的对应条目，并在写入暂存目录时逐文件校验大小与 SHA-256；未变化文件优先硬链接复用。
 - 旧的更新清单没有 `files` 字段时仍按原流程完整下载，保持向后兼容。增量模式只信任签名清单中的逐文件哈希，因此不依赖完整 zip 的 SHA-256；失败时回退到完整下载。
-- 进度条在增量模式下按实际需要读取的变化条目显示，因此总大小小于更新窗口里展示的完整包大小。
+- 进度条在增量模式下按实际需要读取的变化条目显示：总大小是本次实际需要读取的块字节数（含 zip 目录等少量元数据），不会再用完整更新包大小作为分母；同时显示速度、剩余时间、已处理文件数、当前文件，以及复用的未变化文件数。
 
 ### 系统代理
 

@@ -206,6 +206,30 @@ pub enum UpdateCheck {
     },
 }
 
+/// High-level stage reported while downloading and preparing an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdatePhase {
+    #[default]
+    Preparing,
+    Downloading,
+    Verifying,
+    Staging,
+}
+
+/// Detailed progress update forwarded from the update backend.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UpdateProgress {
+    pub phase: UpdatePhase,
+    pub downloaded: u64,
+    pub total: u64,
+    pub incremental: bool,
+    pub files_done: usize,
+    pub files_total: usize,
+    pub current_file: Option<String>,
+    pub reused_files: usize,
+    pub changed_files: usize,
+}
+
 /// Application self-update backend injected by the composition root.
 pub trait UpdateBackend: Send + Sync {
     fn current_version(&self) -> String;
@@ -216,6 +240,26 @@ pub trait UpdateBackend: Send + Sync {
         progress: &(dyn Fn(u64, u64) + Send + Sync),
         cancel: &AtomicBool,
     ) -> Result<(), String>;
+
+    /// Detailed-progress variant. Backends that only implement
+    /// [`UpdateBackend::download_and_stage`] fall back to byte progress.
+    fn download_and_stage_detailed(
+        &self,
+        version: &str,
+        progress: &(dyn Fn(UpdateProgress) + Send + Sync),
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let forward = |downloaded: u64, total: u64| {
+            progress(UpdateProgress {
+                phase: UpdatePhase::Downloading,
+                downloaded,
+                total,
+                ..UpdateProgress::default()
+            });
+        };
+        self.download_and_stage(version, &forward, cancel)
+    }
+
     fn launch_apply(&self, version: &str) -> Result<(), String>;
 }
 

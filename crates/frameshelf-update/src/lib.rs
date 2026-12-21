@@ -89,6 +89,39 @@ pub struct UpdateInfo {
     pub files: Vec<UpdateFile>,
 }
 
+/// High-level stage reported while downloading and preparing an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdatePhase {
+    /// Checking local files / locating changed entries in the package.
+    #[default]
+    Preparing,
+    /// Transferring update data.
+    Downloading,
+    /// Verifying checksums of the downloaded package.
+    Verifying,
+    /// Extracting or assembling the staged installation directory.
+    Staging,
+}
+
+/// Detailed progress event emitted by the updater.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UpdateProgress {
+    pub phase: UpdatePhase,
+    pub downloaded: u64,
+    pub total: u64,
+    /// True when only changed files are being fetched from the update package.
+    pub incremental: bool,
+    /// Files checked/processed for the current phase.
+    pub files_done: usize,
+    /// Total files relevant to the current phase.
+    pub files_total: usize,
+    pub current_file: Option<String>,
+    /// Unchanged local files reused by an incremental update.
+    pub reused_files: usize,
+    /// Files that must be downloaded by an incremental update.
+    pub changed_files: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckOutcome {
     UpToDate { latest: Version },
@@ -238,13 +271,27 @@ pub fn download_and_stage(
     let install_dir = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
-    download_and_stage_with_install_dir(
+    download_and_stage_impl(
         info,
         work_root,
         install_dir.as_deref(),
-        progress,
+        &|update: UpdateProgress| progress(update.downloaded, update.total),
         cancel,
     )
+}
+
+/// Like [`download_and_stage`], but with detailed progress events while
+/// downloading and staging the update.
+pub fn download_and_stage_with_progress(
+    info: &UpdateInfo,
+    work_root: &Path,
+    progress: &(dyn Fn(UpdateProgress) + Send + Sync),
+    cancel: &AtomicBool,
+) -> Result<StagedUpdate, String> {
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    download_and_stage_impl(info, work_root, install_dir.as_deref(), progress, cancel)
 }
 
 /// Like [`download_and_stage`], but with an explicit install directory.
@@ -258,6 +305,33 @@ pub fn download_and_stage_with_install_dir(
     progress: &(dyn Fn(u64, u64) + Send + Sync),
     cancel: &AtomicBool,
 ) -> Result<StagedUpdate, String> {
+    download_and_stage_impl(
+        info,
+        work_root,
+        install_dir,
+        &|update: UpdateProgress| progress(update.downloaded, update.total),
+        cancel,
+    )
+}
+
+/// Detailed-progress variant of [`download_and_stage_with_install_dir`].
+pub fn download_and_stage_with_install_dir_and_progress(
+    info: &UpdateInfo,
+    work_root: &Path,
+    install_dir: Option<&Path>,
+    progress: &(dyn Fn(UpdateProgress) + Send + Sync),
+    cancel: &AtomicBool,
+) -> Result<StagedUpdate, String> {
+    download_and_stage_impl(info, work_root, install_dir, progress, cancel)
+}
+
+fn download_and_stage_impl(
+    info: &UpdateInfo,
+    work_root: &Path,
+    install_dir: Option<&Path>,
+    progress: &(dyn Fn(UpdateProgress) + Send + Sync),
+    cancel: &AtomicBool,
+) -> Result<StagedUpdate, String> {
     let work_dir = work_root.join(info.version.to_string());
     fs::create_dir_all(&work_dir)
         .map_err(|error| format!("无法创建更新目录 {}：{error}", work_dir.display()))?;
@@ -265,7 +339,13 @@ pub fn download_and_stage_with_install_dir(
     if !info.files.is_empty()
         && let Some(install_dir) = install_dir.filter(|dir| dir.is_dir())
     {
-        match incremental::stage_incremental(info, install_dir, &work_dir, progress, cancel) {
+        match incremental::stage_incremental_with_progress(
+            info,
+            install_dir,
+            &work_dir,
+            progress,
+            cancel,
+        ) {
             Ok(root_dir) => {
                 return Ok(StagedUpdate {
                     version: info.version,
@@ -284,6 +364,14 @@ pub fn download_and_stage_with_install_dir(
         }
     }
 
+    progress(UpdateProgress {
+        phase: UpdatePhase::Preparing,
+        downloaded: 0,
+        total: info.size,
+        incremental: false,
+        ..UpdateProgress::default()
+    });
+
     let part_path = work_dir.join("update.zip.part");
     let zip_path = work_dir.join("update.zip");
 
@@ -294,7 +382,16 @@ pub fn download_and_stage_with_install_dir(
             return Err("已取消".to_string());
         }
         let _ = fs::remove_file(&part_path);
-        match http::download_to_file(url, &part_path, info.size, progress, cancel) {
+        let download_progress = |downloaded: u64, total: u64| {
+            progress(UpdateProgress {
+                phase: UpdatePhase::Downloading,
+                downloaded,
+                total,
+                incremental: false,
+                ..UpdateProgress::default()
+            });
+        };
+        match http::download_to_file(url, &part_path, info.size, &download_progress, cancel) {
             Ok(bytes) => {
                 if info.size > 0 && bytes != info.size {
                     errors.push(format!(
@@ -303,6 +400,13 @@ pub fn download_and_stage_with_install_dir(
                     ));
                     continue;
                 }
+                progress(UpdateProgress {
+                    phase: UpdatePhase::Verifying,
+                    downloaded: bytes,
+                    total: info.size.max(bytes),
+                    incremental: false,
+                    ..UpdateProgress::default()
+                });
                 let actual = match verify::sha256_file(&part_path) {
                     Ok(hash) => hash,
                     Err(error) => {
@@ -339,6 +443,13 @@ pub fn download_and_stage_with_install_dir(
         return Err(format!("下载更新包失败：{detail}"));
     }
 
+    progress(UpdateProgress {
+        phase: UpdatePhase::Staging,
+        downloaded: info.size,
+        total: info.size.max(1),
+        incremental: false,
+        ..UpdateProgress::default()
+    });
     let root_dir = package::stage_update_package(&zip_path, &work_dir)?;
     Ok(StagedUpdate {
         version: info.version,
@@ -684,6 +795,65 @@ mod tests {
         let files_manifest =
             fs::read_to_string(staged.root_dir.join("files.sha256")).unwrap();
         assert!(files_manifest.contains("  lib.dat\n"));
+    }
+
+    #[test]
+    fn incremental_progress_reports_changed_files_and_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = write_incremental_package(
+            dir.path(),
+            "1.2.0",
+            &[
+                ("frameshelf.exe", b"new-exe"),
+                ("lib.dat", b"same-lib"),
+                ("extra.txt", b"new-extra"),
+            ],
+        );
+        let CheckOutcome::Available(info) =
+            check_for_update(&test_config(&manifest_path), Version::new(1, 1, 0)).unwrap()
+        else {
+            panic!("expected available update");
+        };
+
+        let install_dir = dir.path().join("install").join("FrameShelf");
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::write(install_dir.join("frameshelf.exe"), b"old-exe").unwrap();
+        fs::write(install_dir.join("lib.dat"), b"same-lib").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let events = std::sync::Mutex::new(Vec::new());
+        let staged = download_and_stage_with_install_dir_and_progress(
+            &info,
+            &dir.path().join("updates"),
+            Some(&install_dir),
+            &|update| {
+                events.lock().unwrap().push(update);
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert!(staged.root_dir.join("frameshelf.exe").is_file());
+
+        let events = events.into_inner().unwrap();
+        assert!(events.iter().any(|event| {
+            event.phase == UpdatePhase::Preparing && event.incremental && event.files_total == 3
+        }));
+        let downloading: Vec<_> = events
+            .iter()
+            .filter(|event| event.phase == UpdatePhase::Downloading)
+            .collect();
+        assert!(!downloading.is_empty());
+        let last = downloading.last().unwrap();
+        assert_eq!(last.total, 16);
+        assert_eq!(last.downloaded, 16);
+        assert_eq!(last.reused_files, 1);
+        assert_eq!(last.changed_files, 2);
+        assert_eq!(last.files_total, 2);
+        assert_eq!(last.files_done, 2);
+        assert!(last.incremental);
+        assert!(events
+            .iter()
+            .any(|event| event.phase == UpdatePhase::Staging));
     }
 
     #[test]

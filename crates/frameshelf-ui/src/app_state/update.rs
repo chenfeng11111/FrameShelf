@@ -1,10 +1,10 @@
 //! 应用内更新状态与交互（检查、下载、重启安装）。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::services::UpdateCheck;
+use crate::services::{UpdateCheck, UpdatePhase, UpdateProgress};
 
 use super::{AppState, DialogState, UiMessage};
 
@@ -54,11 +54,39 @@ impl UpdateDialogState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateDownloadDetail {
+    pub phase: UpdatePhase,
+    pub incremental: bool,
+    pub files_done: usize,
+    pub files_total: usize,
+    pub current_file: Option<String>,
+    pub reused_files: usize,
+    pub changed_files: usize,
+    pub speed_bps: u64,
+}
+
+impl Default for UpdateDownloadDetail {
+    fn default() -> Self {
+        Self {
+            phase: UpdatePhase::Preparing,
+            incremental: false,
+            files_done: 0,
+            files_total: 0,
+            current_file: None,
+            reused_files: 0,
+            changed_files: 0,
+            speed_bps: 0,
+        }
+    }
+}
+
 pub struct UpdateUiState {
     pub auto_check_done: bool,
     pub auto_check_deadline: Option<f64>,
     pub checking: bool,
     pub cancel: Option<Arc<AtomicBool>>,
+    pub download_detail: UpdateDownloadDetail,
 }
 
 impl Default for UpdateUiState {
@@ -68,6 +96,30 @@ impl Default for UpdateUiState {
             auto_check_deadline: None,
             checking: false,
             cancel: None,
+            download_detail: UpdateDownloadDetail::default(),
+        }
+    }
+}
+
+struct ProgressTracker {
+    phase: Option<UpdatePhase>,
+    emitted_phase: Option<UpdatePhase>,
+    last_sample: Instant,
+    last_bytes: u64,
+    speed_bps: f64,
+    last_emit: Instant,
+}
+
+impl ProgressTracker {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            phase: None,
+            emitted_phase: None,
+            last_sample: now,
+            last_bytes: 0,
+            speed_bps: 0.0,
+            last_emit: now,
         }
     }
 }
@@ -166,28 +218,78 @@ impl AppState {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         self.update.cancel = Some(Arc::clone(&cancel));
+        self.update.download_detail = UpdateDownloadDetail::default();
         self.dialog = Some(DialogState::Update(UpdateDialogState::Downloading {
             info: info.clone(),
             downloaded: 0,
-            total: info.size,
+            total: 0,
         }));
         let tx = self.make_poster();
         let version = info.version.clone();
         let expected_size = info.size;
         let info_for_result = info.clone();
         self.spawn_task("frameshelf-download-update", move || {
-            let started = Instant::now();
-            let last_emit = AtomicU64::new(0);
+            let tracker = std::sync::Mutex::new(ProgressTracker::new());
             let observer = tx.clone();
-            let progress = move |downloaded: u64, total: u64| {
-                let elapsed = started.elapsed().as_millis() as u64;
-                let previous = last_emit.load(Ordering::Relaxed);
-                let done = total > 0 && downloaded >= total;
-                if !done && elapsed.saturating_sub(previous) < 100 {
+            let progress = move |update: UpdateProgress| {
+                let now = Instant::now();
+                let mut tracker = tracker
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if tracker.phase != Some(update.phase) {
+                    tracker.phase = Some(update.phase);
+                    tracker.last_sample = now;
+                    tracker.last_bytes = update.downloaded;
+                    if update.phase != UpdatePhase::Downloading {
+                        tracker.speed_bps = 0.0;
+                    }
+                }
+                if update.phase == UpdatePhase::Downloading {
+                    let elapsed = now.duration_since(tracker.last_sample).as_secs_f64();
+                    if elapsed >= 0.15 {
+                        let delta = update.downloaded.saturating_sub(tracker.last_bytes) as f64;
+                        let instant = delta / elapsed;
+                        if instant > 0.0 {
+                            if tracker.speed_bps <= 0.0 {
+                                tracker.speed_bps = instant;
+                            } else {
+                                tracker.speed_bps = tracker.speed_bps * 0.65 + instant * 0.35;
+                            }
+                        } else {
+                            tracker.speed_bps *= 0.8;
+                        }
+                        tracker.last_sample = now;
+                        tracker.last_bytes = update.downloaded;
+                    }
+                }
+                let done = update.total > 0 && update.downloaded >= update.total;
+                let phase_changed = tracker.emitted_phase != Some(update.phase);
+                let throttle_elapsed = now.duration_since(tracker.last_emit).as_secs_f64();
+                if !done && !phase_changed && throttle_elapsed < 0.1 {
                     return;
                 }
-                last_emit.store(elapsed, Ordering::Relaxed);
-                let total = if total > 0 { total } else { expected_size };
+                tracker.last_emit = now;
+                tracker.emitted_phase = Some(update.phase);
+                let speed_bps = tracker.speed_bps.round() as u64;
+                let downloaded = update.downloaded;
+                let total = if update.total > 0 {
+                    update.total
+                } else if update.phase == UpdatePhase::Downloading {
+                    expected_size
+                } else {
+                    0
+                };
+                let detail = UpdateDownloadDetail {
+                    phase: update.phase,
+                    incremental: update.incremental,
+                    files_done: update.files_done,
+                    files_total: update.files_total,
+                    current_file: update.current_file,
+                    reused_files: update.reused_files,
+                    changed_files: update.changed_files,
+                    speed_bps,
+                };
+                drop(tracker);
                 send_apply(&observer, move |state| {
                     if let Some(DialogState::Update(UpdateDialogState::Downloading {
                         downloaded: current,
@@ -197,10 +299,11 @@ impl AppState {
                     {
                         *current = downloaded;
                         *current_total = total;
+                        state.update.download_detail = detail;
                     }
                 });
             };
-            let result = backend.download_and_stage(&version, &progress, &cancel);
+            let result = backend.download_and_stage_detailed(&version, &progress, &cancel);
             send_apply(&tx, move |state| {
                 state.update.cancel = None;
                 state.apply_update_download_result(result, info_for_result);

@@ -15,6 +15,7 @@ use crate::app_state::{
 };
 use crate::components;
 use crate::layout;
+use crate::services::UpdatePhase;
 use crate::theme;
 use crate::views::left::{encode_key_part, folder_node_key};
 
@@ -280,7 +281,7 @@ fn build_dialog(
         DialogState::TagPicker(state) => build_tag_picker(s, state, t, accent, dark, win_w, win_h),
         DialogState::TextPrompt(state) => build_text_prompt(state, t, accent, dark),
         DialogState::RatingNote(state) => build_rating_note(state, t, accent, dark),
-        DialogState::Update(state) => build_update(state, t, accent, dark),
+        DialogState::Update(state) => build_update(s, state, t, accent, dark),
     }
 }
 
@@ -1653,6 +1654,14 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
+fn format_duration(seconds: u64) -> String {
+    if seconds >= 60 {
+        format!("{} 分 {:02} 秒", seconds / 60, seconds % 60)
+    } else {
+        format!("{seconds} 秒")
+    }
+}
+
 fn update_info_block(info: &UpdateInfoState, t: Theme, dark: bool) -> El {
     let mut block = col().w_full().gap(6.0).child(
         text(format!(
@@ -1700,7 +1709,13 @@ fn update_info_block(info: &UpdateInfoState, t: Theme, dark: bool) -> El {
     block
 }
 
-fn build_update(state: &UpdateDialogState, t: Theme, accent: Color, dark: bool) -> El {
+fn build_update(
+    s: &AppState,
+    state: &UpdateDialogState,
+    t: Theme,
+    accent: Color,
+    dark: bool,
+) -> El {
     let current = frameshelf_core::version::current_version_text();
     let mut body = col().w_full().gap(10.0);
     let mut buttons = row().gap(8.0).items_center();
@@ -1770,25 +1785,102 @@ fn build_update(state: &UpdateDialogState, t: Theme, accent: Color, dark: bool) 
             downloaded,
             total,
         } => {
-            let total = (*total).max(info.size).max(1);
-            let percent = ((*downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0);
-            let preparing = total > 1 && *downloaded >= total;
+            let detail = &s.update.download_detail;
+            let percent = if *total > 0 {
+                ((*downloaded as f64 / *total as f64) * 100.0).clamp(0.0, 100.0)
+            } else if detail.files_total > 0 {
+                ((detail.files_done.min(detail.files_total) as f64 / detail.files_total as f64)
+                    * 100.0)
+                    .clamp(0.0, 100.0)
+            } else if matches!(detail.phase, UpdatePhase::Verifying | UpdatePhase::Staging) {
+                100.0
+            } else {
+                0.0
+            };
+            let status = match detail.phase {
+                UpdatePhase::Preparing => {
+                    if detail.incremental && detail.files_total > 0 {
+                        format!(
+                            "正在校验本地文件（{}/{}），准备增量更新 v{}…",
+                            detail.files_done.min(detail.files_total),
+                            detail.files_total,
+                            info.version
+                        )
+                    } else {
+                        format!("正在准备更新 v{}…", info.version)
+                    }
+                }
+                UpdatePhase::Downloading => {
+                    if detail.incremental {
+                        if detail.changed_files > 0 {
+                            format!(
+                                "正在增量下载 v{}（{}/{} 个变化文件）",
+                                info.version,
+                                detail.files_done.min(detail.changed_files),
+                                detail.changed_files
+                            )
+                        } else {
+                            format!("正在增量下载 v{}", info.version)
+                        }
+                    } else {
+                        format!(
+                            "正在下载更新 v{}（完整包 {}）",
+                            info.version,
+                            format_size(info.size)
+                        )
+                    }
+                }
+                UpdatePhase::Verifying => format!("正在校验更新 v{}…", info.version),
+                UpdatePhase::Staging => format!("正在校验并准备更新 v{}…", info.version),
+            };
+
+            let mut progress_text = if *total > 0 {
+                format!(
+                    "{} / {}（{:.0}%）",
+                    format_size(*downloaded),
+                    format_size(*total),
+                    percent
+                )
+            } else if detail.files_total > 0 {
+                format!(
+                    "{} / {} 个文件（{:.0}%）",
+                    detail.files_done.min(detail.files_total),
+                    detail.files_total,
+                    percent
+                )
+            } else {
+                format!("{:.0}%", percent)
+            };
+            if detail.phase == UpdatePhase::Downloading && *total > 0 && detail.speed_bps > 0 {
+                progress_text.push_str(&format!(" · {}/s", format_size(detail.speed_bps)));
+                let remaining = total.saturating_sub(*downloaded);
+                if remaining > 0 {
+                    let eta = ((remaining as f64) / detail.speed_bps as f64).ceil() as u64;
+                    progress_text.push_str(&format!(" · 剩余约 {}", format_duration(eta)));
+                }
+            }
+
+            let mut detail_text = if detail.incremental {
+                format!(
+                    "增量更新：复用 {} 个未变化文件，仅下载 {} 个变化文件（完整包 {}）",
+                    detail.reused_files,
+                    detail.changed_files,
+                    format_size(info.size)
+                )
+            } else {
+                format!("完整更新包 {}", format_size(info.size))
+            };
+            if let Some(file) = &detail.current_file {
+                detail_text.push_str(&format!(" · 当前：{file}"));
+            }
+
             body = body
                 .child(
-                    text(format!(
-                        "{} v{}（{}）",
-                        if preparing {
-                            "正在校验并准备更新"
-                        } else {
-                            "正在下载更新"
-                        },
-                        info.version,
-                        format_size(info.size)
-                    ))
-                    .key("update-status")
-                    .font(type_::BODY)
-                    .color(t.text)
-                    .wrap(),
+                    text(status)
+                        .key("update-status")
+                        .font(type_::BODY)
+                        .color(t.text)
+                        .wrap(),
                 )
                 .child(
                     el().key("update-progress")
@@ -1809,15 +1901,17 @@ fn build_update(state: &UpdateDialogState, t: Theme, accent: Color, dark: bool) 
                         ),
                 )
                 .child(
-                    text(format!(
-                        "{} / {}（{:.0}%）",
-                        format_size(*downloaded),
-                        format_size(info.size),
-                        percent
-                    ))
-                    .key("update-progress-text")
-                    .font(crate::theme::CAPTION)
-                    .color(crate::theme::muted(dark)),
+                    text(progress_text)
+                        .key("update-progress-text")
+                        .font(crate::theme::CAPTION)
+                        .color(crate::theme::muted(dark)),
+                )
+                .child(
+                    text(detail_text)
+                        .key("update-progress-detail")
+                        .font(crate::theme::CAPTION)
+                        .color(crate::theme::muted(dark))
+                        .wrap(),
                 );
             buttons = buttons.child(
                 components::button(

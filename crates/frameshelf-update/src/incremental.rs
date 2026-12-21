@@ -6,12 +6,12 @@
 //! 条目，并逐个校验大小与哈希。若服务器不支持 Range、更新包缺少条目或校验
 //! 失败，调用方会回退到原有的完整 zip 下载流程。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
@@ -19,7 +19,7 @@ use crate::http;
 use crate::manifest::UpdateFile;
 use crate::package::{APP_DIR_NAME, APP_EXE_NAME, FILES_MANIFEST_NAME};
 use crate::verify;
-use crate::UpdateInfo;
+use crate::{UpdateInfo, UpdatePhase, UpdateProgress};
 
 /// Size of each random-access block fetched from a remote update zip.
 const BLOCK_SIZE: u64 = 256 * 1024;
@@ -32,6 +32,7 @@ struct RemoteZipReader<'a> {
     local: Option<File>,
     cache: BTreeMap<u64, Vec<u8>>,
     downloaded: Arc<AtomicU64>,
+    visited_blocks: Arc<Mutex<BTreeSet<u64>>>,
     cancel: &'a AtomicBool,
 }
 
@@ -40,6 +41,7 @@ impl<'a> RemoteZipReader<'a> {
         source: &str,
         expected_size: u64,
         downloaded: Arc<AtomicU64>,
+        visited_blocks: Arc<Mutex<BTreeSet<u64>>>,
         cancel: &'a AtomicBool,
     ) -> Result<Self, String> {
         let (local, size) = if let Some(path) = http::local_path_from_source(source) {
@@ -63,8 +65,13 @@ impl<'a> RemoteZipReader<'a> {
             local,
             cache: BTreeMap::new(),
             downloaded,
+            visited_blocks,
             cancel,
         })
+    }
+
+    fn is_local(&self) -> bool {
+        self.local.is_some()
     }
 }
 
@@ -79,7 +86,6 @@ impl Read for RemoteZipReader<'_> {
                 .map_err(|error| io::Error::other(format!("定位更新包失败：{error}")))?;
             let read = file.read(&mut buf[..max])?;
             self.pos += read as u64;
-            self.downloaded.fetch_add(read as u64, Ordering::Relaxed);
             return Ok(read);
         }
 
@@ -96,8 +102,16 @@ impl Read for RemoteZipReader<'_> {
                     self.cancel,
                 )
                 .map_err(io::Error::other)?;
-                self.downloaded
-                    .fetch_add(data.len() as u64, Ordering::Relaxed);
+                {
+                    let mut visited = self
+                        .visited_blocks
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if visited.insert(block_index) {
+                        self.downloaded
+                            .fetch_add(data.len() as u64, Ordering::Relaxed);
+                    }
+                }
                 if self.cache.len() >= MAX_CACHED_BLOCKS
                     && let Some((&oldest, _)) = self.cache.iter().next()
                 {
@@ -153,14 +167,35 @@ fn link_or_copy(source: &Path, destination: &Path) -> Result<(), String> {
         })
 }
 
+fn block_len(size: u64, index: u64) -> u64 {
+    let start = index.saturating_mul(BLOCK_SIZE);
+    size.saturating_sub(start).min(BLOCK_SIZE)
+}
+
+fn blocks_for_range(size: u64, start: u64, end: u64, blocks: &mut BTreeSet<u64>) {
+    if size == 0 || end <= start || start >= size {
+        return;
+    }
+    let end = end.min(size);
+    if end <= start {
+        return;
+    }
+    let first = start / BLOCK_SIZE;
+    let last = (end - 1) / BLOCK_SIZE;
+    for index in first..=last {
+        blocks.insert(index);
+    }
+}
+
 fn download_changed_from_url(
     info: &UpdateInfo,
     source: &str,
     changed: &[UpdateFile],
+    reused_files: usize,
     root: &Path,
-    progress: &(dyn Fn(u64, u64) + Send + Sync),
+    progress: &(dyn Fn(UpdateProgress) + Send + Sync),
     cancel: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(u64, u64), String> {
     if root.exists() {
         fs::remove_dir_all(root)
             .map_err(|error| format!("无法清理旧的更新暂存目录：{error}"))?;
@@ -169,7 +204,16 @@ fn download_changed_from_url(
         .map_err(|error| format!("无法创建更新暂存目录：{error}"))?;
 
     let downloaded = Arc::new(AtomicU64::new(0));
-    let reader = RemoteZipReader::open(source, info.size, Arc::clone(&downloaded), cancel)?;
+    let visited_blocks = Arc::new(Mutex::new(BTreeSet::new()));
+    let reader = RemoteZipReader::open(
+        source,
+        info.size,
+        Arc::clone(&downloaded),
+        Arc::clone(&visited_blocks),
+        cancel,
+    )?;
+    let package_size = reader.size;
+    let is_local = reader.is_local();
     let mut archive = zip::ZipArchive::new(reader)
         .map_err(|error| format!("更新包不是有效的 zip：{error}"))?;
 
@@ -184,7 +228,27 @@ fn download_changed_from_url(
         }
     }
 
-    let mut total_compressed = 0u64;
+    let files_total = changed.len();
+    let emit = |phase: UpdatePhase,
+                downloaded_now: u64,
+                total_now: u64,
+                files_done: usize,
+                current_file: Option<String>| {
+        progress(UpdateProgress {
+            phase,
+            downloaded: downloaded_now,
+            total: total_now,
+            incremental: true,
+            files_done,
+            files_total,
+            current_file,
+            reused_files,
+            changed_files: files_total,
+        });
+    };
+
+    let mut entry_ranges = Vec::with_capacity(files_total);
+    let mut uncompressed_total = 0u64;
     for file in changed {
         let Some(&index) = entry_indices.get(&file.path) else {
             return Err(format!("更新包缺少文件 {APP_DIR_NAME}/{}", file.path));
@@ -198,13 +262,58 @@ fn download_changed_from_url(
                 file.path
             ));
         }
-        total_compressed = total_compressed.saturating_add(entry.compressed_size());
+        let compressed = entry.compressed_size();
+        uncompressed_total = uncompressed_total.saturating_add(file.size);
+        let start = entry.header_start();
+        let end = entry.data_start().saturating_add(compressed);
+        entry_ranges.push((start, end));
+        drop(entry);
     }
-    let total_for_progress = total_compressed.max(1);
-    progress(0, total_for_progress);
+
+    // For remote packages, report the exact number of block bytes that will be
+    // fetched (changed entries + already-read zip metadata), so the progress
+    // bar cannot hit 100% early because of 256 KiB block padding.
+    let total_for_progress = if is_local {
+        uncompressed_total.max(1)
+    } else {
+        let mut blocks = BTreeSet::new();
+        for &(start, end) in &entry_ranges {
+            blocks_for_range(package_size, start, end, &mut blocks);
+        }
+        {
+            let visited = visited_blocks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            blocks.extend(visited.iter().copied());
+        }
+        blocks
+            .into_iter()
+            .map(|index| block_len(package_size, index))
+            .sum::<u64>()
+            .max(1)
+    };
+
+    emit(UpdatePhase::Downloading, 0, total_for_progress, 0, None);
+    let downloaded_now = || {
+        if is_local {
+            0
+        } else {
+            downloaded.load(Ordering::Relaxed).min(total_for_progress)
+        }
+    };
+    if !is_local {
+        emit(
+            UpdatePhase::Downloading,
+            downloaded_now(),
+            total_for_progress,
+            0,
+            None,
+        );
+    }
 
     let mut buffer = vec![0u8; 64 * 1024];
-    for file in changed {
+    let mut local_done = 0u64;
+    for (file_index, file) in changed.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".to_string());
         }
@@ -222,6 +331,18 @@ fn download_changed_from_url(
             .map_err(|error| format!("无法写入更新文件 {}：{error}", destination.display()))?;
         let mut hasher = Sha256::new();
         let mut written = 0u64;
+        let started_done = if is_local {
+            local_done
+        } else {
+            downloaded_now()
+        };
+        emit(
+            UpdatePhase::Downloading,
+            started_done,
+            total_for_progress,
+            file_index,
+            Some(file.path.clone()),
+        );
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err("已取消".to_string());
@@ -237,10 +358,18 @@ fn download_changed_from_url(
                 .map_err(|error| format!("写入更新文件 {} 失败：{error}", destination.display()))?;
             hasher.update(&buffer[..read]);
             written += read as u64;
-            let done = downloaded
-                .load(Ordering::Relaxed)
-                .min(total_for_progress);
-            progress(done, total_for_progress);
+            let done = if is_local {
+                (local_done + written).min(total_for_progress)
+            } else {
+                downloaded_now()
+            };
+            emit(
+                UpdatePhase::Downloading,
+                done,
+                total_for_progress,
+                file_index,
+                Some(file.path.clone()),
+            );
         }
         output
             .flush()
@@ -252,9 +381,28 @@ fn download_changed_from_url(
         if actual != file.sha256 {
             return Err(format!("更新文件校验失败：{}", file.path));
         }
+        local_done = local_done.saturating_add(written);
+        let completed_done = if is_local {
+            local_done.min(total_for_progress)
+        } else {
+            downloaded_now()
+        };
+        emit(
+            UpdatePhase::Downloading,
+            completed_done,
+            total_for_progress,
+            file_index + 1,
+            None,
+        );
     }
-    progress(total_compressed.max(1), total_for_progress);
-    Ok(())
+    emit(
+        UpdatePhase::Downloading,
+        total_for_progress,
+        total_for_progress,
+        files_total,
+        None,
+    );
+    Ok((total_for_progress, total_for_progress))
 }
 
 /// Build `<work_dir>/stage/FrameShelf` incrementally from `install_dir`.
@@ -263,6 +411,23 @@ pub fn stage_incremental(
     install_dir: &Path,
     work_dir: &Path,
     progress: &(dyn Fn(u64, u64) + Send + Sync),
+    cancel: &AtomicBool,
+) -> Result<PathBuf, String> {
+    stage_incremental_with_progress(
+        info,
+        install_dir,
+        work_dir,
+        &|update: UpdateProgress| progress(update.downloaded, update.total),
+        cancel,
+    )
+}
+
+/// Detailed-progress variant of [`stage_incremental`].
+pub fn stage_incremental_with_progress(
+    info: &UpdateInfo,
+    install_dir: &Path,
+    work_dir: &Path,
+    progress: &(dyn Fn(UpdateProgress) + Send + Sync),
     cancel: &AtomicBool,
 ) -> Result<PathBuf, String> {
     if !install_dir.is_dir() {
@@ -276,12 +441,32 @@ pub fn stage_incremental(
         return Err("更新清单缺少文件列表".to_string());
     }
 
+    let total_targets = targets.len();
+    progress(UpdateProgress {
+        phase: UpdatePhase::Preparing,
+        incremental: true,
+        files_done: 0,
+        files_total: total_targets,
+        ..UpdateProgress::default()
+    });
+
     let mut reused = Vec::new();
     let mut changed = Vec::new();
+    let mut checked = 0usize;
     for (path, file) in &targets {
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".to_string());
         }
+        progress(UpdateProgress {
+            phase: UpdatePhase::Preparing,
+            incremental: true,
+            files_done: checked,
+            files_total: total_targets,
+            current_file: Some(path.clone()),
+            reused_files: reused.len(),
+            changed_files: changed.len(),
+            ..UpdateProgress::default()
+        });
         let local = install_dir.join(path);
         let same = local.is_file()
             && fs::metadata(&local)
@@ -295,7 +480,17 @@ pub fn stage_incremental(
         } else {
             changed.push(file.clone());
         }
+        checked += 1;
     }
+    progress(UpdateProgress {
+        phase: UpdatePhase::Preparing,
+        incremental: true,
+        files_done: total_targets,
+        files_total: total_targets,
+        reused_files: reused.len(),
+        changed_files: changed.len(),
+        ..UpdateProgress::default()
+    });
 
     let stage_root = work_dir.join("stage");
     if stage_root.exists() {
@@ -306,8 +501,17 @@ pub fn stage_incremental(
     fs::create_dir_all(&root)
         .map_err(|error| format!("无法创建更新暂存目录：{error}"))?;
 
+    let mut final_bytes = (1u64, 1u64);
     if changed.is_empty() {
-        progress(1, 1);
+        progress(UpdateProgress {
+            phase: UpdatePhase::Staging,
+            downloaded: 1,
+            total: 1,
+            incremental: true,
+            reused_files: reused.len(),
+            changed_files: 0,
+            ..UpdateProgress::default()
+        });
     } else {
         let mut errors = Vec::new();
         let mut downloaded_ok = false;
@@ -315,8 +519,17 @@ pub fn stage_incremental(
             if cancel.load(Ordering::Relaxed) {
                 return Err("已取消".to_string());
             }
-            match download_changed_from_url(info, source, &changed, &root, progress, cancel) {
-                Ok(()) => {
+            match download_changed_from_url(
+                info,
+                source,
+                &changed,
+                reused.len(),
+                &root,
+                progress,
+                cancel,
+            ) {
+                Ok(bytes) => {
+                    final_bytes = bytes;
                     downloaded_ok = true;
                     break;
                 }
@@ -336,6 +549,17 @@ pub fn stage_incremental(
             };
             return Err(format!("增量下载失败：{detail}"));
         }
+        progress(UpdateProgress {
+            phase: UpdatePhase::Staging,
+            downloaded: final_bytes.0,
+            total: final_bytes.1,
+            incremental: true,
+            files_done: changed.len(),
+            files_total: changed.len(),
+            reused_files: reused.len(),
+            changed_files: changed.len(),
+            ..UpdateProgress::default()
+        });
     }
 
     for path in &reused {

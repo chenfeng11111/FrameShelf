@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
-use frameshelf_ui::services::{UpdateBackend, UpdateCheck};
+use frameshelf_ui::services::{UpdateBackend, UpdateCheck, UpdatePhase, UpdateProgress};
 
 pub struct AppUpdateBackend {
     config: frameshelf_update::UpdateConfig,
@@ -20,6 +20,15 @@ impl AppUpdateBackend {
             staged: Mutex::new(None),
             restart_args,
         }
+    }
+
+    fn pending_update(&self, version: &str) -> Result<frameshelf_update::UpdateInfo, String> {
+        self.pending_info
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .filter(|info| info.version.to_string() == version)
+            .ok_or_else(|| "没有待下载的更新信息，请重新检查更新".to_string())
     }
 }
 
@@ -55,15 +64,44 @@ impl UpdateBackend for AppUpdateBackend {
         progress: &(dyn Fn(u64, u64) + Send + Sync),
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        let info = self
-            .pending_info
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-            .filter(|info| info.version.to_string() == version)
-            .ok_or_else(|| "没有待下载的更新信息，请重新检查更新".to_string())?;
+        let info = self.pending_update(version)?;
         let work_root = frameshelf_update::apply::updates_root();
         let staged = frameshelf_update::download_and_stage(&info, &work_root, progress, cancel)?;
+        if let Ok(mut guard) = self.staged.lock() {
+            *guard = Some(staged);
+        }
+        Ok(())
+    }
+
+    fn download_and_stage_detailed(
+        &self,
+        version: &str,
+        progress: &(dyn Fn(UpdateProgress) + Send + Sync),
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let info = self.pending_update(version)?;
+        let work_root = frameshelf_update::apply::updates_root();
+        let forward = |update: frameshelf_update::UpdateProgress| {
+            progress(UpdateProgress {
+                phase: match update.phase {
+                    frameshelf_update::UpdatePhase::Preparing => UpdatePhase::Preparing,
+                    frameshelf_update::UpdatePhase::Downloading => UpdatePhase::Downloading,
+                    frameshelf_update::UpdatePhase::Verifying => UpdatePhase::Verifying,
+                    frameshelf_update::UpdatePhase::Staging => UpdatePhase::Staging,
+                },
+                downloaded: update.downloaded,
+                total: update.total,
+                incremental: update.incremental,
+                files_done: update.files_done,
+                files_total: update.files_total,
+                current_file: update.current_file,
+                reused_files: update.reused_files,
+                changed_files: update.changed_files,
+            });
+        };
+        let staged = frameshelf_update::download_and_stage_with_progress(
+            &info, &work_root, &forward, cancel,
+        )?;
         if let Ok(mut guard) = self.staged.lock() {
             *guard = Some(staged);
         }

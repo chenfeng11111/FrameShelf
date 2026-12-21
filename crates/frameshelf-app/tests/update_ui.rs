@@ -1,6 +1,9 @@
 //! Headless UI tests for the in-app update dialog states.
 
-use frameshelf_ui::app_state::{AppState, DialogState, UpdateDialogState, UpdateInfoState};
+use frameshelf_ui::app_state::{
+    AppState, DialogState, UpdateDialogState, UpdateDownloadDetail, UpdateInfoState,
+};
+use frameshelf_ui::services::UpdatePhase;
 use rune::Env;
 
 fn runtime_with(state: AppState) -> rune::Runtime<AppState> {
@@ -43,7 +46,10 @@ fn available_update_dialog_shows_notes_and_actions() {
     assert!(rt.find("dialog-update").is_some());
     let version = elem_text(&rt, "update-version").unwrap_or_default();
     assert!(version.contains("v1.1.0"), "{version}");
-    assert!(version.contains("1.0.0"), "{version}");
+    assert!(
+        version.contains(&frameshelf_core::version::current_version_text()),
+        "{version}"
+    );
     let notes = elem_text(&rt, "update-notes").unwrap_or_default();
     assert!(notes.contains("修复若干问题"), "{notes}");
     assert!(rt.find("update-now").is_some());
@@ -75,6 +81,43 @@ fn downloading_and_ready_dialogs_render() {
     let rt = runtime_with(state);
     assert!(rt.find("update-install").is_some());
     assert!(rt.find("update-later").is_some());
+}
+
+#[test]
+fn downloading_dialog_shows_incremental_size_and_speed() {
+    let mut state = AppState::default();
+    state.dialog = Some(DialogState::Update(UpdateDialogState::Downloading {
+        info: UpdateInfoState {
+            version: "1.2.0".to_string(),
+            notes: String::new(),
+            pub_date: String::new(),
+            size: 80 * 1024 * 1024,
+        },
+        downloaded: 1024 * 1024,
+        total: 2 * 1024 * 1024,
+    }));
+    state.update.download_detail = UpdateDownloadDetail {
+        phase: UpdatePhase::Downloading,
+        incremental: true,
+        files_done: 1,
+        files_total: 2,
+        current_file: Some("frameshelf.exe".to_string()),
+        reused_files: 12,
+        changed_files: 2,
+        speed_bps: 1024 * 1024,
+    };
+    let rt = runtime_with(state);
+    let progress_text = elem_text(&rt, "update-progress-text").unwrap_or_default();
+    assert!(progress_text.contains("1.0 MB / 2.0 MB"), "{progress_text}");
+    assert!(progress_text.contains("50%"), "{progress_text}");
+    assert!(progress_text.contains("1.0 MB/s"), "{progress_text}");
+    assert!(!progress_text.contains("80.0 MB"), "{progress_text}");
+    let detail = elem_text(&rt, "update-progress-detail").unwrap_or_default();
+    assert!(detail.contains("增量更新"), "{detail}");
+    assert!(detail.contains("复用 12 个"), "{detail}");
+    assert!(detail.contains("frameshelf.exe"), "{detail}");
+    let status = elem_text(&rt, "update-status").unwrap_or_default();
+    assert!(status.contains("1/2 个变化文件"), "{status}");
 }
 
 #[test]

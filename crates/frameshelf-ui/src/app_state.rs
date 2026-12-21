@@ -36,7 +36,7 @@ pub mod preview_detail;
 pub mod thumbs;
 pub mod update;
 
-pub use update::{UpdateDialogState, UpdateInfoState, UpdateUiState};
+pub use update::{UpdateDialogState, UpdateDownloadDetail, UpdateInfoState, UpdateUiState};
 
 /// A closure applied on the UI thread after background work completes.
 pub type UiAction = Box<dyn FnOnce(&mut AppState) + Send>;
