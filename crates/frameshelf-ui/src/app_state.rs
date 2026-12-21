@@ -1007,6 +1007,10 @@ pub struct DuplicateWindowState {
     pub scan_cancelled: bool,
     pub pending_remove_ids: Vec<i64>,
     pub pending_reveal_id: Option<i64>,
+    /// Decoded thumbnails owned by the duplicate window. Kept separate from
+    /// the main browse cache so bulk loading duplicate results cannot evict
+    /// covers that are already displayed in the main window.
+    pub thumbs: ThumbStore,
 }
 
 #[derive(Clone)]
@@ -1042,6 +1046,9 @@ pub struct AppState {
     pub message: Option<MessageState>,
     pub duplicate: Option<DuplicateWindowState>,
     pub duplicate_handle: DuplicateWindowHandleSlot,
+    /// Identifies the current duplicate-window thumbnail target so results
+    /// from a closed/rescanned window are ignored.
+    pub duplicate_thumb_generation: u64,
     pub thumbs: ThumbStore,
     pub mailbox_tx: Sender<UiMessage>,
     pub mailbox_rx: Receiver<UiMessage>,
@@ -1096,6 +1103,7 @@ impl AppState {
             message: None,
             duplicate: None,
             duplicate_handle: DuplicateWindowHandleSlot { handle: None },
+            duplicate_thumb_generation: 0,
             thumbs: ThumbStore::default(),
             mailbox_tx,
             mailbox_rx,
@@ -1436,6 +1444,9 @@ impl AppState {
         if self.poll_preview_ui(now, &mut next_wake) {
             changed = true;
         }
+        // Re-request any visible cover that was evicted or dropped.
+        self.ensure_browse_thumbnails();
+        self.ensure_duplicate_thumbnails();
 
         let consider = |due: f64, next_wake: &mut Option<f64>| match next_wake {
             Some(current) if *current <= due => {}

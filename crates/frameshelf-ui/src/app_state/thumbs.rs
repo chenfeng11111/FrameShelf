@@ -1,45 +1,62 @@
-//! Thumbnail request scheduling for visible browse rows.
+//! Thumbnail request scheduling for visible browse rows and duplicate rows.
 
 use std::collections::HashSet;
 use std::ops::Range;
 
 use frameshelf_core::cancel::CancelToken;
+use frameshelf_core::models::MediaRecord;
 
 use super::{AppState, UiMessage};
 use crate::thumbs::ThumbResult;
 
+/// Which cache a thumbnail request belongs to. Each window keeps its own
+/// store so heavy requests in one window cannot evict covers in the other.
+#[derive(Clone, Copy)]
+pub(crate) enum ThumbSink {
+    Browse,
+    Duplicate { generation: u64 },
+}
+
 impl AppState {
     /// Called from the virtual grid whenever the visible row range changes.
     /// Requests thumbnails only for cards inside that range and drops pending
-    /// requests that scrolled away.
+    /// browse requests that scrolled away.
     pub fn on_visible_rows(&mut self, rows: Range<usize>) {
-        self.browse.visible_rows = rows.clone();
+        self.browse.visible_rows = rows;
+        let visible: Vec<MediaRecord> = self.visible_browse_records();
+        let keep: HashSet<i64> = visible.iter().map(|record| record.id).collect();
+        self.thumbs.drop_pending_except(|id| keep.contains(&id));
+        self.request_thumbs_for_records(visible);
+    }
+
+    /// Ensure every currently visible browse card has a cached or in-flight
+    /// cover. Called from the poll hook so covers recover if evicted.
+    pub fn ensure_browse_thumbnails(&mut self) {
+        let records = self.visible_browse_records();
+        if !records.is_empty() {
+            self.request_thumbs_for_records(records);
+        }
+    }
+
+    fn visible_browse_records(&self) -> Vec<MediaRecord> {
+        let rows = self.browse.visible_rows.clone();
         let cols = self.grid_columns();
         let start = rows.start.saturating_mul(cols);
         let end = rows.end.saturating_mul(cols).min(self.browse.items.len());
         let start = start.min(self.browse.items.len());
-        let visible: Vec<i64> = self.browse.items[start..end]
-            .iter()
-            .filter(|item| !item.is_missing)
-            .map(|item| item.record.id)
-            .collect();
-        let keep: HashSet<i64> = visible.iter().copied().collect();
-        self.thumbs.drop_pending_except(|id| keep.contains(&id));
-
-        let records: Vec<frameshelf_core::models::MediaRecord> = self.browse.items[start..end]
+        self.browse.items[start..end]
             .iter()
             .filter(|item| !item.is_missing)
             .map(|item| item.record.clone())
-            .collect();
-        self.request_thumbs_for_records(records);
+            .collect()
     }
 
-    /// Request thumbnail decoding for arbitrary records (browse cards and
-    /// duplicate-window rows share the same cache and loader).
-    pub fn request_thumbs_for_records(
-        &mut self,
-        records: Vec<frameshelf_core::models::MediaRecord>,
-    ) {
+    /// Request thumbnail decoding for main-window records.
+    pub fn request_thumbs_for_records(&mut self, records: Vec<MediaRecord>) {
+        self.request_thumbs_into(records, ThumbSink::Browse);
+    }
+
+    pub(crate) fn request_thumbs_into(&mut self, records: Vec<MediaRecord>, sink: ThumbSink) {
         let Some(services) = self.services() else {
             return;
         };
@@ -50,7 +67,18 @@ impl AppState {
         let library = services.library.clone();
         for record in records {
             let id = record.id;
-            if let Some(token) = self.thumbs.issue(id) {
+            let token = match sink {
+                ThumbSink::Browse => self.thumbs.issue(id),
+                ThumbSink::Duplicate { generation } => {
+                    if self.duplicate_thumb_generation != generation {
+                        continue;
+                    }
+                    self.duplicate
+                        .as_mut()
+                        .and_then(|duplicate| duplicate.thumbs.issue(id))
+                }
+            };
+            if let Some(token) = token {
                 let thumbs = thumbs.clone();
                 let loader = loader.clone();
                 let library = library.clone();
@@ -64,11 +92,24 @@ impl AppState {
                         _ => None,
                     };
                     let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
-                        let _ = s.thumbs.accept(ThumbResult {
+                        let result = ThumbResult {
                             media_id: id,
                             token,
                             bitmap,
-                        });
+                        };
+                        match sink {
+                            ThumbSink::Browse => {
+                                let _ = s.thumbs.accept(result);
+                            }
+                            ThumbSink::Duplicate { generation } => {
+                                if s.duplicate_thumb_generation != generation {
+                                    return;
+                                }
+                                if let Some(duplicate) = s.duplicate.as_mut() {
+                                    let _ = duplicate.thumbs.accept(result);
+                                }
+                            }
+                        }
                     })));
                 };
                 self.spawn_task(name, work);

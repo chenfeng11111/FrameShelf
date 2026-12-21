@@ -233,8 +233,8 @@ pub fn duplicates_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
             )
         });
 
-    let left = build_left_results(s, dup, left_w, t, accent, dark, red);
-    let right = build_preview_pane(s, dup, right_w, t, accent, dark);
+    let left = build_left_results(dup, left_w, t, accent, dark, red);
+    let right = build_preview_pane(dup, right_w, t, accent, dark);
     let separator_el = el()
         .key("dup-split")
         .role("separator")
@@ -294,7 +294,6 @@ pub fn duplicates_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
 #[allow(clippy::too_many_arguments)]
 fn build_left_results(
-    s: &AppState,
     dup: &crate::app_state::DuplicateWindowState,
     width: f32,
     t: tok::Theme,
@@ -674,7 +673,7 @@ fn build_left_results(
             if group_state.is_expanded {
                 for candidate in &group.items {
                     group_col = group_col.child(build_candidate_row(
-                        s, dup, group, candidate, t, accent, dark, red,
+                        dup, group, candidate, t, accent, dark, red,
                     ));
                 }
             }
@@ -702,7 +701,6 @@ fn build_left_results(
 
 #[allow(clippy::too_many_arguments)]
 fn build_candidate_row(
-    s: &AppState,
     dup: &crate::app_state::DuplicateWindowState,
     group: &DuplicateGroup,
     candidate: &DuplicateCandidate,
@@ -741,14 +739,14 @@ fn build_candidate_row(
                 .font(crate::theme::DIALOG_TITLE)
                 .color(crate::theme::muted(dark)),
         );
-    if let Some(pixels) = s.thumbs.get(id) {
+    if let Some(pixels) = dup.thumbs.get(id) {
         thumb = thumb.child(
             el().absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
                 .pixels_fit(pixels, SurfaceFit::Fit),
         );
-    } else if s.thumbs.is_failed(id) {
+    } else if dup.thumbs.is_failed(id) {
         thumb = thumb.child(
             text("无法预览")
                 .absolute(0.0, 0.0)
@@ -909,7 +907,6 @@ fn badges_has_children(is_keep: bool, visually_different: bool) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn build_preview_pane(
-    s: &AppState,
     dup: &crate::app_state::DuplicateWindowState,
     width: f32,
     t: tok::Theme,
@@ -1099,7 +1096,7 @@ fn build_preview_pane(
                 .fill(Color::BLACK)
                 .child(text("视频画面").font(type_::TITLE).color(Color::WHITE))
         });
-    } else if let Some(pixels) = s.thumbs.get(id) {
+    } else if let Some(pixels) = dup.thumbs.get(id) {
         pane = pane.child(
             col()
                 .key("preview-cover")
@@ -1124,7 +1121,7 @@ fn build_preview_pane(
                 .fill(surface_fill)
                 .border(1.0, t.card_border)
                 .child(
-                    text(if s.thumbs.is_failed(id) {
+                    text(if dup.thumbs.is_failed(id) {
                         "无法生成封面"
                     } else {
                         "封面加载中…"

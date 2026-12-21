@@ -1175,6 +1175,75 @@ fn duplicate_window_grouping_manual_merge_keep_and_close() {
 }
 
 #[test]
+fn duplicate_thumbnails_are_isolated_from_main_cache_and_retried() {
+    let mut fx = Fixture::new("查重封面");
+    let a_id = fx.add_file("视频/dup-a.mp4", MediaKind::Video, b"a");
+    let b_id = fx.add_file("视频/dup-b.mp4", MediaKind::Video, b"b");
+    let mut state = fx.state();
+
+    // Fill the main window's LRU cache to capacity.
+    for id in 10_000..(10_000 + frameshelf_ui::thumbs::LRU_CAP as i64) {
+        state
+            .thumbs
+            .insert_synthetic(id, 1, 1, vec![255, 255, 255, 255]);
+    }
+    assert_eq!(state.thumbs.len(), frameshelf_ui::thumbs::LRU_CAP);
+
+    let result = DuplicateScanResult {
+        tolerance_ms: 1000,
+        candidates: vec![
+            DuplicateCandidate {
+                record: state.item_by_id(a_id).map(|i| i.record.clone()).unwrap(),
+                duration_ms: 5000,
+                width: Some(1280),
+                height: Some(720),
+                visual_hash: None,
+                is_suggested_keep: true,
+            },
+            DuplicateCandidate {
+                record: state.item_by_id(b_id).map(|i| i.record.clone()).unwrap(),
+                duration_ms: 5000,
+                width: Some(1280),
+                height: Some(720),
+                visual_hash: None,
+                is_suggested_keep: false,
+            },
+        ],
+        ..Default::default()
+    };
+    let mut dup =
+        frameshelf_ui::app_state::DuplicateWindowState::new("视频".to_string(), 1000, 0.3134);
+    dup.is_scanning = false;
+    state.duplicate = Some(dup);
+    state.apply_duplicate_result(result);
+
+    // Main grid visibility refresh must not cancel duplicate-window requests.
+    state.browse.items.clear();
+    state.on_visible_rows(0..0);
+
+    let mut rt = runtime_with(state);
+    wait_until(&mut rt, "duplicate thumbnails", |s| {
+        s.duplicate
+            .as_ref()
+            .is_some_and(|d| d.thumbs.get(a_id).is_some() && d.thumbs.get(b_id).is_some())
+    });
+    // The main window's previously displayed covers were not evicted.
+    assert_eq!(rt.state.thumbs.len(), frameshelf_ui::thumbs::LRU_CAP);
+    assert!(rt.state.thumbs.get(10_000).is_some());
+
+    // If a duplicate-window cover goes missing, polling retries it.
+    rt.update(|s, _| {
+        s.duplicate.as_mut().unwrap().thumbs.invalidate(a_id);
+    });
+    wait_until(&mut rt, "duplicate thumbnail retried", |s| {
+        s.duplicate
+            .as_ref()
+            .is_some_and(|d| d.thumbs.get(a_id).is_some())
+    });
+    assert_eq!(rt.state.thumbs.len(), frameshelf_ui::thumbs::LRU_CAP);
+}
+
+#[test]
 fn apply_duplicate_result_builds_visual_groups_and_unmerge() {
     let mut fx = Fixture::new("画面查重");
     let a_id = fx.add_file("视频/one.mp4", MediaKind::Video, b"1");

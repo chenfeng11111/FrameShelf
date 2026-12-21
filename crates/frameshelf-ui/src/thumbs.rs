@@ -98,6 +98,18 @@ impl ThumbStore {
         self.pending.get(&media_id).copied()
     }
 
+    /// True when no cached bitmap, in-flight request or recorded failure exists.
+    pub fn needs_load(&self, media_id: i64) -> bool {
+        !self.entries.contains_key(&media_id)
+            && !self.failed.contains(&media_id)
+            && !self.pending.contains_key(&media_id)
+    }
+
+    pub fn set_cap(&mut self, cap: usize) {
+        self.cap = cap.max(1);
+        self.evict_over_cap();
+    }
+
     pub fn touch(&mut self, media_id: i64) -> bool {
         self.clock += 1;
         let clock = self.clock;
@@ -148,6 +160,10 @@ impl ThumbStore {
         self.clock += 1;
         let step = self.clock;
         self.entries.insert(media_id, ThumbEntry { pixels, step });
+        self.evict_over_cap();
+    }
+
+    fn evict_over_cap(&mut self) {
         while self.entries.len() > self.cap {
             let victim = self
                 .entries
@@ -197,19 +213,7 @@ impl ThumbStore {
         self.clock += 1;
         let step = self.clock;
         self.entries.insert(media_id, ThumbEntry { pixels, step });
-        while self.entries.len() > self.cap {
-            if let Some(id) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.step)
-                .map(|(&id, _)| id)
-            {
-                self.entries.remove(&id);
-                self.evicted += 1;
-            } else {
-                break;
-            }
-        }
+        self.evict_over_cap();
     }
 }
 
@@ -278,5 +282,26 @@ mod tests {
         );
         assert!(store.is_failed(7));
         assert_eq!(store.issue(7), None);
+    }
+
+    #[test]
+    fn needs_load_and_set_cap_track_cache_state() {
+        let mut store = ThumbStore::new(2);
+        assert!(store.needs_load(1));
+        let token = store.issue(1).unwrap();
+        assert!(!store.needs_load(1));
+        store.accept(ThumbResult {
+            media_id: 1,
+            token,
+            bitmap: Some(bitmap()),
+        });
+        assert!(!store.needs_load(1));
+        assert_eq!(deliver(&mut store, 2), AcceptOutcome::Accepted);
+        store.set_cap(1);
+        assert_eq!(store.len(), 1);
+        assert!(store.get(1).is_none());
+        assert!(store.get(2).is_some());
+        store.invalidate(2);
+        assert!(store.needs_load(2));
     }
 }

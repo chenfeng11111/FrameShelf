@@ -18,6 +18,7 @@ use super::{
     AppState, DuplicateGroupState, DuplicateWindowState, FolderKey, MessageAction, PreviewState,
     UiMessage,
 };
+use crate::thumbs::{LRU_CAP, ThumbStore};
 
 pub const DUPLICATE_WINDOW_KEY: &str = "duplicates";
 
@@ -55,6 +56,7 @@ impl DuplicateWindowState {
             scan_cancelled: false,
             pending_remove_ids: Vec::new(),
             pending_reveal_id: None,
+            thumbs: ThumbStore::default(),
         }
     }
 
@@ -395,6 +397,7 @@ impl AppState {
         );
         state.is_scanning = true;
         state.scan_text = "正在准备扫描…".to_string();
+        self.duplicate_thumb_generation = self.duplicate_thumb_generation.wrapping_add(1);
         self.duplicate = Some(state);
         let mut spec = SharedWindowSpec::new(
             DUPLICATE_WINDOW_KEY,
@@ -421,6 +424,7 @@ impl AppState {
         let Some(mut duplicate) = self.duplicate.take() else {
             return;
         };
+        self.duplicate_thumb_generation = self.duplicate_thumb_generation.wrapping_add(1);
         if let Some(cancel) = duplicate.cancel.take() {
             cancel.cancel();
         }
@@ -470,6 +474,7 @@ impl AppState {
         duplicate.result = None;
         duplicate.groups.clear();
         duplicate.checked.clear();
+        duplicate.thumbs.clear();
         duplicate.selected_ids.clear();
         duplicate.current_item = None;
         duplicate.preview.stop_playback();
@@ -639,9 +644,55 @@ impl AppState {
                     .collect()
             })
             .unwrap_or_default();
-        if !records.is_empty() {
-            self.request_thumbs_for_records(records);
+        if records.is_empty() {
+            return;
         }
+        if let Some(duplicate) = self.duplicate.as_mut() {
+            // The duplicate list renders every expanded row at once; keep the
+            // whole result set in its own cache instead of cycling it through
+            // the main window's LRU budget.
+            duplicate.thumbs.set_cap(records.len().max(LRU_CAP));
+        }
+        let generation = self.duplicate_thumb_generation;
+        self.request_duplicate_thumbs_for_records(records, generation);
+    }
+
+    /// Retry any duplicate-row thumbnails that are not cached, pending or failed.
+    pub fn ensure_duplicate_thumbnails(&mut self) {
+        let Some(duplicate) = self.duplicate.as_ref() else {
+            return;
+        };
+        if duplicate.is_scanning {
+            return;
+        }
+        let records: Vec<frameshelf_core::models::MediaRecord> = duplicate
+            .result
+            .as_ref()
+            .map(|result| {
+                result
+                    .candidates
+                    .iter()
+                    .filter(|candidate| duplicate.thumbs.needs_load(candidate.record.id))
+                    .map(|candidate| candidate.record.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if records.is_empty() {
+            return;
+        }
+        let generation = self.duplicate_thumb_generation;
+        self.request_duplicate_thumbs_for_records(records, generation);
+    }
+
+    fn request_duplicate_thumbs_for_records(
+        &mut self,
+        records: Vec<frameshelf_core::models::MediaRecord>,
+        generation: u64,
+    ) {
+        self.request_thumbs_into(
+            records,
+            crate::app_state::thumbs::ThumbSink::Duplicate { generation },
+        );
     }
 
     pub fn apply_duplicate_result(&mut self, result: DuplicateScanResult) {
@@ -1142,6 +1193,7 @@ impl AppState {
     /// and advance its preview player. Keeps running even when the primary window is covered.
     pub fn poll_duplicate_window_ui(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.poll_messages();
+        self.ensure_duplicate_thumbnails();
         let mut wake: Option<f64> = None;
         if self.poll_duplicate_preview(now, &mut wake) {
             changed = true;
