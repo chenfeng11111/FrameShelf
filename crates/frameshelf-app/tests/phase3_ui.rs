@@ -1467,6 +1467,15 @@ fn video_preview_state_machine_speed_volume_and_markers() {
     rt.pointer_up(seek_rect[0] + seek_rect[2] * 0.6, seek_y);
     rt.frame(DT);
     assert!((rt.state.preview.position_ms - 3_000).abs() <= 100);
+    // Dragging a slider must not leave focus on it, otherwise arrow keys step
+    // the slider instead of using the preview shortcuts (volume up/down).
+    key(&mut rt, Key::Left);
+    assert_eq!(rt.state.preview.position_ms, 0);
+    let volume = rt.state.preview.volume;
+    key(&mut rt, Key::Up);
+    assert_eq!(rt.state.preview.volume, volume + 5);
+    key(&mut rt, Key::Down);
+    assert_eq!(rt.state.preview.volume, volume);
 
     // Drag the volume slider horizontally.
     let volume_rect = rt
@@ -1484,6 +1493,14 @@ fn video_preview_state_machine_speed_volume_and_markers() {
     rt.pointer_up(volume_rect[0] + volume_rect[2] * 0.5, volume_y);
     rt.frame(DT);
     assert_eq!(rt.state.preview.volume, 50);
+    rt.state.seek_preview_to(3_000);
+    rt.frame(0.0);
+    let volume = rt.state.preview.volume;
+    key(&mut rt, Key::Left);
+    assert_eq!(rt.state.preview.position_ms, 0);
+    key(&mut rt, Key::Up);
+    assert_eq!(rt.state.preview.volume, volume + 5);
+    key(&mut rt, Key::Down);
 
     rt.state.seek_preview_to(2_000);
     rt.frame(0.0);
