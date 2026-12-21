@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use frameshelf_core::cancel::CancelToken;
 use rune::Pixels;
 
 pub const LRU_CAP: usize = 300;
@@ -41,12 +42,17 @@ struct ThumbEntry {
     step: u64,
 }
 
+struct PendingRequest {
+    token: u64,
+    cancel: CancelToken,
+}
+
 pub struct ThumbStore {
     cap: usize,
     entries: HashMap<i64, ThumbEntry>,
     failed: HashSet<i64>,
     clock: u64,
-    pending: HashMap<i64, u64>,
+    pending: HashMap<i64, PendingRequest>,
     next_token: u64,
     pub spawned: usize,
     pub accepted: usize,
@@ -95,7 +101,7 @@ impl ThumbStore {
     }
 
     pub fn pending_token(&self, media_id: i64) -> Option<u64> {
-        self.pending.get(&media_id).copied()
+        self.pending.get(&media_id).map(|request| request.token)
     }
 
     /// True when no cached bitmap, in-flight request or recorded failure exists.
@@ -124,6 +130,13 @@ impl ThumbStore {
     /// Reserve a request for `media_id`. Returns a token when a background
     /// load should be started, or `None` if cached/pending/already failed.
     pub fn issue(&mut self, media_id: i64) -> Option<u64> {
+        self.issue_cancellable(media_id).map(|(token, _)| token)
+    }
+
+    /// Like [`Self::issue`], but also returns the cancellation token that
+    /// [`Self::drop_pending_except`], [`Self::cancel_all`] and
+    /// [`Self::release_pending`] cancel when the request is abandoned.
+    pub fn issue_cancellable(&mut self, media_id: i64) -> Option<(u64, CancelToken)> {
         if self.touch(media_id) || self.failed.contains(&media_id) {
             return None;
         }
@@ -132,12 +145,19 @@ impl ThumbStore {
         }
         let token = self.next_token;
         self.next_token += 1;
-        self.pending.insert(media_id, token);
-        Some(token)
+        let cancel = CancelToken::new();
+        self.pending.insert(
+            media_id,
+            PendingRequest {
+                token,
+                cancel: cancel.clone(),
+            },
+        );
+        Some((token, cancel))
     }
 
     pub fn accept(&mut self, result: ThumbResult) -> AcceptOutcome {
-        if self.pending.get(&result.media_id).copied() != Some(result.token) {
+        if self.pending_token(result.media_id) != Some(result.token) {
             self.stale_dropped += 1;
             return AcceptOutcome::Stale;
         }
@@ -153,6 +173,16 @@ impl ThumbStore {
                 self.failed.insert(result.media_id);
                 AcceptOutcome::Failed
             }
+        }
+    }
+
+    /// Drop a pending request whose background task could not be started,
+    /// cancelling its token so no stale result is kept around.
+    pub fn release_pending(&mut self, media_id: i64, token: u64) {
+        if self.pending_token(media_id) == Some(token)
+            && let Some(request) = self.pending.remove(&media_id)
+        {
+            request.cancel.cancel();
         }
     }
 
@@ -180,23 +210,34 @@ impl ThumbStore {
         }
     }
 
+    /// Drop pending requests whose media id is no longer visible and cancel
+    /// their in-flight generation so discarded cards do not block current ones.
     pub fn drop_pending_except(&mut self, keep: impl Fn(i64) -> bool) -> usize {
         let before = self.pending.len();
-        self.pending.retain(|&id, _| keep(id));
+        self.pending.retain(|&id, request| {
+            if keep(id) {
+                true
+            } else {
+                request.cancel.cancel();
+                false
+            }
+        });
         before - self.pending.len()
     }
 
     pub fn cancel_all(&mut self) -> usize {
         let count = self.pending.len();
-        self.pending.clear();
+        for (_, request) in self.pending.drain() {
+            request.cancel.cancel();
+        }
         count
     }
 
     /// Forget cached/failed state (e.g. after reloading thumbnails).
     pub fn clear(&mut self) {
+        self.cancel_all();
         self.entries.clear();
         self.failed.clear();
-        self.pending.clear();
     }
 
     /// Invalidate one media item so its thumbnail will be requested again
@@ -204,7 +245,9 @@ impl ThumbStore {
     pub fn invalidate(&mut self, media_id: i64) {
         self.entries.remove(&media_id);
         self.failed.remove(&media_id);
-        self.pending.remove(&media_id);
+        if let Some(request) = self.pending.remove(&media_id) {
+            request.cancel.cancel();
+        }
     }
 
     /// Mark a synthetic bitmap as cached (used by snapshot scenes and tests).
@@ -220,6 +263,12 @@ impl ThumbStore {
 impl Default for ThumbStore {
     fn default() -> Self {
         Self::new(LRU_CAP)
+    }
+}
+
+impl Drop for ThumbStore {
+    fn drop(&mut self) {
+        self.cancel_all();
     }
 }
 
@@ -303,5 +352,49 @@ mod tests {
         assert!(store.get(2).is_some());
         store.invalidate(2);
         assert!(store.needs_load(2));
+    }
+
+    #[test]
+    fn abandoning_pending_requests_cancels_only_dropped_or_released_ones() {
+        let mut store = ThumbStore::new(4);
+        let (_, drop_cancel) = store.issue_cancellable(1).unwrap();
+        let (keep_token, keep_cancel) = store.issue_cancellable(2).unwrap();
+        let (release_token, release_cancel) = store.issue_cancellable(3).unwrap();
+
+        assert_eq!(1, store.drop_pending_except(|id| id == 2 || id == 3));
+        assert!(drop_cancel.is_cancelled());
+        assert!(!keep_cancel.is_cancelled());
+        assert!(!release_cancel.is_cancelled());
+        assert!(store.pending_token(1).is_none());
+        assert_eq!(Some(keep_token), store.pending_token(2));
+
+        store.release_pending(3, release_token);
+        assert!(release_cancel.is_cancelled());
+        assert!(store.pending_token(3).is_none());
+
+        store.release_pending(2, keep_token + 100);
+        assert!(!keep_cancel.is_cancelled());
+        assert_eq!(Some(keep_token), store.pending_token(2));
+
+        store.invalidate(2);
+        assert!(keep_cancel.is_cancelled());
+        assert_eq!(0, store.pending_len());
+    }
+
+    #[test]
+    fn cancel_all_and_clear_cancel_in_flight_tokens() {
+        let mut store = ThumbStore::new(4);
+        let (_, first) = store.issue_cancellable(1).unwrap();
+        let (_, second) = store.issue_cancellable(2).unwrap();
+
+        assert_eq!(2, store.cancel_all());
+        assert!(first.is_cancelled());
+        assert!(second.is_cancelled());
+        assert_eq!(0, store.pending_len());
+
+        let (_, third) = store.issue_cancellable(3).unwrap();
+        store.clear();
+        assert!(third.is_cancelled());
+        assert_eq!(0, store.pending_len());
     }
 }
