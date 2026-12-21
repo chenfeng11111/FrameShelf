@@ -680,7 +680,7 @@ fn build_left_results(
             }
             list = list.child(group_col);
         }
-        results_area = results_area.child(
+        results_area = results_area.child(components::with_scrollbar(
             col()
                 .key("dup-results-scroll")
                 .w_full()
@@ -692,7 +692,8 @@ fn build_left_results(
                     stick_bottom: false,
                 })
                 .child(list),
-        );
+            dark,
+        ));
     }
 
     left = left.child(results_area).child(merge_footer);
