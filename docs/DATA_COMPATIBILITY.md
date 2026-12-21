@@ -249,6 +249,7 @@
   - `theme`（`light` / `dark`，默认 `dark`）：界面主题。
   - `autoCheckUpdate`（bool，默认 `true`）：启动后自动检查更新。
   - `skippedVersion`（string，可选）：用户跳过的三段式版本号（如 `1.1.0`）；为空/空白时清洗为 `null` 且不写出。
+  - `duplicatePictureTolerancePercent`（int，默认 `90`）：查重画面内容相似度容差，合法选项 `{100（完全相同）, 95, 90}`；读取时吸附到不超过该值的最大选项（如 97→95、93→90、120→100），小于 90 时回退到 `90`。
 
 ### 4.2 字段清单（共 20 个顶层字段）
 

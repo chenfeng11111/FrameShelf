@@ -1024,11 +1024,12 @@ fn duplicate_window_grouping_manual_merge_keep_and_close() {
     assert!(!group_info.2.contains(&other_id));
 
     // Shared window renders rows and toggles row selection/preview.
-    let (has_row, title) = rt
+    let (has_row, has_picture_tolerance, title) = rt
         .with_window("duplicates", |w| {
             w.frame(0.0);
             (
                 w.find(&format!("dup-row-{a_id}")).is_some(),
+                w.find("dup-picture-tolerance-combo").is_some(),
                 w.elements()
                     .into_iter()
                     .find(|e| e.key.as_deref() == Some("dup-title"))
@@ -1038,6 +1039,7 @@ fn duplicate_window_grouping_manual_merge_keep_and_close() {
         })
         .unwrap();
     assert!(has_row);
+    assert!(has_picture_tolerance);
     assert!(title.contains("视频"));
 
     rt.with_window("duplicates", |w| {
@@ -1166,6 +1168,16 @@ fn duplicate_window_grouping_manual_merge_keep_and_close() {
     assert_eq!(rt.state.duplicate_counters.scans_started, scans_before);
     assert_eq!(rt.state.settings.duplicate_tolerance_ms, 0);
     assert_eq!(rt.state.duplicate.as_ref().unwrap().manual.len(), 1);
+
+    // Changing picture similarity tolerance also regroups from cached hashes only.
+    rt.update(|s, _| s.duplicate_change_picture_tolerance(95));
+    rt.frame(DT);
+    assert_eq!(rt.state.duplicate_counters.scans_started, scans_before);
+    assert_eq!(rt.state.settings.duplicate_picture_tolerance_percent, 95);
+    let dup = rt.state.duplicate.as_ref().unwrap();
+    assert_eq!(dup.picture_tolerance_percent, 95);
+    assert_eq!(dup.result.as_ref().unwrap().picture_tolerance_percent, 95);
+    assert_eq!(dup.manual.len(), 1);
 
     // Close window: state and shared window both cleared.
     assert!(rt.request_close_window("duplicates"));
@@ -1319,6 +1331,7 @@ fn apply_duplicate_result_builds_visual_groups_and_unmerge() {
         fingerprint_missing_count: 0,
         compared_thumbnails: true,
         tolerance_ms: 1000,
+        picture_tolerance_percent: 90,
         include_subfolders: false,
     };
     state.select_folder(FolderKey::library("视频"));
@@ -1352,6 +1365,84 @@ fn apply_duplicate_result_builds_visual_groups_and_unmerge() {
     assert_eq!(alone.group.items[0].record.id, c_id);
     assert!(!dup.checked_for(&alone.group, &alone.group.items[0]));
     assert_eq!(dup.checked_ids(), vec![b_id]);
+}
+
+#[test]
+fn duplicate_picture_tolerance_regroups_cached_hashes_without_rescan() {
+    let mut fx = Fixture::new("画面容差");
+    let a_id = fx.add_file("视频/near-a.mp4", MediaKind::Video, b"1");
+    let b_id = fx.add_file("视频/near-b.mp4", MediaKind::Video, b"2");
+    let mut state = fx.state();
+    state.settings.duplicate_picture_tolerance_percent = 90;
+
+    let make_candidate = |id, file_name: &str, hash: u64| DuplicateCandidate {
+        record: MediaRecord {
+            id,
+            location_kind: MediaLocationKind::Library,
+            stored_path: format!("视频\\{file_name}"),
+            folder: "视频".to_string(),
+            file_name: file_name.to_string(),
+            kind: MediaKind::Video,
+            size_bytes: 100,
+            last_write_time: TS.to_string(),
+            imported_at: TS.to_string(),
+            rating: 0,
+        },
+        duration_ms: 5000,
+        width: Some(1920),
+        height: Some(1080),
+        visual_hash: Some(hash),
+        is_suggested_keep: false,
+    };
+
+    // 两个指纹相差 6 位（相似度 91%）：90% 下成组，95% / 100% 下分开。
+    let result = DuplicateScanResult {
+        candidates: vec![
+            make_candidate(a_id, "near-a.mp4", 0),
+            make_candidate(b_id, "near-b.mp4", 0x3F),
+        ],
+        video_count: 2,
+        compared_count: 2,
+        fingerprinted_count: 2,
+        compared_thumbnails: true,
+        tolerance_ms: 1000,
+        picture_tolerance_percent: 90,
+        ..Default::default()
+    };
+    let mut dup =
+        frameshelf_ui::app_state::DuplicateWindowState::new("视频".to_string(), 1000, 0.3134);
+    dup.is_scanning = false;
+    dup.apply_result(result, 1000, true);
+    state.duplicate = Some(dup);
+    {
+        let dup = state.duplicate.as_ref().unwrap();
+        assert_eq!(dup.groups.len(), 1);
+        assert_eq!(
+            dup.groups[0].group.visual_kind,
+            DuplicateGroupVisualKind::SamePicture
+        );
+        assert_eq!(dup.checked_ids(), vec![b_id]);
+    }
+
+    let scans_before = state.duplicate_counters.scans_started;
+    state.duplicate_change_picture_tolerance(95);
+    assert_eq!(state.duplicate_counters.scans_started, scans_before);
+    assert_eq!(state.settings.duplicate_picture_tolerance_percent, 95);
+    let dup = state.duplicate.as_ref().unwrap();
+    assert_eq!(dup.groups.len(), 2);
+    assert!(
+        dup.groups
+            .iter()
+            .all(|group| group.group.visual_kind == DuplicateGroupVisualKind::SinglePicture)
+    );
+    assert!(dup.checked_ids().is_empty());
+
+    state.duplicate_change_picture_tolerance(100);
+    assert_eq!(state.duplicate_counters.scans_started, scans_before);
+    assert_eq!(state.settings.duplicate_picture_tolerance_percent, 100);
+    // 非法百分比吸附到有效选项。
+    state.duplicate_change_picture_tolerance(97);
+    assert_eq!(state.settings.duplicate_picture_tolerance_percent, 95);
 }
 
 #[test]

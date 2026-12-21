@@ -3,10 +3,9 @@
 use frameshelf_core::models::{
     DuplicateCandidate, DuplicateGroup, DuplicateGroupVisualKind, MediaKind, MediaLocationKind,
 };
-use frameshelf_core::rules::duplicate_scan::TOLERANCE_OPTIONS;
+use frameshelf_core::rules::duplicate_scan::{PICTURE_TOLERANCE_OPTIONS, TOLERANCE_OPTIONS};
 use frameshelf_core::rules::format as format_rules;
 use frameshelf_core::rules::playback_rates;
-use frameshelf_core::rules::thumbnail_fingerprint::SIMILARITY_THRESHOLD_PERCENT;
 use frameshelf_core::services::duplicate_scan as duplicate_service;
 use rune::tok::{self, radius, type_};
 use rune::{
@@ -136,6 +135,7 @@ fn similarity_text(
     group: &DuplicateGroup,
     candidate: &DuplicateCandidate,
     similarity: Option<i32>,
+    picture_tolerance_percent: i32,
 ) -> String {
     let alone = group.visual_kind == DuplicateGroupVisualKind::SinglePicture;
     if alone {
@@ -150,7 +150,7 @@ fn similarity_text(
     }
     match similarity {
         None => "画面未知".to_string(),
-        Some(percent) if percent >= SIMILARITY_THRESHOLD_PERCENT => {
+        Some(percent) if percent >= picture_tolerance_percent => {
             format!("画面 {percent}% 相似")
         }
         Some(percent) => format!("画面仅 {percent}% 相似"),
@@ -303,6 +303,10 @@ fn build_left_results(
 ) -> El {
     let selected_tolerance =
         frameshelf_core::rules::duplicate_scan::resolve_tolerance(dup.tolerance_ms);
+    let selected_picture_tolerance =
+        frameshelf_core::rules::duplicate_scan::resolve_picture_tolerance(
+            dup.picture_tolerance_percent,
+        );
     let controls_disabled = dup.is_scanning;
     let tolerance_combo = components::dropdown_trigger(
         "dup-tolerance-combo",
@@ -338,6 +342,45 @@ fn build_left_results(
                     && let Ok(ms) = id.parse::<i64>()
                 {
                     s.duplicate_change_tolerance(ms);
+                }
+            },
+        );
+    });
+
+    let picture_tolerance_combo = components::dropdown_trigger(
+        "dup-picture-tolerance-combo",
+        "combobox",
+        "画面相似度容差",
+        selected_picture_tolerance.label,
+        !controls_disabled,
+        false,
+        t,
+        accent,
+    )
+    .w(120.0)
+    .help("两个画面至少相似到这个程度才算重复；改变容差只重新分组，不重新读取文件")
+    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+        if s.duplicate.as_ref().is_some_and(|d| d.is_scanning) {
+            return;
+        }
+        let entries: Vec<(String, String)> = PICTURE_TOLERANCE_OPTIONS
+            .iter()
+            .map(|option| (option.percent.to_string(), option.label.to_string()))
+            .collect();
+        let selected = s
+            .duplicate
+            .as_ref()
+            .map(|d| d.picture_tolerance_percent)
+            .unwrap_or(90)
+            .to_string();
+        tx.popup_menu(
+            PopupMenu::picker(entries, &selected),
+            "dup-picture-tolerance-combo",
+            |s: &mut AppState, picked, _| {
+                if let Some(id) = picked
+                    && let Ok(percent) = id.parse::<i32>()
+                {
+                    s.duplicate_change_picture_tolerance(percent);
                 }
             },
         );
@@ -387,12 +430,19 @@ fn build_left_results(
         .padding(10.0)
         .pb(4.0)
         .child(
-            text("容差")
+            text("时长")
                 .font(crate::theme::CAPTION)
                 .color(crate::theme::muted(dark))
                 .mr(2.0),
         )
         .child(tolerance_combo)
+        .child(
+            text("画面内容相似度")
+                .font(crate::theme::CAPTION)
+                .color(crate::theme::muted(dark))
+                .mr(2.0),
+        )
+        .child(picture_tolerance_combo)
         .child(include_subfolders)
         .child(compare_thumbnails)
         .child(rescan);
@@ -716,7 +766,11 @@ fn build_candidate_row(
     let is_selected = dup.selected_ids.contains(&id);
     let is_manual = group.visual_kind == DuplicateGroupVisualKind::Manual;
     let alone = group.visual_kind == DuplicateGroupVisualKind::SinglePicture;
-    let visually_different = duplicate_service::shows_visually_different_badge(group, candidate);
+    let visually_different = duplicate_service::shows_visually_different_badge_with_tolerance(
+        group,
+        candidate,
+        dup.picture_tolerance_percent,
+    );
     let similarity = duplicate_service::image_similarity_percent(group, candidate);
 
     let extension = candidate
@@ -826,7 +880,12 @@ fn build_candidate_row(
         folder_text(candidate),
         relative_size_text(group, candidate)
     );
-    let similarity_line = similarity_text(group, candidate, similarity);
+    let similarity_line = similarity_text(
+        group,
+        candidate,
+        similarity,
+        dup.picture_tolerance_percent,
+    );
 
     let mut info = col()
         .grow(1.0)

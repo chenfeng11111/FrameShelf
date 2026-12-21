@@ -1015,6 +1015,7 @@ pub struct DuplicateWindowState {
     pub include_subfolders: bool,
     pub compare_thumbnails: bool,
     pub tolerance_ms: i64,
+    pub picture_tolerance_percent: i32,
     pub is_scanning: bool,
     pub scan_text: String,
     pub scan_percent: f64,

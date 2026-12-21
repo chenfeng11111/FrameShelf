@@ -21,9 +21,10 @@ use crate::models::{
     VideoDurationEntry,
 };
 use crate::rules::duplicate_scan::{
-    max_tolerance_ms, pick_suggested_keep, pictures_that_could_be_comparable, regroup,
+    default_picture_tolerance_percent, max_tolerance_ms, pick_suggested_keep,
+    pictures_that_could_be_comparable, regroup_with_picture_tolerance, resolve_picture_tolerance,
 };
-use crate::rules::thumbnail_fingerprint::{self, SIMILARITY_THRESHOLD_PERCENT};
+use crate::rules::thumbnail_fingerprint;
 use crate::services::metadata::ensure_video_metadata;
 use crate::services::playback::MediaPlaybackCoordinator;
 use crate::traits::{LibraryBackend, MetadataReader, ThumbnailFingerprinter, ThumbnailProvider};
@@ -114,10 +115,13 @@ pub fn scan(
     // 因此界面可以一直显示进度直到完成。
     report_progress(progress, DuplicateScanStage::Grouping, 0, 0);
 
-    let (groups, candidates) = regroup(
+    let picture_tolerance_percent =
+        resolve_picture_tolerance(options.picture_tolerance_percent).percent;
+    let (groups, candidates) = regroup_with_picture_tolerance(
         &comparable,
         options.tolerance_ms,
         options.compare_thumbnails,
+        picture_tolerance_percent,
     );
 
     Ok(DuplicateScanResult {
@@ -131,6 +135,7 @@ pub fn scan(
         fingerprint_missing_count: fingerprint_missing,
         compared_thumbnails: options.compare_thumbnails,
         tolerance_ms: options.tolerance_ms,
+        picture_tolerance_percent,
         include_subfolders: options.include_subfolders,
     })
 }
@@ -593,23 +598,46 @@ pub fn image_similarity_percent(
     Some(thumbnail_fingerprint::similarity_percent(hash, keep_hash))
 }
 
-/// 该行的画面是否已知且与组内保留项明显不同。
+/// 该行的画面是否已知且与组内保留项明显不同（低于给定相似度容差）。
 ///
-/// 对应旧版 `DuplicateItemViewModel.IsVisuallyDifferent`。
+/// 对应旧版 `DuplicateItemViewModel.IsVisuallyDifferent`，但阈值改为按设置传入。
+pub fn is_visually_different_with_tolerance(
+    group: &DuplicateGroup,
+    candidate: &DuplicateCandidate,
+    picture_tolerance_percent: i32,
+) -> bool {
+    let threshold = resolve_picture_tolerance(picture_tolerance_percent).percent;
+    image_similarity_percent(group, candidate).is_some_and(|percent| percent < threshold)
+}
+
+/// 使用默认 90% 画面相似度容差判断该行是否与组内保留项明显不同。
 pub fn is_visually_different(group: &DuplicateGroup, candidate: &DuplicateCandidate) -> bool {
-    image_similarity_percent(group, candidate)
-        .is_some_and(|percent| percent < SIMILARITY_THRESHOLD_PERCENT)
+    is_visually_different_with_tolerance(group, candidate, default_picture_tolerance_percent())
 }
 
 /// 该行是否应显示红色的「画面不同」标记。
 ///
 /// 对应旧版 `DuplicateItemViewModel.ShowVisuallyDifferentBadge`：手动合并的分组不显示，
 /// 因为用户合并这些视频时已经知道它们的封面并不一致。
+pub fn shows_visually_different_badge_with_tolerance(
+    group: &DuplicateGroup,
+    candidate: &DuplicateCandidate,
+    picture_tolerance_percent: i32,
+) -> bool {
+    group.visual_kind != DuplicateGroupVisualKind::Manual
+        && is_visually_different_with_tolerance(group, candidate, picture_tolerance_percent)
+}
+
+/// 使用默认 90% 画面相似度容差判断该行是否应显示「画面不同」标记。
 pub fn shows_visually_different_badge(
     group: &DuplicateGroup,
     candidate: &DuplicateCandidate,
 ) -> bool {
-    group.visual_kind != DuplicateGroupVisualKind::Manual && is_visually_different(group, candidate)
+    shows_visually_different_badge_with_tolerance(
+        group,
+        candidate,
+        default_picture_tolerance_percent(),
+    )
 }
 
 #[cfg(test)]
@@ -623,8 +651,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        ManualGroups, image_similarity_percent, is_visually_different, scan,
-        shows_visually_different_badge,
+        ManualGroups, image_similarity_percent, is_visually_different,
+        is_visually_different_with_tolerance, scan, shows_visually_different_badge,
+        shows_visually_different_badge_with_tolerance,
     };
     use crate::cancel::CancelToken;
     use crate::error::{Error, Result};
@@ -633,7 +662,7 @@ mod tests {
         DuplicateScanProgress, DuplicateScanStage, Library, MediaKind, MediaLocationKind,
         MediaMetadata, MediaQuery, MediaRecord,
     };
-    use crate::rules::duplicate_scan::group;
+    use crate::rules::duplicate_scan::{group, group_with_picture_tolerance};
     use crate::rules::thumbnail_fingerprint;
     use crate::services::library::{create, open_store};
     use crate::store::SqliteLibraryStore;
@@ -1523,6 +1552,91 @@ mod tests {
     }
 
     #[test]
+    fn picture_tolerance_option_controls_visual_grouping_and_is_reported() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_store(&library).unwrap();
+
+        for name in ["a.mp4", "b.mp4"] {
+            write_library_file(&library, name, name);
+        }
+
+        let inserted = store
+            .add_media(&[
+                library_video("a.mp4", "a.mp4"),
+                library_video("b.mp4", "b.mp4"),
+            ])
+            .unwrap();
+        for record in &inserted {
+            save_duration(store.as_ref(), record.id, 10_000);
+        }
+
+        let thumbnails = FakeThumbnails::new(
+            |_library: &Library, record: &MediaRecord, _cancel: &CancelToken| {
+                Some(PathBuf::from(format!("thumbs/{}.png", record.file_name)))
+            },
+        );
+        // 0 与 0x7 相差 3 位，相似度 95%。
+        let fingerprinter = FakeFingerprinter::new(|path: &Path| {
+            if path.to_string_lossy().contains("b.mp4") {
+                Some(0x7)
+            } else {
+                Some(0)
+            }
+        });
+        let reader = FakeReader::new(|_path: &Path| Ok(None));
+
+        let exact = scan(
+            &library,
+            store.as_ref(),
+            &folder_scope("", false),
+            &DuplicateScanOptions {
+                picture_tolerance_percent: 100,
+                ..Default::default()
+            },
+            &thumbnails,
+            &fingerprinter,
+            &reader,
+            None,
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(exact.picture_tolerance_percent, 100);
+        assert_eq!(exact.groups.len(), 2);
+        assert!(
+            exact
+                .groups
+                .iter()
+                .all(|group| group.visual_kind == DuplicateGroupVisualKind::SinglePicture)
+        );
+
+        let near = scan(
+            &library,
+            store.as_ref(),
+            &folder_scope("", false),
+            &DuplicateScanOptions {
+                picture_tolerance_percent: 95,
+                ..Default::default()
+            },
+            &thumbnails,
+            &fingerprinter,
+            &reader,
+            None,
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(near.picture_tolerance_percent, 95);
+        assert_eq!(near.groups.len(), 1);
+        assert_eq!(
+            near.groups[0].visual_kind,
+            DuplicateGroupVisualKind::SamePicture
+        );
+        assert_eq!(file_names(&near.groups[0]), ["a.mp4", "b.mp4"]);
+    }
+
+    #[test]
     fn damaged_video_reader_failure_does_not_interrupt_the_scan() {
         let workspace = tempfile::tempdir().unwrap();
         let library = create_test_library(&workspace);
@@ -2069,6 +2183,41 @@ mod tests {
             .expect("自动分组应恢复");
         assert_eq!(file_names(automatic), ["sea.mp4", "sea - copy.mp4"]);
         assert_eq!(automatic.visual_kind, DuplicateGroupVisualKind::SamePicture);
+    }
+
+    #[test]
+    fn visual_difference_badge_follows_the_selected_picture_tolerance() {
+        // 相差 6 位：相似度 91%，在 90% 容差下算相似，在 95% / 完全相同下算不同。
+        let mut candidates = vec![
+            candidate(1, "keep.mp4", 10_000, 900, Some(0)),
+            candidate(2, "copy.mp4", 10_050, 800, Some(0x3F)),
+        ];
+        let automatic = group_with_picture_tolerance(&mut candidates, 1_000, true, 90);
+        let same = automatic
+            .iter()
+            .find(|group| group.visual_kind == DuplicateGroupVisualKind::SamePicture)
+            .expect("90% 下应成组");
+        let keep = item_by_name(same, "keep.mp4");
+        let copy = item_by_name(same, "copy.mp4");
+        assert_eq!(image_similarity_percent(same, copy), Some(91));
+        assert!(!is_visually_different_with_tolerance(same, copy, 90));
+        assert!(is_visually_different_with_tolerance(same, copy, 95));
+        assert!(is_visually_different_with_tolerance(same, copy, 100));
+        assert!(!shows_visually_different_badge_with_tolerance(
+            same, keep, 95
+        ));
+        assert!(shows_visually_different_badge_with_tolerance(
+            same, copy, 100
+        ));
+
+        // 手动分组永远不显示「画面不同」标记，即使阈值收紧。
+        let manual = DuplicateGroup {
+            items: same.items.clone(),
+            visual_kind: DuplicateGroupVisualKind::Manual,
+        };
+        assert!(!shows_visually_different_badge_with_tolerance(
+            &manual, copy, 100
+        ));
     }
 
     #[test]

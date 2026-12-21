@@ -918,6 +918,7 @@ fn core_services_complete_the_phase2_flow_without_ui() {
     let scan_cancel = CancelToken::new();
     let scan_options = DuplicateScanOptions {
         tolerance_ms: 1_000,
+        picture_tolerance_percent: 90,
         include_subfolders: true,
         compare_thumbnails: true,
     };
@@ -1046,6 +1047,7 @@ fn core_services_complete_the_phase2_flow_without_ui() {
     };
     let duration_only_options = DuplicateScanOptions {
         tolerance_ms: 1_000,
+        picture_tolerance_percent: 90,
         include_subfolders: true,
         compare_thumbnails: false,
     };

@@ -365,6 +365,7 @@ fn real_implementations_smoke_the_phase2_flow() {
     };
     let scan_options = DuplicateScanOptions {
         tolerance_ms: 1_000,
+        picture_tolerance_percent: 90,
         include_subfolders: true,
         compare_thumbnails: true,
     };

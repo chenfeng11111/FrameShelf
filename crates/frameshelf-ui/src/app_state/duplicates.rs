@@ -38,6 +38,7 @@ impl DuplicateWindowState {
             include_subfolders: false,
             compare_thumbnails: true,
             tolerance_ms,
+            picture_tolerance_percent: duplicate_rules::default_picture_tolerance_percent(),
             is_scanning: false,
             scan_text: String::new(),
             scan_percent: 0.0,
@@ -76,7 +77,11 @@ impl DuplicateWindowState {
         if group.visual_kind == DuplicateGroupVisualKind::Manual {
             return true;
         }
-        !duplicate_scan::is_visually_different(group, candidate)
+        !duplicate_scan::is_visually_different_with_tolerance(
+            group,
+            candidate,
+            self.picture_tolerance_percent,
+        )
     }
 
     pub fn rebuild_groups(&mut self, tolerance_ms: i64, compare_thumbnails: bool) {
@@ -100,8 +105,12 @@ impl DuplicateWindowState {
                 },
             })
             .collect();
-        let (automatic, candidates) =
-            duplicate_rules::regroup(&entries, tolerance_ms, compare_thumbnails);
+        let (automatic, candidates) = duplicate_rules::regroup_with_picture_tolerance(
+            &entries,
+            tolerance_ms,
+            compare_thumbnails,
+            self.picture_tolerance_percent,
+        );
         let merged = self.manual.apply_to(&automatic, &candidates);
         let old_expanded: HashMap<(i64, Vec<i64>), bool> = self
             .groups
@@ -151,6 +160,7 @@ impl DuplicateWindowState {
         if let Some(result) = self.result.as_mut() {
             result.candidates = candidates;
             result.tolerance_ms = tolerance_ms;
+            result.picture_tolerance_percent = self.picture_tolerance_percent;
             result.compared_thumbnails = compare_thumbnails;
         }
         self.sync_preview();
@@ -285,12 +295,21 @@ impl DuplicateWindowState {
             skipped.push(format!("{} 个视频已丢失", result.missing_count));
         }
         let hint = if result.compared_thumbnails && result.fingerprinted_count > 0 {
-            "已同时比对缩略图画面；结果仍是“疑似”，请人工确认。"
+            let picture_tolerance =
+                duplicate_rules::resolve_picture_tolerance(self.picture_tolerance_percent);
+            if picture_tolerance.percent >= 100 {
+                "已同时比对缩略图画面（容差：完全相同）；结果仍是“疑似”，请人工确认。".to_string()
+            } else {
+                format!(
+                    "已同时比对缩略图画面（相似度容差 {}）；结果仍是“疑似”，请人工确认。",
+                    picture_tolerance.label
+                )
+            }
         } else {
-            "仅按时长判断，请人工确认。"
+            "仅按时长判断，请人工确认。".to_string()
         };
         if skipped.is_empty() {
-            hint.to_string()
+            hint
         } else {
             format!("未参与比对：{}。{hint}", skipped.join("，"))
         }
@@ -379,8 +398,13 @@ impl AppState {
         let folder = self.folder_tree.selected.folder.clone().unwrap_or_default();
         let tolerance =
             duplicate_rules::resolve_tolerance(self.settings.duplicate_tolerance_ms).tolerance_ms;
+        let picture_tolerance = duplicate_rules::resolve_picture_tolerance(
+            self.settings.duplicate_picture_tolerance_percent,
+        )
+        .percent;
         let ratio = self.settings.duplicate_preview_ratio.clamp(0.15, 0.75);
         let mut state = DuplicateWindowState::new(folder, tolerance, ratio);
+        state.picture_tolerance_percent = picture_tolerance;
         state.preview.volume = self.settings.playback_volume.clamp(0, 100);
         state
             .preview
@@ -466,6 +490,7 @@ impl AppState {
         let include_subfolders = duplicate.include_subfolders;
         let compare_thumbnails = duplicate.compare_thumbnails;
         let tolerance_ms = duplicate.tolerance_ms;
+        let picture_tolerance_percent = duplicate.picture_tolerance_percent;
         duplicate.is_scanning = true;
         duplicate.scan_error = None;
         duplicate.scan_cancelled = false;
@@ -516,6 +541,7 @@ impl AppState {
             };
             let options = DuplicateScanOptions {
                 tolerance_ms,
+                picture_tolerance_percent,
                 include_subfolders,
                 compare_thumbnails,
             };
@@ -713,6 +739,23 @@ impl AppState {
             duplicate.rebuild_groups(tolerance, compare);
         }
         self.set_status(format!("时长容差：{}", option.label));
+    }
+
+    /// 修改画面内容相似度容差，并基于缓存指纹重新分组（不重新扫描）。
+    pub fn duplicate_change_picture_tolerance(&mut self, percent: i32) {
+        let option = duplicate_rules::resolve_picture_tolerance(percent);
+        self.settings.duplicate_picture_tolerance_percent = option.percent;
+        self.persist_settings();
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        duplicate.picture_tolerance_percent = option.percent;
+        if duplicate.result.is_some() {
+            let compare = duplicate.compare_thumbnails;
+            let tolerance = duplicate.tolerance_ms;
+            duplicate.rebuild_groups(tolerance, compare);
+        }
+        self.set_status(format!("画面内容相似度容差：{}", option.label));
     }
 
     pub fn duplicate_toggle_include_subfolders(&mut self) {
@@ -1318,6 +1361,11 @@ impl DuplicateWindowState {
         tolerance_ms: i64,
         compare_thumbnails: bool,
     ) {
+        if result.picture_tolerance_percent > 0 {
+            self.picture_tolerance_percent =
+                duplicate_rules::resolve_picture_tolerance(result.picture_tolerance_percent)
+                    .percent;
+        }
         self.result = Some(result);
         self.rebuild_groups(tolerance_ms, compare_thumbnails);
     }

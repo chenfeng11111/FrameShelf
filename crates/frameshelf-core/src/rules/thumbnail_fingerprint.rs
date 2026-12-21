@@ -16,13 +16,17 @@
 /// 指纹的位数；相似度以它为基准计算。
 pub const HASH_BITS: u32 = 64;
 
-/// 仍可算作「同一张图」的最大汉明距离：64 位中的 10 位，即至少 84% 的位一致。
-/// 副本通常相差 0 到 4 位，无关帧则相差 20 位以上。
-pub const MAX_SIMILAR_DISTANCE_BITS: u32 = 10;
+/// 画面比对的默认相似度容差（百分比）：90%。
+pub const DEFAULT_SIMILARITY_THRESHOLD_PERCENT: i32 = 90;
 
-/// 仍可算作「同一张图」的最小相似度百分比；由 [`MAX_SIMILAR_DISTANCE_BITS`] 决定（84）。
-pub const SIMILARITY_THRESHOLD_PERCENT: i32 =
-    similarity_percent(0, (1u64 << MAX_SIMILAR_DISTANCE_BITS) - 1);
+/// 默认 90% 容差下仍可算作「同一张图」的最大汉明距离：64 位中的 6 位。
+///
+/// 相差 6 位时 58/64 ≈ 91%（四舍五入），仍不低于 90%；相差 7 位时 57/64 ≈ 89%，
+/// 已低于阈值。副本通常相差 0 到 4 位，无关帧则相差 20 位以上。
+pub const MAX_SIMILAR_DISTANCE_BITS: u32 = 6;
+
+/// 默认画面相似度阈值百分比；由 [`DEFAULT_SIMILARITY_THRESHOLD_PERCENT`] 决定（90）。
+pub const SIMILARITY_THRESHOLD_PERCENT: i32 = DEFAULT_SIMILARITY_THRESHOLD_PERCENT;
 
 /// 缩放后的目标网格宽度（比较 `x` 与 `x + 1`，每行得到 8 位）。
 pub const GRID_WIDTH: usize = 9;
@@ -81,9 +85,14 @@ pub const fn similarity_percent(left: u64, right: u64) -> i32 {
     }
 }
 
-/// 两个指纹描述同一张图时为 `true`。
+/// 两个指纹在给定相似度百分比阈值下是否算作同一张图。
+pub const fn is_similar_with_threshold(left: u64, right: u64, threshold_percent: i32) -> bool {
+    similarity_percent(left, right) >= threshold_percent
+}
+
+/// 两个指纹在默认 90% 阈值下描述同一张图时为 `true`。
 pub const fn is_similar(left: u64, right: u64) -> bool {
-    distance(left, right) <= MAX_SIMILAR_DISTANCE_BITS
+    is_similar_with_threshold(left, right, DEFAULT_SIMILARITY_THRESHOLD_PERCENT)
 }
 
 /// 返回相似度阈值百分比（[`SIMILARITY_THRESHOLD_PERCENT`] 的常量函数形式）。
@@ -94,8 +103,9 @@ pub const fn similarity_threshold_percent() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        GRID_HEIGHT, GRID_WIDTH, HASH_BITS, LUMINANCE_PIXELS, MAX_SIMILAR_DISTANCE_BITS,
-        SIMILARITY_THRESHOLD_PERCENT, distance, fingerprint_from_luminance, is_similar, luminance,
+        DEFAULT_SIMILARITY_THRESHOLD_PERCENT, GRID_HEIGHT, GRID_WIDTH, HASH_BITS, LUMINANCE_PIXELS,
+        MAX_SIMILAR_DISTANCE_BITS, SIMILARITY_THRESHOLD_PERCENT, distance,
+        fingerprint_from_luminance, is_similar, is_similar_with_threshold, luminance,
         similarity_percent, similarity_threshold_percent,
     };
 
@@ -186,24 +196,44 @@ mod tests {
     #[test]
     fn distance_and_percentage_agree() {
         assert_eq!(HASH_BITS, 64);
-        assert_eq!(MAX_SIMILAR_DISTANCE_BITS, 10);
-        assert_eq!(SIMILARITY_THRESHOLD_PERCENT, 84);
-        assert_eq!(similarity_threshold_percent(), 84);
+        assert_eq!(DEFAULT_SIMILARITY_THRESHOLD_PERCENT, 90);
+        assert_eq!(MAX_SIMILAR_DISTANCE_BITS, 6);
+        assert_eq!(SIMILARITY_THRESHOLD_PERCENT, 90);
+        assert_eq!(similarity_threshold_percent(), 90);
 
         assert_eq!(distance(0, u64::MAX), 64);
         assert_eq!(similarity_percent(0, u64::MAX), 0);
         assert_eq!(similarity_percent(0, (1u64 << 32) - 1), 50);
 
-        // 正好落在阈值上时仍算相似；再多一位就不相似。
+        // 相差 6 位（91%）仍在默认 90% 阈值内；相差 7 位（89%）已不相似。
         let at_threshold = (1u64 << MAX_SIMILAR_DISTANCE_BITS) - 1;
         let beyond = (1u64 << (MAX_SIMILAR_DISTANCE_BITS + 1)) - 1;
 
         assert!(is_similar(0, at_threshold));
         assert!(!is_similar(0, beyond));
-        assert_eq!(
-            SIMILARITY_THRESHOLD_PERCENT,
-            similarity_percent(0, at_threshold)
-        );
+        assert!(similarity_percent(0, at_threshold) >= SIMILARITY_THRESHOLD_PERCENT);
+        assert!(similarity_percent(0, beyond) < SIMILARITY_THRESHOLD_PERCENT);
+
+        // 三档画面相似度容差：完全相同只接受 0 位差异，95% 最多 3 位，90% 最多 6 位。
+        assert!(is_similar_with_threshold(0, 0, 100));
+        assert!(!is_similar_with_threshold(0, 1, 100));
+        for (diff, expected) in [
+            (0u32, [true, true, true]),
+            (3, [false, true, true]),
+            (4, [false, false, true]),
+            (6, [false, false, true]),
+            (7, [false, false, false]),
+        ] {
+            let other = if diff == 0 { 0 } else { (1u64 << diff) - 1 };
+            for (index, threshold) in [100, 95, 90].into_iter().enumerate() {
+                assert_eq!(
+                    is_similar_with_threshold(0, other, threshold),
+                    expected[index],
+                    "diff={diff}, threshold={threshold}, percent={}",
+                    similarity_percent(0, other)
+                );
+            }
+        }
 
         // 实测对拍向量。
         let frame_a = 0x1818_1898_1818_5a19_u64;

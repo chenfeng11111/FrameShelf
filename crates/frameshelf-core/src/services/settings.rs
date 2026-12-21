@@ -264,7 +264,7 @@ fn normalize_legacy_nulls(object: &mut Map<String, Value>) {
 /// 3. 旧像素栏宽换算为比例并清空；
 /// 4. 三栏比例经 [`column_ratios::normalize`]；
 /// 5. 查重预览比例夹到 `[0.15, 0.75]`，非有限值回退 `0.3134`；
-/// 6. 查重容差吸附到 `{0, 50, 100, 200, 500, 1000}`；
+/// 6. 查重容差吸附到 `{0, 50, 100, 200, 500, 1000}`，画面相似度容差吸附到 `{90, 95, 100}`；
 /// 7. 上下比例夹到 `[0.15, 0.85]`，非有限值回退 `0.6`；
 /// 8. 每行数量夹到 `[2, 10]`；
 /// 9. 播放速度吸附到可用档位；
@@ -303,6 +303,9 @@ pub fn sanitize(settings: &mut AppSettings) {
 
     settings.duplicate_tolerance_ms =
         duplicate_scan::resolve_tolerance(settings.duplicate_tolerance_ms).tolerance_ms;
+    settings.duplicate_picture_tolerance_percent =
+        duplicate_scan::resolve_picture_tolerance(settings.duplicate_picture_tolerance_percent)
+            .percent;
 
     settings.left_top_ratio = sanitize_ratio(settings.left_top_ratio);
     settings.right_top_ratio = sanitize_ratio(settings.right_top_ratio);
@@ -609,6 +612,10 @@ mod tests {
             settings.duplicate_tolerance_ms,
             duplicate_scan::default_tolerance().tolerance_ms
         );
+        assert_eq!(
+            settings.duplicate_picture_tolerance_percent,
+            duplicate_scan::default_picture_tolerance().percent
+        );
         assert_eq!(settings.items_per_row, browse_zoom::DEFAULT_ITEMS_PER_ROW);
         assert_eq!(settings.playback_rate, playback_rates::NORMAL);
         assert_eq!(
@@ -630,6 +637,10 @@ mod tests {
         assert_eq!(
             defaults.duplicate_tolerance_ms,
             duplicate_scan::default_tolerance().tolerance_ms
+        );
+        assert_eq!(
+            defaults.duplicate_picture_tolerance_percent,
+            duplicate_scan::default_picture_tolerance().percent
         );
         assert_eq!(
             defaults.duplicate_preview_ratio,
@@ -661,6 +672,7 @@ mod tests {
         settings.right_column_ratio = 0.3;
         settings.duplicate_preview_ratio = 0.4;
         settings.duplicate_tolerance_ms = 500;
+        settings.duplicate_picture_tolerance_percent = 95;
         settings.left_top_ratio = 0.7;
         settings.right_top_ratio = 0.4;
         settings.items_per_row = 8;
@@ -681,6 +693,7 @@ mod tests {
         assert_eq!(second.right_column_ratio, 0.3);
         assert_eq!(second.duplicate_preview_ratio, 0.4);
         assert_eq!(second.duplicate_tolerance_ms, 500);
+        assert_eq!(second.duplicate_picture_tolerance_percent, 95);
         assert_eq!(second.left_top_ratio, 0.7);
         assert_eq!(second.right_top_ratio, 0.4);
         assert_eq!(second.items_per_row, 8);
@@ -950,6 +963,34 @@ mod tests {
             let loaded = service_at(&path).load();
 
             assert_eq!(loaded.duplicate_tolerance_ms, expected, "stored={stored}");
+        }
+    }
+
+    #[test]
+    fn duplicate_picture_tolerance_is_snapped_to_offered_options() {
+        for (stored, expected) in [
+            ("90", 90),
+            ("95", 95),
+            ("100", 100),
+            ("97", 95),
+            ("93", 90),
+            ("50", 90),
+            ("0", 90),
+            ("120", 100),
+        ] {
+            let workspace = tempdir().unwrap();
+            let path = workspace.path().join("settings.json");
+            write_file(
+                &path,
+                &format!(r#"{{ "duplicatePictureTolerancePercent": {stored} }}"#),
+            );
+
+            let loaded = service_at(&path).load();
+
+            assert_eq!(
+                loaded.duplicate_picture_tolerance_percent, expected,
+                "stored={stored}"
+            );
         }
     }
 
@@ -1279,8 +1320,9 @@ mod tests {
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let object = saved.as_object().unwrap();
         assert!(!object.contains_key("unknownFutureField"));
-        assert_eq!(object.len(), 21);
+        assert_eq!(object.len(), 22);
         assert_eq!(saved["duplicatePreviewRatio"].as_f64(), Some(0.4));
+        assert_eq!(saved["duplicatePictureTolerancePercent"], json!(90));
         assert_eq!(saved["autoCheckUpdate"], json!(true));
         assert_eq!(saved["theme"], json!("dark"));
 
@@ -1334,6 +1376,7 @@ mod tests {
         assert_eq!(settings.right_column_width, None);
         assert_eq!(settings.duplicate_preview_ratio, 0.4);
         assert_eq!(settings.duplicate_tolerance_ms, 500);
+        assert_eq!(settings.duplicate_picture_tolerance_percent, 90);
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 6);
@@ -1401,7 +1444,7 @@ mod tests {
 
         let saved: Value = serde_json::from_str(&saved_text).unwrap();
         let object = saved.as_object().unwrap();
-        assert_eq!(object.len(), 21);
+        assert_eq!(object.len(), 22);
         assert!(!object.contains_key("leftColumnWidth"));
         assert!(!object.contains_key("rightColumnWidth"));
         assert!(!object.contains_key("ffmpegPath"));
@@ -1414,6 +1457,7 @@ mod tests {
         assert!((saved["rightColumnRatio"].as_f64().unwrap() - 420.0 / 1310.0).abs() < 1e-9);
         assert_eq!(saved["duplicatePreviewRatio"].as_f64(), Some(0.4));
         assert_eq!(saved["duplicateToleranceMs"].as_i64(), Some(500));
+        assert_eq!(saved["duplicatePictureTolerancePercent"].as_i64(), Some(90));
         assert_eq!(saved["leftTopRatio"].as_f64(), Some(0.6));
         assert_eq!(saved["rightTopRatio"].as_f64(), Some(0.6));
         assert_eq!(saved["itemsPerRow"].as_i64(), Some(6));
@@ -1495,6 +1539,7 @@ mod tests {
             window_top: Some(f64::NEG_INFINITY),
             duplicate_preview_ratio: f64::NAN,
             duplicate_tolerance_ms: 250,
+            duplicate_picture_tolerance_percent: 97,
             left_top_ratio: f64::INFINITY,
             right_top_ratio: f64::NAN,
             items_per_row: 1,
@@ -1515,6 +1560,7 @@ mod tests {
             AppSettings::DEFAULT_DUPLICATE_PREVIEW_RATIO
         );
         assert_eq!(settings.duplicate_tolerance_ms, 200);
+        assert_eq!(settings.duplicate_picture_tolerance_percent, 95);
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 2);
@@ -1532,6 +1578,7 @@ mod tests {
             window_top: Some(0.0),
             duplicate_preview_ratio: 100.0,
             duplicate_tolerance_ms: -99,
+            duplicate_picture_tolerance_percent: -5,
             left_top_ratio: -1.0,
             right_top_ratio: 9.0,
             items_per_row: 99,
@@ -1548,6 +1595,7 @@ mod tests {
         assert_eq!(settings.window_top, Some(0.0));
         assert_eq!(settings.duplicate_preview_ratio, 0.75);
         assert_eq!(settings.duplicate_tolerance_ms, 0);
+        assert_eq!(settings.duplicate_picture_tolerance_percent, 90);
         assert_eq!(settings.left_top_ratio, 0.15);
         assert_eq!(settings.right_top_ratio, 0.85);
         assert_eq!(settings.items_per_row, 10);

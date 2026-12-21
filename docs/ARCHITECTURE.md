@@ -42,7 +42,7 @@ crates/
 - `services::organizer`：文件夹新建/重命名/删除、单文件与批量重命名、移动、移出（经平台回收站 trait）。
 - `services::thumbnails`：缩略图生成、资源库内 `<id>.jpg` 缓存、单飞去重、LRU 容量清理与播放占用协调。
 - `services::metadata` / `services::metadata_indexer`：视频时长/编码等元数据读取与后台补齐。
-- `services::duplicate_scan`：按时长容差聚类、dHash 画面二级分组、建议保留与手动合并。
+- `services::duplicate_scan`：按时长容差聚类、dHash 画面二级分组（画面内容相似度容差可选完全相同 / 95% / 90%）、建议保留与手动合并。
 - `services::playback`：播放占用租约协调，避免预览播放与缩略图/元数据读取互相干扰。
 
 ## 3. 媒体与平台

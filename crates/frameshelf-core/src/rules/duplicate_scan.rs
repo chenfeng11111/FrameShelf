@@ -10,9 +10,82 @@ use crate::models::{
     MediaLocationKind, VideoDurationEntry,
 };
 
-/// 与 `thumbnail_fingerprint::MAX_SIMILAR_DISTANCE_BITS`（64 位中的 10 位）保持一致。
+/// 与 `thumbnail_fingerprint::DEFAULT_SIMILARITY_THRESHOLD_PERCENT`（90%）保持一致。
 /// 按约定规则模块之间不互相引用，因此这里保留同一数值。
-const MAX_SIMILAR_DISTANCE_BITS: u32 = 10;
+const DEFAULT_PICTURE_TOLERANCE_PERCENT: i32 = 90;
+
+/// 画面相似度容差选择框中的一个选项：最低相似度百分比与其显示文字。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureToleranceOption {
+    /// 两个画面至少需要达到的相似度百分比。
+    pub percent: i32,
+    /// 显示在选择框中的文字。
+    pub label: &'static str,
+}
+
+/// 画面相似度容差选项，按严格程度从高到低排列：完全相同、95%、90%。
+pub const PICTURE_TOLERANCE_OPTIONS: [PictureToleranceOption; 3] = [
+    PictureToleranceOption {
+        percent: 100,
+        label: "完全相同",
+    },
+    PictureToleranceOption {
+        percent: 95,
+        label: "95%",
+    },
+    PictureToleranceOption {
+        percent: 90,
+        label: "90%",
+    },
+];
+
+/// 画面比对中仍算作相似的最低相似度百分比；默认 90%。
+pub fn default_picture_tolerance_percent() -> i32 {
+    DEFAULT_PICTURE_TOLERANCE_PERCENT
+}
+
+/// 弹窗初始使用的画面容差选项：与
+/// [`DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT`] 匹配的选项。
+pub fn default_picture_tolerance() -> PictureToleranceOption {
+    PICTURE_TOLERANCE_OPTIONS
+        .iter()
+        .copied()
+        .find(|option| option.percent == DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT)
+        .unwrap_or(PICTURE_TOLERANCE_OPTIONS[PICTURE_TOLERANCE_OPTIONS.len() - 1])
+}
+
+/// 返回与给定百分比匹配的画面容差选项；没有完全匹配时返回不超过它的最大选项，
+/// 小于最小选项时回退到最小选项（90%）。
+pub fn resolve_picture_tolerance(percent: i32) -> PictureToleranceOption {
+    if let Some(exact) = PICTURE_TOLERANCE_OPTIONS
+        .iter()
+        .copied()
+        .find(|option| option.percent == percent)
+    {
+        return exact;
+    }
+
+    let mut best: Option<PictureToleranceOption> = None;
+
+    for option in PICTURE_TOLERANCE_OPTIONS {
+        if option.percent <= percent
+            && best.map_or(true, |current| option.percent > current.percent)
+        {
+            best = Some(option);
+        }
+    }
+
+    best.unwrap_or_else(|| {
+        PICTURE_TOLERANCE_OPTIONS
+            .iter()
+            .copied()
+            .min_by_key(|option| option.percent)
+            .unwrap_or(PictureToleranceOption {
+                percent: DEFAULT_PICTURE_TOLERANCE_PERCENT,
+                label: "90%",
+            })
+    })
+}
 
 /// 容差选择框中的一个选项：允许的时长差与其显示文字。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,10 +246,28 @@ pub fn pictures_that_could_be_comparable(
 /// 会单独列出（[`DuplicateGroupVisualKind::SinglePicture`]），而不会消失。
 ///
 /// 与旧版一样会更新候选的 `is_suggested_keep` 标记；返回的分组拥有成员的克隆。
+///
+/// 画面比对使用默认的 90% 相似度容差；需要指定容差时使用
+/// [`group_with_picture_tolerance`]。
 pub fn group(
     candidates: &mut [DuplicateCandidate],
     tolerance_ms: i64,
     compare_pictures: bool,
+) -> Vec<DuplicateGroup> {
+    group_with_picture_tolerance(
+        candidates,
+        tolerance_ms,
+        compare_pictures,
+        DEFAULT_PICTURE_TOLERANCE_PERCENT,
+    )
+}
+
+/// 与 [`group`] 相同，但可以指定画面相似度容差百分比（100 / 95 / 90）。
+pub fn group_with_picture_tolerance(
+    candidates: &mut [DuplicateCandidate],
+    tolerance_ms: i64,
+    compare_pictures: bool,
+    picture_tolerance_percent: i32,
 ) -> Vec<DuplicateGroup> {
     let duration_groups = partition_by_duration(candidates, tolerance_ms);
 
@@ -189,6 +280,7 @@ pub fn group(
             .collect();
     }
 
+    let picture_tolerance_percent = resolve_picture_tolerance(picture_tolerance_percent).percent;
     let mut groups = Vec::new();
 
     for indices in duration_groups {
@@ -209,8 +301,11 @@ pub fn group(
             candidates[index].is_suggested_keep = false;
         }
 
-        let (clusters, unknown) =
-            cluster_hashed_indices(&indices, |index| candidates[index].visual_hash);
+        let (clusters, unknown) = cluster_hashed_indices(
+            &indices,
+            |index| candidates[index].visual_hash,
+            picture_tolerance_percent,
+        );
 
         for cluster in clusters {
             if cluster.len() >= 2 {
@@ -251,11 +346,20 @@ pub fn group(
 ///
 /// 成对的分组（真正的副本）排在前面，未能匹配的单张画面排在后面；未知指纹的画面也各自作为
 /// 单张画面排在最后。
-pub fn split_by_picture(mut group: DuplicateGroup) -> Vec<DuplicateGroup> {
+pub fn split_by_picture(group: DuplicateGroup) -> Vec<DuplicateGroup> {
+    split_by_picture_with_tolerance(group, DEFAULT_PICTURE_TOLERANCE_PERCENT)
+}
+
+/// 与 [`split_by_picture`] 相同，但可以指定画面相似度容差百分比。
+pub fn split_by_picture_with_tolerance(
+    mut group: DuplicateGroup,
+    picture_tolerance_percent: i32,
+) -> Vec<DuplicateGroup> {
     if group.items.len() < 2 || group.items.iter().all(|item| item.visual_hash.is_none()) {
         return vec![group];
     }
 
+    let picture_tolerance_percent = resolve_picture_tolerance(picture_tolerance_percent).percent;
     let mut items = std::mem::take(&mut group.items);
 
     for item in &mut items {
@@ -263,7 +367,11 @@ pub fn split_by_picture(mut group: DuplicateGroup) -> Vec<DuplicateGroup> {
     }
 
     let indices: Vec<usize> = (0..items.len()).collect();
-    let (clusters, unknown) = cluster_hashed_indices(&indices, |index| items[index].visual_hash);
+    let (clusters, unknown) = cluster_hashed_indices(
+        &indices,
+        |index| items[index].visual_hash,
+        picture_tolerance_percent,
+    );
 
     for cluster in &clusters {
         if cluster.len() >= 2
@@ -312,6 +420,21 @@ pub fn regroup(
     tolerance_ms: i64,
     compare_pictures: bool,
 ) -> (Vec<DuplicateGroup>, Vec<DuplicateCandidate>) {
+    regroup_with_picture_tolerance(
+        entries,
+        tolerance_ms,
+        compare_pictures,
+        DEFAULT_PICTURE_TOLERANCE_PERCENT,
+    )
+}
+
+/// 与 [`regroup`] 相同，但可以指定画面相似度容差百分比（100 / 95 / 90）。
+pub fn regroup_with_picture_tolerance(
+    entries: &[VideoDurationEntry],
+    tolerance_ms: i64,
+    compare_pictures: bool,
+    picture_tolerance_percent: i32,
+) -> (Vec<DuplicateGroup>, Vec<DuplicateCandidate>) {
     let mut built: Vec<DuplicateCandidate> = entries
         .iter()
         .filter(|entry| entry.duration_ms > 0)
@@ -325,7 +448,12 @@ pub fn regroup(
         })
         .collect();
 
-    let groups = group(&mut built, tolerance_ms, compare_pictures);
+    let groups = group_with_picture_tolerance(
+        &mut built,
+        tolerance_ms,
+        compare_pictures,
+        picture_tolerance_percent,
+    );
 
     (groups, built)
 }
@@ -418,6 +546,7 @@ fn materialize_group(
 fn cluster_hashed_indices(
     indices: &[usize],
     hash_of: impl Fn(usize) -> Option<u64>,
+    picture_tolerance_percent: i32,
 ) -> (Vec<Vec<usize>>, Vec<usize>) {
     let mut clusters: Vec<Vec<usize>> = Vec::new();
     let mut unknown = Vec::new();
@@ -429,8 +558,9 @@ fn cluster_hashed_indices(
         };
 
         let matching_cluster = clusters.iter().position(|cluster| {
-            hash_of(cluster[0])
-                .is_some_and(|anchor_hash| visual_hashes_are_similar(anchor_hash, hash))
+            hash_of(cluster[0]).is_some_and(|anchor_hash| {
+                visual_hashes_are_similar(anchor_hash, hash, picture_tolerance_percent)
+            })
         });
 
         if let Some(cluster_index) = matching_cluster {
@@ -446,8 +576,12 @@ fn cluster_hashed_indices(
     (clusters, unknown)
 }
 
-fn visual_hashes_are_similar(left: u64, right: u64) -> bool {
-    (left ^ right).count_ones() <= MAX_SIMILAR_DISTANCE_BITS
+/// 按与 `thumbnail_fingerprint::similarity_percent` 相同的四舍五入规则把汉明距离换算为
+/// 相似度百分比，再与容差阈值比较。规则模块之间不互相引用，因此这里保留同一公式。
+fn visual_hashes_are_similar(left: u64, right: u64, threshold_percent: i32) -> bool {
+    let matching_bits = 64 - (left ^ right).count_ones();
+    let percent = (matching_bits * 100 + 32) / 64;
+    percent as i32 >= threshold_percent
 }
 
 fn pick_keep_index(
@@ -645,9 +779,11 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        TOLERANCE_OPTIONS, default_tolerance, group, group_by_duration, max_tolerance_ms,
-        pick_suggested_keep, pictures_that_could_be_comparable, regroup, resolve_tolerance,
-        split_by_picture,
+        PICTURE_TOLERANCE_OPTIONS, TOLERANCE_OPTIONS, default_picture_tolerance,
+        default_picture_tolerance_percent, default_tolerance, group, group_by_duration,
+        group_with_picture_tolerance, max_tolerance_ms, pick_suggested_keep,
+        pictures_that_could_be_comparable, regroup, regroup_with_picture_tolerance,
+        resolve_picture_tolerance, resolve_tolerance, split_by_picture,
     };
     use crate::models::{
         DuplicateCandidate, DuplicateGroup, DuplicateGroupVisualKind, DuplicateScanOptions,
@@ -1206,11 +1342,11 @@ mod tests {
 
     #[test]
     fn picture_clusters_match_the_anchor_and_do_not_chain() {
-        // 0（a1）与 0xFF（a2）相差 8 位，可入同一簇；0xFFF（a3）与簇基准 0 相差 12 位，
-        // 虽然与 a2 只差 4 位，也不能链式并入。
+        // 0（a1）与 0x7（a2）相差 3 位（95%），可入同一簇；0xFFF（a3）与簇基准 0 相差
+        // 12 位，虽然与 a2 只差 9 位，也不能链式并入。
         let mut candidates = vec![
             candidate_with("a1.mp4", 10_000, 100, None, Some(0)),
-            candidate_with("a2.mp4", 10_100, 100, None, Some(0xFF)),
+            candidate_with("a2.mp4", 10_100, 100, None, Some(0x7)),
             candidate_with("a3.mp4", 10_200, 100, None, Some(0xFFF)),
         ];
 
@@ -1226,6 +1362,120 @@ mod tests {
         );
         assert_eq!(file_names(&groups[1]), ["a3.mp4"]);
         assert!(!groups[1].items[0].is_suggested_keep);
+    }
+
+    #[test]
+    fn picture_tolerance_options_offer_identical_95_and_90_percent() {
+        assert_eq!(default_picture_tolerance_percent(), 90);
+        assert_eq!(
+            DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT,
+            default_picture_tolerance().percent
+        );
+        assert_eq!(
+            PICTURE_TOLERANCE_OPTIONS
+                .iter()
+                .map(|option| (option.percent, option.label))
+                .collect::<Vec<_>>(),
+            [(100, "完全相同"), (95, "95%"), (90, "90%")]
+        );
+        assert_eq!(default_picture_tolerance().percent, 90);
+        assert_eq!(resolve_picture_tolerance(100).percent, 100);
+        assert_eq!(resolve_picture_tolerance(95).percent, 95);
+        assert_eq!(resolve_picture_tolerance(90).percent, 90);
+        assert_eq!(resolve_picture_tolerance(97).percent, 95);
+        assert_eq!(resolve_picture_tolerance(93).percent, 90);
+        assert_eq!(resolve_picture_tolerance(50).percent, 90);
+        assert_eq!(resolve_picture_tolerance(120).percent, 100);
+        assert_eq!(resolve_picture_tolerance(0).percent, 90);
+    }
+
+    #[test]
+    fn picture_tolerance_controls_how_close_hashes_must_be() {
+        // 与基准 0 相差的位数：a 0 位（100%）、b 3 位（95%）、c 4 位（94%）、
+        // d 6 位（91%）、e 7 位（89%）；c / d / e 彼此也相差足够远，不会互相成组。
+        let candidates_for = || {
+            vec![
+                candidate_with("base.mp4", 10_000, 100, None, Some(0)),
+                candidate_with("a.mp4", 10_000, 100, None, Some(0)),
+                candidate_with("b.mp4", 10_000, 100, None, Some(0x7)),
+                candidate_with("c.mp4", 10_000, 100, None, Some(0xF)),
+                candidate_with("d.mp4", 10_000, 100, None, Some(0x3F_0000)),
+                candidate_with("e.mp4", 10_000, 100, None, Some(0x7F_0000_0000)),
+            ]
+        };
+
+        let mut exact = candidates_for();
+        let groups = group_with_picture_tolerance(&mut exact, 1_000, true, 100);
+        let same = groups
+            .iter()
+            .find(|group| group.visual_kind == DuplicateGroupVisualKind::SamePicture)
+            .expect("100% 只有完全相同才成组");
+        assert_eq!(file_names(same), ["a.mp4", "base.mp4"]);
+        assert_eq!(
+            groups
+                .iter()
+                .filter(|group| group.visual_kind == DuplicateGroupVisualKind::SinglePicture)
+                .count(),
+            4
+        );
+
+        let mut near = candidates_for();
+        let groups = group_with_picture_tolerance(&mut near, 1_000, true, 95);
+        let same = groups
+            .iter()
+            .find(|group| group.visual_kind == DuplicateGroupVisualKind::SamePicture)
+            .expect("95% 接受相差不超过 3 位的画面");
+        assert_eq!(file_names(same), ["a.mp4", "b.mp4", "base.mp4"]);
+        assert_eq!(
+            groups
+                .iter()
+                .filter(|group| group.visual_kind == DuplicateGroupVisualKind::SinglePicture)
+                .count(),
+            3
+        );
+
+        let mut loose = candidates_for();
+        let groups = group_with_picture_tolerance(&mut loose, 1_000, true, 90);
+        let same = groups
+            .iter()
+            .find(|group| group.visual_kind == DuplicateGroupVisualKind::SamePicture)
+            .expect("90% 接受相差不超过 6 位的画面");
+        assert_eq!(
+            file_names(same),
+            ["a.mp4", "b.mp4", "base.mp4", "c.mp4", "d.mp4"]
+        );
+        assert_eq!(
+            groups
+                .iter()
+                .filter(|group| group.visual_kind == DuplicateGroupVisualKind::SinglePicture)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn regrouping_with_another_picture_tolerance_needs_no_rescan() {
+        let mut entries = vec![entry("a.mp4", 10_000, 500), entry("b.mp4", 10_000, 400)];
+        entries[0].visual_hash = Some(0);
+        entries[1].visual_hash = Some(0x3F); // 相差 6 位（91%）
+
+        let (strict, strict_candidates) =
+            regroup_with_picture_tolerance(&entries, 1_000, true, 100);
+        assert_ne!(strict[0].visual_kind, DuplicateGroupVisualKind::SamePicture);
+        assert!(!strict_candidates.iter().any(|item| item.is_suggested_keep));
+
+        let (near, _) = regroup_with_picture_tolerance(&entries, 1_000, true, 95);
+        assert_ne!(near[0].visual_kind, DuplicateGroupVisualKind::SamePicture);
+
+        let (loose, candidates) = regroup_with_picture_tolerance(&entries, 1_000, true, 90);
+        assert_eq!(loose.len(), 1);
+        assert_eq!(loose[0].visual_kind, DuplicateGroupVisualKind::SamePicture);
+        assert_eq!(file_names(&loose[0]), ["a.mp4", "b.mp4"]);
+        assert!(
+            candidates
+                .iter()
+                .any(|item| item.is_suggested_keep && item.record.file_name == "a.mp4")
+        );
     }
 
     #[test]

@@ -28,6 +28,10 @@ pub struct VideoDurationEntry {
 pub struct DuplicateScanOptions {
     /// 同一分组中最短与最长视频之间允许的差值（毫秒）；默认 1000（±1 秒）。
     pub tolerance_ms: i64,
+    /// 画面比对时仍算作相似的最低相似度百分比；默认 90。
+    ///
+    /// 可选值为 100（完全相同）、95、90；更低的值会被吸附到 90。
+    pub picture_tolerance_percent: i32,
     /// 为 `true` 时，所选文件夹下各子文件夹中的视频也一并参与。
     pub include_subfolders: bool,
     /// 为 `true` 时，候选视频的缩略图也会参与比较；关闭后扫描只比较时长且不生成缩略图。
@@ -37,12 +41,16 @@ pub struct DuplicateScanOptions {
 impl DuplicateScanOptions {
     /// 构建「疑似重复」分组时采用的默认最大差值（毫秒）。
     pub const DEFAULT_TOLERANCE_MS: i64 = 1000;
+
+    /// 画面比对的默认相似度容差（百分比）。
+    pub const DEFAULT_PICTURE_TOLERANCE_PERCENT: i32 = 90;
 }
 
 impl Default for DuplicateScanOptions {
     fn default() -> Self {
         Self {
             tolerance_ms: Self::DEFAULT_TOLERANCE_MS,
+            picture_tolerance_percent: Self::DEFAULT_PICTURE_TOLERANCE_PERCENT,
             include_subfolders: false,
             compare_thumbnails: true,
         }
@@ -174,6 +182,8 @@ pub struct DuplicateScanResult {
     pub compared_thumbnails: bool,
     /// 本次扫描采用的时长容差（毫秒）。
     pub tolerance_ms: i64,
+    /// 本次扫描采用的画面相似度容差（百分比）。
+    pub picture_tolerance_percent: i32,
     /// 本次扫描是否包含子文件夹。
     pub include_subfolders: bool,
 }
@@ -287,6 +297,11 @@ mod tests {
             options.tolerance_ms,
             DuplicateScanOptions::DEFAULT_TOLERANCE_MS
         );
+        assert_eq!(options.picture_tolerance_percent, 90);
+        assert_eq!(
+            options.picture_tolerance_percent,
+            DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT
+        );
         assert!(!options.include_subfolders);
         assert!(options.compare_thumbnails);
 
@@ -298,6 +313,7 @@ mod tests {
     fn options_serialize_camel_case() {
         let options = DuplicateScanOptions {
             tolerance_ms: 500,
+            picture_tolerance_percent: 95,
             include_subfolders: true,
             compare_thumbnails: false,
         };
@@ -306,6 +322,7 @@ mod tests {
             value,
             json!({
                 "toleranceMs": 500,
+                "pictureTolerancePercent": 95,
                 "includeSubfolders": true,
                 "compareThumbnails": false
             })
@@ -429,6 +446,7 @@ mod tests {
             fingerprint_missing_count: 1,
             compared_thumbnails: true,
             tolerance_ms: 1000,
+            picture_tolerance_percent: 90,
             include_subfolders: true,
         };
         let value = serde_json::to_value(&result).unwrap();
@@ -437,6 +455,7 @@ mod tests {
         assert_eq!(value["fingerprintMissingCount"], json!(1));
         assert_eq!(value["comparedThumbnails"], json!(true));
         assert_eq!(value["toleranceMs"], json!(1000));
+        assert_eq!(value["pictureTolerancePercent"], json!(90));
         assert_eq!(value["includeSubfolders"], json!(true));
         let back: DuplicateScanResult = serde_json::from_value(value).unwrap();
         assert_eq!(back, result);
@@ -454,6 +473,7 @@ mod tests {
                 fingerprint_missing_count: 0,
                 compared_thumbnails: false,
                 tolerance_ms: 0,
+                picture_tolerance_percent: 0,
                 include_subfolders: false,
             }
         );

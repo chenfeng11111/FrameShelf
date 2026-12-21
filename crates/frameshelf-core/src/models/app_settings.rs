@@ -108,6 +108,8 @@ pub struct AppSettings {
     ///
     /// 默认值来源：旧版 `DuplicateScanOptions.DefaultToleranceMs = 1000`。
     pub duplicate_tolerance_ms: i64,
+    /// 查重窗口上次选择的画面相似度容差（百分比：100 / 95 / 90）。
+    pub duplicate_picture_tolerance_percent: i32,
     /// 文件夹树占用的左栏高度比例（0–1）。
     pub left_top_ratio: f64,
     /// 预览占用的右栏高度比例（0–1）。
@@ -236,6 +238,8 @@ impl Default for AppSettings {
             duplicate_preview_ratio: Self::DEFAULT_DUPLICATE_PREVIEW_RATIO,
             // 旧版 DuplicateScanOptions.DefaultToleranceMs = 1000
             duplicate_tolerance_ms: 1000,
+            // 画面比对的默认相似度容差：90%
+            duplicate_picture_tolerance_percent: 90,
             left_top_ratio: 0.6,
             right_top_ratio: 0.6,
             // 旧版 BrowseZoom.DefaultItemsPerRow = 5
@@ -304,6 +308,7 @@ mod tests {
             AppSettings::DEFAULT_DUPLICATE_PREVIEW_RATIO
         );
         assert_eq!(settings.duplicate_tolerance_ms, 1000);
+        assert_eq!(settings.duplicate_picture_tolerance_percent, 90);
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 5);
@@ -335,8 +340,8 @@ mod tests {
         let value = serde_json::to_value(&settings).unwrap();
 
         let object = value.as_object().unwrap();
-        // 24 个顶层字段中 leftColumnWidth / rightColumnWidth / skippedVersion 为 None，不写出。
-        assert_eq!(object.len(), 21);
+        // 25 个顶层字段中 leftColumnWidth / rightColumnWidth / skippedVersion 为 None，不写出。
+        assert_eq!(object.len(), 22);
         assert_eq!(object["windowWidth"], json!(1320.0));
         assert_eq!(object["windowHeight"], json!(840.0));
         assert!(object.contains_key("windowLeft"));
@@ -350,6 +355,7 @@ mod tests {
         assert!(!object.contains_key("rightColumnWidth"));
         assert_eq!(object["duplicatePreviewRatio"], json!(0.3134));
         assert_eq!(object["duplicateToleranceMs"], json!(1000));
+        assert_eq!(object["duplicatePictureTolerancePercent"], json!(90));
         assert_eq!(object["leftTopRatio"], json!(0.6));
         assert_eq!(object["rightTopRatio"], json!(0.6));
         assert_eq!(object["itemsPerRow"], json!(5));
@@ -438,6 +444,7 @@ mod tests {
         assert_eq!(settings.right_column_width, Some(420.0));
         assert_eq!(settings.duplicate_preview_ratio, 0.4);
         assert_eq!(settings.duplicate_tolerance_ms, 500);
+        assert_eq!(settings.duplicate_picture_tolerance_percent, 90);
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 6);
