@@ -220,6 +220,7 @@ fn set_cover_button_captures_current_frame_into_separate_covers_directory() {
         backend,
         thumbnails: Some(Arc::new(FakeProvider)),
         metadata_reader: None,
+        metadata_reader_error: None,
         fingerprinter: None,
         recycle_bin: None,
         thumbnail_loader: Some(Arc::new(FakeLoader)),

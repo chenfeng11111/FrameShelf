@@ -98,6 +98,6 @@ mod tests {
         let v = Version::from_cargo_version("1.0.0").unwrap();
         assert_eq!(v, Version::new(1, 0, 0));
         assert_eq!(v.to_cargo_version(), "1.0.0");
-        assert_eq!(current_version_text(), "1.0.0");
+        assert_eq!(current_version_text(), env!("CARGO_PKG_VERSION"));
     }
 }
