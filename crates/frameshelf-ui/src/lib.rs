@@ -29,3 +29,9 @@ pub fn app_spec(
 pub fn poll_app(s: &mut app_state::AppState, now: f64, tx: &mut rune::Tx) -> bool {
     s.poll_ui(now, tx)
 }
+
+/// Poll hook for the duplicate-videos shared window: drains background updates and polls the
+/// duplicate window's preview player without touching primary-window-only work.
+pub fn poll_duplicates_window(s: &mut app_state::AppState, now: f64, tx: &mut rune::Tx) -> bool {
+    s.poll_duplicate_window_ui(now, tx)
+}

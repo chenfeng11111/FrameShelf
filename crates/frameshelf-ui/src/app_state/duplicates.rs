@@ -404,6 +404,7 @@ impl AppState {
         )
         .min_size((1000.0, 640.0))
         .color_scheme(crate::theme::color_scheme(self.settings.theme))
+        .poll(crate::poll_duplicates_window)
         .on_close(|s: &mut AppState, _| {
             s.on_duplicate_window_closed();
         });
@@ -1135,6 +1136,21 @@ impl AppState {
             let _ = player.set_mute(dup.preview.is_muted);
         }
         self.duplicate_preview_commit_volume();
+    }
+
+    /// Poll hook for the duplicate window's shared state: apply background scan/preview updates
+    /// and advance its preview player. Keeps running even when the primary window is covered.
+    pub fn poll_duplicate_window_ui(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = self.poll_messages();
+        let mut wake: Option<f64> = None;
+        if self.poll_duplicate_preview(now, &mut wake) {
+            changed = true;
+        }
+        if let Some(due) = wake {
+            let remaining = (due - now).max(0.001);
+            tx.wake_after(std::time::Duration::from_secs_f64(remaining));
+        }
+        changed
     }
 
     pub(super) fn poll_duplicate_preview(&mut self, now: f64, wake: &mut Option<f64>) -> bool {
