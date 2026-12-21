@@ -2027,3 +2027,55 @@ fn reordering_grid_keeps_scroll_offset() {
         "reversing sort must keep the scrollbar position: {before_y} -> {final_y}"
     );
 }
+
+#[test]
+fn switching_folder_returns_browse_scroll_to_top() {
+    let mut fx = Fixture::new("切换文件夹回到顶部");
+    for index in 0..60 {
+        fx.add_file(
+            &format!("A/img{index:02}.jpg"),
+            MediaKind::Image,
+            b"x",
+        );
+    }
+    fx.add_file("B/only.jpg", MediaKind::Image, b"x");
+    let mut rt = runtime_with(fx.state());
+    rt.frame(DT);
+    assert!(
+        rt.state.scroll_probe.max_y.get() > 0.0,
+        "grid must be scrollable with 60 items"
+    );
+
+    let (x, y) = rt.find("browse-grid-scroll").expect("grid viewport");
+    rt.wheel_event(
+        rune::WheelEvent::new(0.0, -120.0)
+            .at(x, y)
+            .phase(rune::GesturePhase::Moved)
+            .notch(true)
+            .ticks(Some(-4.0)),
+    );
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(
+        rt.state.scroll_probe.y.get() > 0.0,
+        "grid should have scrolled down before switching folders"
+    );
+
+    rt.update(|s, _| s.select_folder(FolderKey::library("B")));
+    wait_until(&mut rt, "folder B items", |s| {
+        !s.browse.is_loading && s.browse.items.len() == 1
+    });
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    assert_eq!(
+        rt.state.scroll_probe.y.get(),
+        0.0,
+        "switching folder must reset the scroll probe to the top"
+    );
+    assert_eq!(
+        rt.scroll_offset_f64("browse-grid-scroll"),
+        Some((0.0, 0.0)),
+        "switching folder must reset the grid scroll offset to the top"
+    );
+}

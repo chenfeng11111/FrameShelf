@@ -320,6 +320,7 @@ impl AppState {
         self.folder_tree.selected = key.clone();
         self.expand_path_to(&key);
         self.browse.selection.clear();
+        self.browse.pending_scroll_to_top = true;
         self.reload_browse_async(true);
         self.apply_metadata_indexing_scope();
     }
