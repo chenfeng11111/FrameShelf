@@ -608,7 +608,7 @@ impl AppState {
         root
     }
 
-    pub fn tolerance_options() -> [DuplicateToleranceOption; 4] {
+    pub fn tolerance_options() -> [DuplicateToleranceOption; 6] {
         frameshelf_core::rules::duplicate_scan::TOLERANCE_OPTIONS
     }
 }

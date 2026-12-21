@@ -24,10 +24,18 @@ pub struct DuplicateToleranceOption {
 }
 
 /// 弹窗提供的容差选项，按容差升序排列；最大的一项为默认值。
-pub const TOLERANCE_OPTIONS: [DuplicateToleranceOption; 4] = [
+pub const TOLERANCE_OPTIONS: [DuplicateToleranceOption; 6] = [
     DuplicateToleranceOption {
         tolerance_ms: 0,
         label: "严格相同",
+    },
+    DuplicateToleranceOption {
+        tolerance_ms: 50,
+        label: "±0.05 秒",
+    },
+    DuplicateToleranceOption {
+        tolerance_ms: 100,
+        label: "±0.1 秒",
     },
     DuplicateToleranceOption {
         tolerance_ms: 200,
@@ -958,6 +966,9 @@ mod tests {
         assert_eq!(resolve_tolerance(1_000).tolerance_ms, 1_000);
         assert_eq!(resolve_tolerance(2_000).tolerance_ms, 1_000);
         assert_eq!(resolve_tolerance(-5).tolerance_ms, 0);
+        assert_eq!(resolve_tolerance(50).tolerance_ms, 50);
+        assert_eq!(resolve_tolerance(100).tolerance_ms, 100);
+        assert_eq!(resolve_tolerance(75).tolerance_ms, 50);
         assert_eq!(resolve_tolerance(200).tolerance_ms, 200);
         assert_eq!(resolve_tolerance(300).tolerance_ms, 200);
         assert_eq!(resolve_tolerance(60_000).tolerance_ms, 1_000);
@@ -969,7 +980,14 @@ mod tests {
             DuplicateScanOptions::DEFAULT_TOLERANCE_MS,
             default_tolerance().tolerance_ms
         );
-        assert_eq!(TOLERANCE_OPTIONS.len(), 4);
+        assert_eq!(TOLERANCE_OPTIONS.len(), 6);
+        assert_eq!(
+            TOLERANCE_OPTIONS
+                .iter()
+                .map(|option| option.tolerance_ms)
+                .collect::<Vec<_>>(),
+            [0, 50, 100, 200, 500, 1_000]
+        );
         assert_eq!(max_tolerance_ms(), 1_000);
         assert_eq!(
             TOLERANCE_OPTIONS

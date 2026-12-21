@@ -48,7 +48,7 @@ fn describe_tolerance(tolerance_ms: i64) -> String {
     if tolerance_ms <= 0 {
         "完全相同".to_string()
     } else {
-        format!("±{} 秒", format_decimal(tolerance_ms as f64 / 1000.0, 0, 1))
+        format!("±{} 秒", format_decimal(tolerance_ms as f64 / 1000.0, 0, 2))
     }
 }
 
