@@ -316,6 +316,8 @@ pub struct BrowseState {
     pub drop_hide_due: Option<f64>,
     pub visible_rows: std::ops::Range<usize>,
     pub pending_scroll: Option<ScrollTarget>,
+    /// 切换文件夹后，下一帧把浏览网格滚回顶部。
+    pub pending_scroll_to_top: bool,
     pub pending_select_after_reload: Option<i64>,
     pub pending_drop_sources: Vec<String>,
     pub drop_due_at: Option<f64>,
@@ -353,6 +355,7 @@ impl Default for BrowseState {
             drop_hide_due: None,
             visible_rows: 0..0,
             pending_scroll: None,
+            pending_scroll_to_top: false,
             pending_select_after_reload: None,
             pending_drop_sources: Vec::new(),
             drop_due_at: None,
@@ -1453,6 +1456,15 @@ impl AppState {
         // Requested tree reveal: scroll the header row just enough to be visible.
         if let Some(key) = self.folder_tree.reveal_request.take() {
             tx.scroll_into_view(crate::views::left::folder_node_key(&key));
+            changed = true;
+        }
+        // Folder switched: return the middle browse grid to the top instantly.
+        if self.browse.pending_scroll_to_top {
+            self.browse.pending_scroll_to_top = false;
+            self.browse.pending_scroll = None;
+            self.scroll_probe.y.set(0.0);
+            tx.scroll_to_instant("browse-grid-scroll", 0.0, 0.0);
+            tx.instant();
             changed = true;
         }
         // "Move to" dialog: scroll the initially selected source folder row into view.
