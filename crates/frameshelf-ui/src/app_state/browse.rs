@@ -679,10 +679,30 @@ impl AppState {
                 let id = self.browse.items[target].record.id;
                 self.select_single(id);
                 self.browse.pending_scroll = Some(ScrollTarget::Item(id));
-                let pitch = self.grid_metrics().row_pitch;
+                let metrics = self.grid_metrics();
                 let row = target / cols;
-                tx.scroll_to_instant("browse-grid-scroll", 0.0, row as f32 * pitch);
-                tx.instant();
+                let row_top = row as f32 * metrics.row_pitch;
+                let row_bottom = row_top + metrics.card_height;
+                let current_y = self.scroll_probe.y.get() as f32;
+                let viewport_h = self.scroll_probe.viewport_h.get();
+                let max_y = self.scroll_probe.max_y.get().max(0.0) as f32;
+                if viewport_h > 0.0 {
+                    let target_y = if row_top < current_y
+                        || row_bottom - row_top > viewport_h
+                    {
+                        row_top
+                    } else if row_bottom > current_y + viewport_h {
+                        row_bottom - viewport_h
+                    } else {
+                        current_y
+                    }
+                    .clamp(0.0, max_y);
+                    if (target_y - current_y).abs() > 0.5 {
+                        self.scroll_probe.y.set(f64::from(target_y));
+                        tx.scroll_to_instant("browse-grid-scroll", 0.0, target_y);
+                        tx.instant();
+                    }
+                }
                 true
             }
             Key::Delete => {

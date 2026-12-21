@@ -26,7 +26,7 @@ use frameshelf_ui::services::{
     PlayerEvent, PlayerSnapshot, ThumbnailBitmapLoader,
 };
 use frameshelf_ui::thumbs::RgbaBitmap;
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Runtime};
 use tempfile::TempDir;
 
 const TS: &str = "2024-01-01T00:00:00.0000000+00:00";
@@ -745,6 +745,63 @@ fn plain_wheel_scrolls_one_row_per_notch_and_accumulates_precise_deltas() {
         (after_precise - (after_notch + f64::from(pitch))).abs() <= 2.0,
         "accumulated precise deltas should move one row: {after_notch} -> {after_precise}"
     );
+}
+
+#[test]
+fn arrow_navigation_scrolls_grid_only_when_selection_leaves_viewport() {
+    let mut fx = Fixture::new("键盘滚动");
+    for index in 0..60 {
+        fx.add_file(&format!("img{index:02}.jpg"), MediaKind::Image, b"x");
+    }
+    let backend = Arc::new(FakeBackend::new());
+    let mut rt = runtime_with(fx.state_with_backend(backend));
+    rt.frame(DT);
+    rt.update(|_, tx| tx.focus("pane-center", true));
+    rt.frame(DT);
+
+    let press = |rt: &mut Runtime<AppState>, key: Key| {
+        rt.key(KeyEvent::from(key));
+        rt.frame(DT);
+    };
+
+    let cols = rt.state.grid_columns();
+    let metrics = rt.state.grid_metrics();
+    let viewport_h = rt.state.scroll_probe.viewport_h.get();
+    assert!(viewport_h > 0.0, "grid viewport height must be known");
+    assert!(rt.state.scroll_probe.max_y.get() > 0.0);
+
+    // 第一行可见，方向键在可见区域内移动时不应改变滚动位置。
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Right);
+    assert_eq!(rt.state.scroll_probe.y.get(), 0.0);
+    if metrics.card_height + metrics.row_pitch <= viewport_h {
+        press(&mut rt, Key::Down);
+        assert_eq!(
+            rt.state.scroll_probe.y.get(),
+            0.0,
+            "moving to an already visible row must not scroll"
+        );
+    }
+
+    // End 跳到末尾：应只滚动到末行刚好进入窗口底部，而不是把末行顶到窗口最上方。
+    press(&mut rt, Key::End);
+    let y = rt.state.scroll_probe.y.get() as f32;
+    let last_row = (rt.state.browse.items.len() - 1) / cols;
+    let last_top = last_row as f32 * metrics.row_pitch;
+    let last_bottom = last_top + metrics.card_height;
+    assert!(y > 0.0);
+    assert!(
+        (y + viewport_h - last_bottom).abs() <= 2.0,
+        "last row should align with viewport bottom: y={y}, viewport={viewport_h}, bottom={last_bottom}"
+    );
+    assert!(
+        last_top >= y - 0.5,
+        "last row top {last_top} should remain visible below scroll offset {y}"
+    );
+
+    // Home 回到开头，再把首行滚动回窗口顶部。
+    press(&mut rt, Key::Home);
+    assert_eq!(rt.state.scroll_probe.y.get(), 0.0);
 }
 
 #[test]
