@@ -12,7 +12,7 @@ members = [
 
 [workspace.package]
 # SemVer 内部表示；面向用户/标签/更新清单使用两段式版本（major.minor，如 1.0）。
-version = "1.2.4"
+version = "1.2.5"
 edition = "2024"
 license = "GPL-2.0-or-later"
 
