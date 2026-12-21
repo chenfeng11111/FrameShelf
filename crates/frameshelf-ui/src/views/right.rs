@@ -535,6 +535,7 @@ fn build_playback_controls(s: &AppState, t: Theme, accent: Color, dark: bool) ->
                     } else {
                         let muted_before = s.preview.is_muted;
                         s.preview_drag_set_volume(fraction);
+                        s.preview_commit_volume();
                         if muted_before == s.preview.is_muted {
                             tx.live_only();
                         }

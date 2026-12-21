@@ -1320,6 +1320,7 @@ fn build_preview_pane(
                         let muted_before =
                             s.duplicate.as_ref().is_some_and(|dup| dup.preview.is_muted);
                         s.duplicate_preview_drag_set_volume(fraction);
+                        s.duplicate_preview_commit_volume();
                         let muted_after =
                             s.duplicate.as_ref().is_some_and(|dup| dup.preview.is_muted);
                         if muted_after == muted_before {

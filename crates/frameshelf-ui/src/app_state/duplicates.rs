@@ -379,6 +379,12 @@ impl AppState {
             duplicate_rules::resolve_tolerance(self.settings.duplicate_tolerance_ms).tolerance_ms;
         let ratio = self.settings.duplicate_preview_ratio.clamp(0.15, 0.75);
         let mut state = DuplicateWindowState::new(folder, tolerance, ratio);
+        state.preview.volume = self.settings.playback_volume.clamp(0, 100);
+        state
+            .preview
+            .volume_live
+            .snap(state.preview.volume as f32 / 100.0);
+        state.preview.is_muted = self.settings.playback_muted;
         let (w, h) = crate::layout::clamp_dialog_size(
             self.settings
                 .dialog_size(frameshelf_core::models::AppSettings::DIALOG_SIZE_DUPLICATE_VIDEOS)
@@ -1041,7 +1047,22 @@ impl AppState {
 
     pub fn duplicate_preview_drag_set_volume(&mut self, fraction: f32) {
         let volume = (fraction.clamp(0.0, 1.0) * 100.0).round() as i32;
-        self.duplicate_preview_set_volume(volume);
+        self.duplicate_preview_apply_volume(volume);
+    }
+
+    pub fn duplicate_preview_commit_volume(&mut self) {
+        let Some(dup) = self.duplicate.as_ref() else {
+            return;
+        };
+        let volume = dup.preview.volume;
+        let muted = dup.preview.is_muted;
+        let changed =
+            self.settings.playback_volume != volume || self.settings.playback_muted != muted;
+        if changed {
+            self.settings.playback_volume = volume;
+            self.settings.playback_muted = muted;
+            self.persist_settings();
+        }
     }
 
     pub fn duplicate_preview_restore_volume(&mut self, volume: i32, muted: bool) {
@@ -1072,7 +1093,7 @@ impl AppState {
         }
     }
 
-    pub fn duplicate_preview_set_volume(&mut self, volume: i32) {
+    fn duplicate_preview_apply_volume(&mut self, volume: i32) {
         let Some(dup) = self.duplicate.as_mut() else {
             return;
         };
@@ -1091,12 +1112,17 @@ impl AppState {
         }
     }
 
+    pub fn duplicate_preview_set_volume(&mut self, volume: i32) {
+        self.duplicate_preview_apply_volume(volume);
+        self.duplicate_preview_commit_volume();
+    }
+
     pub fn duplicate_preview_adjust_volume(&mut self, delta: i32) {
         let current = self
             .duplicate
             .as_ref()
             .map(|dup| dup.preview.volume)
-            .unwrap_or(80);
+            .unwrap_or_else(|| self.settings.playback_volume.clamp(0, 100));
         self.duplicate_preview_set_volume(current + delta);
     }
 
@@ -1108,6 +1134,7 @@ impl AppState {
         if let Some(player) = &dup.preview.player {
             let _ = player.set_mute(dup.preview.is_muted);
         }
+        self.duplicate_preview_commit_volume();
     }
 
     pub(super) fn poll_duplicate_preview(&mut self, now: f64, wake: &mut Option<f64>) -> bool {

@@ -120,6 +120,10 @@ pub struct AppSettings {
     ///
     /// 默认值来源：旧版 `PlaybackRates.Normal = 1.0`。
     pub playback_rate: f64,
+    /// 视频预览的音量（0–100）。
+    pub playback_volume: i32,
+    /// 视频预览是否静音。
+    pub playback_muted: bool,
     /// 应用内唯一的评分备注。
     pub rating_note: String,
     /// 单个资源库内缩略图缓存可占用的最大磁盘空间（字节）；`0` 表示不限制。
@@ -238,6 +242,8 @@ impl Default for AppSettings {
             items_per_row: 5,
             // 旧版 PlaybackRates.Normal = 1.0
             playback_rate: 1.0,
+            playback_volume: 80,
+            playback_muted: false,
             rating_note: String::new(),
             thumbnail_cache_limit_bytes: Self::DEFAULT_THUMBNAIL_CACHE_LIMIT_BYTES,
             recent_libraries: Vec::new(),
@@ -302,6 +308,8 @@ mod tests {
         assert_eq!(settings.right_top_ratio, 0.6);
         assert_eq!(settings.items_per_row, 5);
         assert_eq!(settings.playback_rate, 1.0);
+        assert_eq!(settings.playback_volume, 80);
+        assert!(!settings.playback_muted);
         assert_eq!(settings.rating_note, "");
         assert_eq!(settings.thumbnail_cache_limit_bytes, 1024 * 1024 * 1024);
         assert_eq!(
@@ -327,8 +335,8 @@ mod tests {
         let value = serde_json::to_value(&settings).unwrap();
 
         let object = value.as_object().unwrap();
-        // 22 个顶层字段中 leftColumnWidth / rightColumnWidth / skippedVersion 为 None，不写出。
-        assert_eq!(object.len(), 19);
+        // 24 个顶层字段中 leftColumnWidth / rightColumnWidth / skippedVersion 为 None，不写出。
+        assert_eq!(object.len(), 21);
         assert_eq!(object["windowWidth"], json!(1320.0));
         assert_eq!(object["windowHeight"], json!(840.0));
         assert!(object.contains_key("windowLeft"));
@@ -347,6 +355,8 @@ mod tests {
         assert_eq!(object["itemsPerRow"], json!(5));
         assert!(!object.contains_key("ffmpegPath"));
         assert_eq!(object["playbackRate"], json!(1.0));
+        assert_eq!(object["playbackVolume"], json!(80));
+        assert_eq!(object["playbackMuted"], json!(false));
         assert_eq!(object["ratingNote"], json!(""));
         assert_eq!(object["thumbnailCacheLimitBytes"], json!(1_073_741_824i64));
         assert_eq!(object["recentLibraries"], json!([]));

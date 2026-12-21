@@ -1062,6 +1062,10 @@ impl AppState {
         let left =
             layout::normalize_columns(settings.left_column_ratio, settings.right_column_ratio);
         let items_per_row = layout::clamp_items_per_row(settings.items_per_row as usize);
+        let mut preview = PreviewState::new(true);
+        preview.volume = settings.playback_volume.clamp(0, 100);
+        preview.volume_live.snap(preview.volume as f32 / 100.0);
+        preview.is_muted = settings.playback_muted;
         Self {
             layout: LayoutState {
                 left_ratio: left.0,
@@ -1082,7 +1086,7 @@ impl AppState {
                 items_per_row,
                 ..BrowseState::default()
             },
-            preview: PreviewState::new(true),
+            preview,
             progress: ProgressState::default(),
             dialog: None,
             message: None,

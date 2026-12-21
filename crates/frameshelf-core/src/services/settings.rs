@@ -309,6 +309,7 @@ pub fn sanitize(settings: &mut AppSettings) {
     settings.items_per_row = browse_zoom::clamp(settings.items_per_row);
 
     settings.playback_rate = playback_rates::normalize(settings.playback_rate);
+    settings.playback_volume = settings.playback_volume.clamp(0, 100);
     let normalized_note = rating_note::normalize(Some(&settings.rating_note));
     settings.rating_note = normalized_note;
 
@@ -664,6 +665,8 @@ mod tests {
         settings.right_top_ratio = 0.4;
         settings.items_per_row = 8;
         settings.playback_rate = 1.5;
+        settings.playback_volume = 65;
+        settings.playback_muted = true;
         settings.thumbnail_cache_limit_bytes = 512 * 1024 * 1024;
         add_recent_library(&mut settings, &library, NOW_ISO);
 
@@ -682,6 +685,8 @@ mod tests {
         assert_eq!(second.right_top_ratio, 0.4);
         assert_eq!(second.items_per_row, 8);
         assert_eq!(second.playback_rate, 1.5);
+        assert_eq!(second.playback_volume, 65);
+        assert!(second.playback_muted);
         assert_eq!(second.thumbnail_cache_limit_bytes, 512 * 1024 * 1024);
 
         assert_eq!(second.recent_libraries.len(), 1);
@@ -836,6 +841,8 @@ mod tests {
               "rightTopRatio": 2,
               "itemsPerRow": 99,
               "playbackRate": 1.9,
+              "playbackVolume": 150,
+              "playbackMuted": true,
               "ffmpegPath": "",
               "thumbnailCacheLimitBytes": -5,
               "recentLibraries": [
@@ -857,6 +864,8 @@ mod tests {
         assert_eq!(loaded.right_top_ratio, 0.85);
         assert_eq!(loaded.items_per_row, browse_zoom::MAX_ITEMS_PER_ROW);
         assert_eq!(loaded.playback_rate, 2.0);
+        assert_eq!(loaded.playback_volume, 100);
+        assert!(loaded.playback_muted);
         assert_eq!(
             loaded.thumbnail_cache_limit_bytes,
             AppSettings::DEFAULT_THUMBNAIL_CACHE_LIMIT_BYTES
@@ -1267,7 +1276,7 @@ mod tests {
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let object = saved.as_object().unwrap();
         assert!(!object.contains_key("unknownFutureField"));
-        assert_eq!(object.len(), 19);
+        assert_eq!(object.len(), 21);
         assert_eq!(saved["duplicatePreviewRatio"].as_f64(), Some(0.4));
         assert_eq!(saved["autoCheckUpdate"], json!(true));
         assert_eq!(saved["theme"], json!("dark"));
@@ -1389,7 +1398,7 @@ mod tests {
 
         let saved: Value = serde_json::from_str(&saved_text).unwrap();
         let object = saved.as_object().unwrap();
-        assert_eq!(object.len(), 19);
+        assert_eq!(object.len(), 21);
         assert!(!object.contains_key("leftColumnWidth"));
         assert!(!object.contains_key("rightColumnWidth"));
         assert!(!object.contains_key("ffmpegPath"));
@@ -1407,6 +1416,8 @@ mod tests {
         assert_eq!(saved["itemsPerRow"].as_i64(), Some(6));
         assert!(!object.contains_key("ffmpegPath"));
         assert_eq!(saved["playbackRate"].as_f64(), Some(1.5));
+        assert_eq!(saved["playbackVolume"], json!(80));
+        assert_eq!(saved["playbackMuted"], json!(false));
         assert_eq!(
             saved["ratingNote"],
             json!("周末重看清单：优先保留导演剪辑版")

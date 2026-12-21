@@ -263,9 +263,9 @@ impl AppState {
         self.preview.load_token = self.preview.load_token.wrapping_add(1);
         self.preview.marker_load_token = self.preview.marker_load_token.wrapping_add(1);
         self.preview.playback_rate = playback_rates::normalize(self.settings.playback_rate);
-        self.preview.volume = 80;
-        self.preview.volume_live.snap(0.8);
-        self.preview.is_muted = false;
+        self.preview.volume = self.settings.playback_volume.clamp(0, 100);
+        self.preview.volume_live.snap(self.preview.volume as f32 / 100.0);
+        self.preview.is_muted = self.settings.playback_muted;
 
         if item.record.kind == MediaKind::Image {
             if item.is_missing {
@@ -709,7 +709,7 @@ impl AppState {
     /// Update volume while dragging the volume slider.
     pub fn preview_drag_set_volume(&mut self, fraction: f32) {
         let volume = (fraction.clamp(0.0, 1.0) * 100.0).round() as i32;
-        self.preview_set_volume(volume);
+        self.preview_apply_volume(volume);
     }
 
     pub fn preview_restore_volume(&mut self, volume: i32, muted: bool) {
@@ -720,6 +720,17 @@ impl AppState {
         if let Some(player) = &self.preview.player {
             let _ = player.set_volume(volume);
             let _ = player.set_mute(muted);
+        }
+    }
+
+    /// Persist the current preview volume/mute into settings.
+    pub fn preview_commit_volume(&mut self) {
+        let changed = self.settings.playback_volume != self.preview.volume
+            || self.settings.playback_muted != self.preview.is_muted;
+        if changed {
+            self.settings.playback_volume = self.preview.volume;
+            self.settings.playback_muted = self.preview.is_muted;
+            self.persist_settings();
         }
     }
 
@@ -747,7 +758,7 @@ impl AppState {
         self.preview_set_speed(playback_rates::SUPPORTED[next]);
     }
 
-    pub fn preview_set_volume(&mut self, volume: i32) {
+    fn preview_apply_volume(&mut self, volume: i32) {
         let volume = volume.clamp(0, 100);
         let previous = self.preview.volume;
         self.preview.volume = volume;
@@ -763,6 +774,11 @@ impl AppState {
         }
     }
 
+    pub fn preview_set_volume(&mut self, volume: i32) {
+        self.preview_apply_volume(volume);
+        self.preview_commit_volume();
+    }
+
     pub fn preview_adjust_volume(&mut self, delta: i32) {
         self.preview_set_volume(self.preview.volume + delta);
     }
@@ -772,6 +788,7 @@ impl AppState {
         if let Some(player) = &self.preview.player {
             let _ = player.set_mute(self.preview.is_muted);
         }
+        self.preview_commit_volume();
     }
 
     // ── Animated images ─────────────────────────────────────────────────────
