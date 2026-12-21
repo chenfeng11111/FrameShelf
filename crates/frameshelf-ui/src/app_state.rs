@@ -1240,8 +1240,17 @@ impl AppState {
 
     /// Run a closure on the shared Rune task pool.
     pub fn spawn_task(&self, name: impl Into<String>, work: impl FnOnce() + Send + 'static) {
-        let name = name.into();
-        let _ = rune::task::spawn(name, work);
+        let _ = self.try_spawn_task(name, work);
+    }
+
+    /// Like [`Self::spawn_task`], but reports when no task thread could be
+    /// created so callers can roll back bookkeeping tied to the task.
+    pub fn try_spawn_task(
+        &self,
+        name: impl Into<String>,
+        work: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<()> {
+        rune::task::spawn(name.into(), work)
     }
 
     /// Install the Rune wake callback used by [`UiPoster`] (called from `AppSpec::setup`).

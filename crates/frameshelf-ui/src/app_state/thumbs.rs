@@ -67,30 +67,38 @@ impl AppState {
         let library = services.library.clone();
         for record in records {
             let id = record.id;
-            let token = match sink {
-                ThumbSink::Browse => self.thumbs.issue(id),
+            let issued = match sink {
+                ThumbSink::Browse => self.thumbs.issue_cancellable(id),
                 ThumbSink::Duplicate { generation } => {
                     if self.duplicate_thumb_generation != generation {
                         continue;
                     }
                     self.duplicate
                         .as_mut()
-                        .and_then(|duplicate| duplicate.thumbs.issue(id))
+                        .and_then(|duplicate| duplicate.thumbs.issue_cancellable(id))
                 }
             };
-            if let Some(token) = token {
+            if let Some((token, cancel)) = issued {
                 let thumbs = thumbs.clone();
                 let loader = loader.clone();
                 let library = library.clone();
                 let tx = self.mailbox_tx.clone();
                 let name = format!("frameshelf-thumb-{id}");
                 let work = move || {
-                    let cancel = CancelToken::new();
+                    if cancel.is_cancelled() {
+                        return;
+                    }
                     let path = thumbs.thumbnail_path(&library, &record, &cancel);
+                    if cancel.is_cancelled() {
+                        return;
+                    }
                     let bitmap = match (path, loader) {
                         (Some(path), Some(loader)) => loader.load_thumbnail(&path),
                         _ => None,
                     };
+                    if cancel.is_cancelled() {
+                        return;
+                    }
                     let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                         let result = ThumbResult {
                             media_id: id,
@@ -112,7 +120,18 @@ impl AppState {
                         }
                     })));
                 };
-                self.spawn_task(name, work);
+                if self.try_spawn_task(name, work).is_err() {
+                    match sink {
+                        ThumbSink::Browse => self.thumbs.release_pending(id, token),
+                        ThumbSink::Duplicate { generation } => {
+                            if self.duplicate_thumb_generation == generation
+                                && let Some(duplicate) = self.duplicate.as_mut()
+                            {
+                                duplicate.thumbs.release_pending(id, token);
+                            }
+                        }
+                    }
+                }
             }
         }
     }

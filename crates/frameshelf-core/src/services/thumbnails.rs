@@ -524,50 +524,64 @@ impl ThumbnailService {
         let key = build_key(library, record);
 
         // 同一条记录可能被同时请求多次；实际工作只执行一次。
-        let (entry, is_leader) = {
-            let mut in_flight = lock(&self.in_flight);
-            match in_flight.get(&key) {
-                Some(existing) => (Arc::clone(existing), false),
-                None => {
-                    let entry = Arc::new(InFlight::new());
-                    in_flight.insert(key.clone(), Arc::clone(&entry));
-                    (entry, true)
+        loop {
+            let (entry, is_leader) = {
+                let mut in_flight = lock(&self.in_flight);
+                match in_flight.get(&key) {
+                    Some(existing) => (Arc::clone(existing), false),
+                    None => {
+                        let entry = Arc::new(InFlight::new());
+                        in_flight.insert(key.clone(), Arc::clone(&entry));
+                        (entry, true)
+                    }
+                }
+            };
+
+            if !is_leader {
+                match wait_for_in_flight(&entry, cancel) {
+                    Ok(path) => return Ok(path),
+                    Err(Error::Cancelled) => {
+                        // The shared leader was cancelled (for example because its
+                        // card scrolled away) while this caller is still active.
+                        // Propagate only our own cancellation; otherwise retry and
+                        // become the new leader instead of surfacing a bogus
+                        // "thumbnail unavailable" result.
+                        cancel.check()?;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
                 }
             }
-        };
 
-        if !is_leader {
-            return wait_for_in_flight(&entry, cancel);
-        }
+            let result = self.generate_core(library, record, &media_path, cancel);
+            let outcome = match &result {
+                Ok(path) => InFlightState::Done(path.clone()),
+                Err(Error::Cancelled) => InFlightState::Cancelled,
+                Err(_) => InFlightState::Done(None),
+            };
 
-        let result = self.generate_core(library, record, &media_path, cancel);
-        let outcome = match &result {
-            Ok(path) => InFlightState::Done(path.clone()),
-            Err(Error::Cancelled) => InFlightState::Cancelled,
-            Err(_) => InFlightState::Done(None),
-        };
-
-        // 共享任务一完成就会移除该条目，因此提前放弃的调用方不会让下一个调用方再跑一遍。
-        {
-            let mut in_flight = lock(&self.in_flight);
-            if in_flight
-                .get(&key)
-                .is_some_and(|current| Arc::ptr_eq(current, &entry))
+            // 共享任务一完成就会移除该条目，因此提前放弃的调用方不会让下一个调用方再跑一遍。
             {
-                in_flight.remove(&key);
+                let mut in_flight = lock(&self.in_flight);
+                if in_flight
+                    .get(&key)
+                    .is_some_and(|current| Arc::ptr_eq(current, &entry))
+                {
+                    in_flight.remove(&key);
+                }
             }
-        }
 
-        {
-            let mut state = lock(&entry.state);
-            *state = outcome;
-            entry.changed.notify_all();
-        }
+            {
+                let mut state = lock(&entry.state);
+                *state = outcome;
+                entry.changed.notify_all();
+            }
 
-        match result {
-            Ok(path) => Ok(path),
-            Err(Error::Cancelled) => Err(Error::Cancelled),
-            Err(_) => Ok(None),
+            return match result {
+                Ok(path) => Ok(path),
+                Err(Error::Cancelled) => Err(Error::Cancelled),
+                Err(_) => Ok(None),
+            };
         }
     }
 
@@ -1871,6 +1885,59 @@ mod tests {
         for result in results {
             assert_eq!(expected, result.unwrap());
         }
+        assert_no_temporary_files(&library.thumbnail_directory());
+    }
+
+    #[test]
+    fn waiting_request_retries_when_the_shared_leader_is_cancelled() {
+        let workspace = tempdir().unwrap();
+        let library = library_in(&workspace);
+        let record = create_record(25, "a.jpg", MediaKind::Image);
+        create_media_file(&library, &record);
+
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        let started_tx = Mutex::new(Some(started_tx));
+        let probe_calls = Arc::new(AtomicUsize::new(0));
+        let probe_calls_for_probe = Arc::clone(&probe_calls);
+        let probe: Probe = Arc::new(move |_request: &ThumbnailRequest| {
+            if probe_calls_for_probe.fetch_add(1, Ordering::SeqCst) == 0 {
+                started_tx
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .unwrap()
+                    .send(())
+                    .unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+        });
+        let generator = Arc::new(FakeGenerator::new("shell").with_probe(probe));
+        let service = service_with(vec![Arc::clone(&generator)], &playback(), 0);
+
+        let leader_cancel = CancelToken::new();
+        let waiter_cancel = CancelToken::new();
+
+        thread::scope(|scope| {
+            let leader =
+                scope.spawn(|| service.get_thumbnail(&library, &record, &leader_cancel));
+            started_rx.recv().unwrap();
+
+            let waiter = scope.spawn(|| service.get_thumbnail(&library, &record, &waiter_cancel));
+            // Let the waiter observe the in-flight leader and block on it.
+            thread::sleep(Duration::from_millis(100));
+
+            leader_cancel.cancel();
+            release_tx.send(()).unwrap();
+
+            assert!(matches!(leader.join().unwrap(), Err(Error::Cancelled)));
+            let result = waiter.join().unwrap();
+            assert_eq!(Some(thumbnail_path(&library, &record)), result.unwrap());
+        });
+
+        assert_eq!(2, generator.calls());
+        assert!(thumbnail_path(&library, &record).is_file());
         assert_no_temporary_files(&library.thumbnail_directory());
     }
 
