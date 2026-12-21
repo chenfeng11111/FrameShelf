@@ -198,7 +198,7 @@ fn build_folder_tree(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
         );
     }
 
-    panel.child(
+    panel.child(components::with_scrollbar(
         col()
             .key("folder-tree-scroll")
             .w_full()
@@ -208,7 +208,8 @@ fn build_folder_tree(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                 stick_bottom: false,
             })
             .child(list),
-    )
+        dark,
+    ))
 }
 
 trait PaneSizeExt {
@@ -694,7 +695,7 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
         }
     }
 
-    panel.child(
+    panel.child(components::with_scrollbar(
         col()
             .key("tag-manager-scroll")
             .w_full()
@@ -704,7 +705,8 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                 stick_bottom: false,
             })
             .child(content),
-    )
+        dark,
+    ))
 }
 
 fn open_tag_context_menu(

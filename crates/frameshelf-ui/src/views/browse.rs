@@ -616,7 +616,7 @@ pub fn build_tag_filter_popup(
         .border(1.0, t.card_border)
         .shadow(8.0, 24.0, t.shadow)
         .child(components::section_heading("选择标签", t))
-        .child(
+        .child(components::with_scrollbar(
             col()
                 .key("tag-filter-scroll")
                 .w_full()
@@ -625,7 +625,8 @@ pub fn build_tag_filter_popup(
                     stick_bottom: false,
                 })
                 .child(list),
-        )
+            dark,
+        ))
         .child(components::divider(t))
         .child(
             row()
@@ -735,45 +736,48 @@ fn build_grid(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         });
 
     let scroll_probe = Rc::clone(&s.scroll_probe);
-    col()
-        .key("browse-grid-scroll")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        // 排序/重排后保持滚动条位置不变：禁用虚拟列表的行锚定，
-        // 避免随重排前可见/选中项的新位置自动跳动。
-        .no_scroll_anchor()
-        .on_scroll_offset(move |pos: ScrollPos| {
-            scroll_probe.y.set(pos.offset[1] as f64);
-            scroll_probe.max_y.set(pos.max[1] as f64);
-            scroll_probe.viewport_h.set(pos.viewport[1]);
-        })
-        .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
-            if ev.mods.ctrl || ev.mods.cmd {
-                let current = s.browse.items_per_row as i32;
-                // Wheel down (negative dy) shows more cards per row; wheel up fewer.
-                let next = if ev.dy < 0.0 {
-                    current + 1
-                } else if ev.dy > 0.0 {
-                    current - 1
+    components::with_scrollbar(
+        col()
+            .key("browse-grid-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            // 排序/重排后保持滚动条位置不变：禁用虚拟列表的行锚定，
+            // 避免随重排前可见/选中项的新位置自动跳动。
+            .no_scroll_anchor()
+            .on_scroll_offset(move |pos: ScrollPos| {
+                scroll_probe.y.set(pos.offset[1] as f64);
+                scroll_probe.max_y.set(pos.max[1] as f64);
+                scroll_probe.viewport_h.set(pos.viewport[1]);
+            })
+            .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
+                if ev.mods.ctrl || ev.mods.cmd {
+                    let current = s.browse.items_per_row as i32;
+                    // Wheel down (negative dy) shows more cards per row; wheel up fewer.
+                    let next = if ev.dy < 0.0 {
+                        current + 1
+                    } else if ev.dy > 0.0 {
+                        current - 1
+                    } else {
+                        current
+                    };
+                    let next = next.clamp(
+                        layout::MIN_ITEMS_PER_ROW as i32,
+                        layout::MAX_ITEMS_PER_ROW as i32,
+                    ) as usize;
+                    s.set_items_per_row_anchored(next, tx);
+                    true
                 } else {
-                    current
-                };
-                let next = next.clamp(
-                    layout::MIN_ITEMS_PER_ROW as i32,
-                    layout::MAX_ITEMS_PER_ROW as i32,
-                ) as usize;
-                s.set_items_per_row_anchored(next, tx);
-                true
-            } else {
-                s.browse_wheel_scroll(&ev, tx);
-                true
-            }
-        })
-        .child(row_list)
+                    s.browse_wheel_scroll(&ev, tx);
+                    true
+                }
+            })
+            .child(row_list),
+        dark,
+    )
 }
 
 fn build_card(

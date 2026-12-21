@@ -622,7 +622,7 @@ fn build_import(
         .fill(t.bg)
         .border(1.0, t.card_border)
         .child(components::section_heading("导入来源", t))
-        .child(
+        .child(components::with_scrollbar(
             col()
                 .key("import-source-list-scroll")
                 .w_full()
@@ -632,7 +632,8 @@ fn build_import(
                     stick_bottom: false,
                 })
                 .child(sources),
-        )
+            dark,
+        ))
         .child(
             row()
                 .w_full()
@@ -899,7 +900,7 @@ fn build_import(
         );
     }
     if state.has_errors && !state.errors.is_empty() {
-        progress_panel = progress_panel.child(
+        progress_panel = progress_panel.child(components::with_scrollbar(
             col()
                 .key("import-errors-scroll")
                 .w_full()
@@ -914,7 +915,8 @@ fn build_import(
                         .color(theme::danger(dark))
                         .wrap(),
                 ),
-        );
+            dark,
+        ));
     }
 
     let body = col()
@@ -1084,7 +1086,7 @@ fn build_move_to(
                 .color(crate::theme::muted(dark))
                 .wrap(),
         )
-        .child(
+        .child(components::with_scrollbar(
             col()
                 .key("move-to-tree-scroll")
                 .w_full()
@@ -1098,7 +1100,8 @@ fn build_move_to(
                     stick_bottom: false,
                 })
                 .child(list),
-        );
+            dark,
+        ));
     if let Some(error) = &state.error_text {
         body = body.child(
             text(error.clone())
@@ -1416,7 +1419,7 @@ fn build_tag_picker(
                 .radius(radius::MD)
                 .fill(t.bg)
                 .border(1.0, t.card_border)
-                .child(
+                .child(components::with_scrollbar(
                     col()
                         .key("tag-picker-scroll")
                         .w_full()
@@ -1426,7 +1429,8 @@ fn build_tag_picker(
                             stick_bottom: false,
                         })
                         .child(list),
-                ),
+                    dark,
+                )),
         )
         .child(
             text(if count == 0 {
@@ -1685,7 +1689,7 @@ fn update_info_block(info: &UpdateInfoState, t: Theme, dark: bool) -> El {
     }
     let notes = info.notes.trim();
     if !notes.is_empty() {
-        block = block.child(
+        block = block.child(components::with_scrollbar(
             col()
                 .key("update-notes-scroll")
                 .w_full()
@@ -1704,7 +1708,8 @@ fn update_info_block(info: &UpdateInfoState, t: Theme, dark: bool) -> El {
                         .color(t.text)
                         .wrap(),
                 ),
-        );
+            dark,
+        ));
     }
     block
 }

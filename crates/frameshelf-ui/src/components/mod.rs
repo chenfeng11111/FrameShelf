@@ -341,3 +341,16 @@ pub fn panel(key: &'static str, label: &str, t: Theme) -> El {
         .border(1.0, t.card_border)
         .radius(RADIUS_SURFACE)
 }
+
+/// 为滚动视口附加常显垂直滚动条：内容可滚动时始终显示，内容未溢出时自动隐藏。
+pub fn with_scrollbar(viewport: El, dark: bool) -> El {
+    use rune_kit_core::{ScrollBar as _, ScrollBarStyle};
+    use rune::tok;
+
+    let t = tok::theme(dark);
+    let style = ScrollBarStyle::native(t.text_secondary.alpha(0.35), t.text_secondary.alpha(0.65))
+        .inside()
+        .always_visible()
+        .thumb_press(t.text_secondary.alpha(0.8));
+    viewport.scroll_bar_styled(style)
+}

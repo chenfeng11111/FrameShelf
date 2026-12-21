@@ -749,7 +749,7 @@ fn build_marker_strip(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
             );
         blocks = blocks.child(chip);
     }
-    strip = strip.child(
+    strip = strip.child(components::with_scrollbar(
         col()
             .key("marker-list-scroll")
             .w_full()
@@ -758,7 +758,8 @@ fn build_marker_strip(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 stick_bottom: false,
             })
             .child(blocks),
-    );
+        dark,
+    ));
     strip
 }
 
@@ -1200,7 +1201,7 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
         }
     }
 
-    panel.child(summary_el).child(
+    panel.child(summary_el).child(components::with_scrollbar(
         col()
             .key("detail-scroll")
             .w_full()
@@ -1210,7 +1211,8 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
                 stick_bottom: false,
             })
             .child(content.mt(6.0)),
-    )
+        dark,
+    ))
 }
 
 fn short_timestamp(value: &str) -> String {
