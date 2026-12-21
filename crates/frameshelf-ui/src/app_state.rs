@@ -10,8 +10,8 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SendError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use frameshelf_core::cancel::CancelToken;
@@ -43,6 +43,32 @@ pub type UiAction = Box<dyn FnOnce(&mut AppState) + Send>;
 
 pub enum UiMessage {
     Apply(UiAction),
+}
+
+/// Producer half of the UI mailbox. Sending a message also wakes the Rune
+/// event loop, so background progress updates are applied and repainted right
+/// away instead of waiting for the next input event or timer.
+#[derive(Clone)]
+pub struct UiPoster {
+    tx: Sender<UiMessage>,
+    wake: Arc<Mutex<Option<rune::Waker>>>,
+}
+
+impl UiPoster {
+    pub fn send(&self, message: UiMessage) -> Result<(), SendError<UiMessage>> {
+        let result = self.tx.send(message);
+        if result.is_ok() {
+            let wake = self
+                .wake
+                .lock()
+                .ok()
+                .and_then(|guard| guard.clone());
+            if let Some(wake) = wake {
+                wake();
+            }
+        }
+        result
+    }
 }
 
 pub const SEARCH_DEBOUNCE: f64 = 0.3;
@@ -1050,7 +1076,8 @@ pub struct AppState {
     /// from a closed/rescanned window are ignored.
     pub duplicate_thumb_generation: u64,
     pub thumbs: ThumbStore,
-    pub mailbox_tx: Sender<UiMessage>,
+    pub mailbox_tx: UiPoster,
+    pub mailbox_wake: Arc<Mutex<Option<rune::Waker>>>,
     pub mailbox_rx: Receiver<UiMessage>,
     pub pending_actions: Vec<UiAction>,
     pub last_action: String,
@@ -1067,7 +1094,12 @@ pub struct DuplicateCounters {
 
 impl AppState {
     pub fn new(settings: AppSettings, app_services: AppServices) -> Self {
-        let (mailbox_tx, mailbox_rx) = channel();
+        let (mailbox_sender, mailbox_rx) = channel();
+        let mailbox_wake = Arc::new(Mutex::new(None));
+        let mailbox_tx = UiPoster {
+            tx: mailbox_sender,
+            wake: Arc::clone(&mailbox_wake),
+        };
         let left =
             layout::normalize_columns(settings.left_column_ratio, settings.right_column_ratio);
         let items_per_row = layout::clamp_items_per_row(settings.items_per_row as usize);
@@ -1106,6 +1138,7 @@ impl AppState {
             duplicate_thumb_generation: 0,
             thumbs: ThumbStore::default(),
             mailbox_tx,
+            mailbox_wake,
             mailbox_rx,
             pending_actions: Vec::new(),
             last_action: "就绪".to_string(),
@@ -1211,8 +1244,15 @@ impl AppState {
         let _ = rune::task::spawn(name, work);
     }
 
+    /// Install the Rune wake callback used by [`UiPoster`] (called from `AppSpec::setup`).
+    pub fn set_waker(&mut self, waker: rune::Waker) {
+        if let Ok(mut guard) = self.mailbox_wake.lock() {
+            *guard = Some(waker);
+        }
+    }
+
     /// Queue a UI-thread state update. Safe to call from background threads.
-    pub fn make_poster(&self) -> Sender<UiMessage> {
+    pub fn make_poster(&self) -> UiPoster {
         self.mailbox_tx.clone()
     }
 
@@ -1224,7 +1264,7 @@ impl AppState {
     pub fn spawn_post(
         &self,
         name: impl Into<String>,
-        work: impl FnOnce(Sender<UiMessage>) + Send + 'static,
+        work: impl FnOnce(UiPoster) + Send + 'static,
     ) {
         let tx = self.mailbox_tx.clone();
         self.spawn_task(name, move || work(tx));

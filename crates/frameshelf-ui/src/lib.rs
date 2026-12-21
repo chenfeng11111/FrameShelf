@@ -10,6 +10,11 @@ pub mod theme;
 pub mod thumbs;
 pub mod views;
 
+/// Setup hook: capture Rune's waker so background mailbox posts wake the UI.
+fn app_setup(s: &mut app_state::AppState, waker: rune::Waker) {
+    s.set_waker(waker);
+}
+
 /// Build an `AppSpec` with the UI poll hook installed.
 pub fn app_spec(
     title: &'static str,
@@ -19,6 +24,7 @@ pub fn app_spec(
 ) -> rune::AppSpec<app_state::AppState> {
     rune::AppSpec::<app_state::AppState> {
         min_size,
+        setup: Some(app_setup),
         poll: Some(poll_app),
         on_key: Some(shortcuts::app_on_key),
         ..rune::AppSpec::new(title, size, init, views::main_window)

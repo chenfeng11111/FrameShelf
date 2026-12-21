@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use crate::services::{UpdateCheck, UpdatePhase, UpdateProgress};
 
-use super::{AppState, DialogState, UiMessage};
+use super::{AppState, DialogState, UiMessage, UiPoster};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateInfoState {
@@ -125,7 +125,7 @@ impl ProgressTracker {
 }
 
 fn send_apply(
-    tx: &std::sync::mpsc::Sender<UiMessage>,
+    tx: &UiPoster,
     action: impl FnOnce(&mut AppState) + Send + 'static,
 ) {
     let _ = tx.send(UiMessage::Apply(Box::new(action)));
