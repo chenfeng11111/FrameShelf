@@ -743,6 +743,9 @@ fn build_grid(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        // 排序/重排后保持滚动条位置不变：禁用虚拟列表的行锚定，
+        // 避免随重排前可见/选中项的新位置自动跳动。
+        .no_scroll_anchor()
         .on_scroll_offset(move |pos: ScrollPos| {
             scroll_probe.y.set(pos.offset[1] as f64);
             scroll_probe.max_y.set(pos.max[1] as f64);

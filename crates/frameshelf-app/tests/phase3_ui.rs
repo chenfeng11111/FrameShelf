@@ -1731,3 +1731,88 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
         "two columns must still span the grid width"
     );
 }
+
+#[test]
+fn reordering_grid_keeps_scroll_offset() {
+    let mut fx = Fixture::new("排序保持滚动");
+    for index in 0..60 {
+        let size = if index % 2 == 0 {
+            vec![b'x'; 1]
+        } else {
+            vec![b'x'; (60 - index) as usize]
+        };
+        fx.add_file(&format!("img{index:02}.jpg"), MediaKind::Image, &size);
+    }
+    let mut rt = runtime_with(fx.state());
+    rt.frame(DT);
+    assert!(
+        rt.state.scroll_probe.max_y.get() > 0.0,
+        "grid must be scrollable with 60 items"
+    );
+
+    let (x, y) = rt.find("browse-grid-scroll").expect("grid viewport");
+    rt.wheel_event(
+        rune::WheelEvent::new(0.0, -120.0)
+            .at(x, y)
+            .phase(rune::GesturePhase::Moved)
+            .notch(true)
+            .ticks(Some(-4.0)),
+    );
+    rt.frame(DT);
+    rt.frame(DT);
+    let before_y = rt.state.scroll_probe.y.get();
+    assert!(before_y > 0.0, "grid should have scrolled down");
+
+    // Select the first visible card (the runtime's implicit scroll anchor before sorting).
+    let first_visible_index = 4 * rt.state.grid_columns();
+    let selected_id = rt.state.browse.items[first_visible_index].record.id;
+    let before_order: Vec<i64> = rt
+        .state
+        .browse
+        .items
+        .iter()
+        .map(|item| item.record.id)
+        .collect();
+    rt.update(|s, _tx| s.select_single(selected_id));
+    rt.frame(DT);
+
+    rt.update(|s, _tx| s.set_sort(frameshelf_core::models::MediaSortField::Size, true));
+    wait_until(&mut rt, "sort size descending", |s| {
+        s.browse.sort_field == frameshelf_core::models::MediaSortField::Size
+            && s.browse.sort_descending
+            && !s.browse.is_loading
+    });
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    let after_order: Vec<i64> = rt
+        .state
+        .browse
+        .items
+        .iter()
+        .map(|item| item.record.id)
+        .collect();
+    assert_ne!(
+        before_order, after_order,
+        "sorting should reorder the grid items"
+    );
+    assert_eq!(rt.state.browse.selection.primary, Some(selected_id));
+    let after_y = rt.state.scroll_probe.y.get();
+    assert!(
+        (after_y - before_y).abs() <= 1.0,
+        "reordering must keep the scrollbar position: {before_y} -> {after_y}"
+    );
+
+    rt.update(|s, _tx| s.set_sort_descending(false));
+    wait_until(&mut rt, "sort size ascending", |s| {
+        !s.browse.sort_descending && !s.browse.is_loading
+    });
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    let final_y = rt.state.scroll_probe.y.get();
+    assert!(
+        (final_y - before_y).abs() <= 1.0,
+        "reversing sort must keep the scrollbar position: {before_y} -> {final_y}"
+    );
+}
