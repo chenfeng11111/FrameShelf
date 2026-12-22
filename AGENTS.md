@@ -1,5 +1,15 @@
 # Agent 约定
 
+## Worktree 测试
+
+在 git worktree 中执行 `cargo test` 前先启用共享构建缓存：
+
+```powershell
+. .\scripts\worktree-env.ps1 -WriteCargoConfig
+```
+
+脚本会把 `CARGO_TARGET_DIR` 指向主工作树的 `target/`，并在当前 worktree 生成本地 `.cargo/config.toml`（已被 gitignore），避免每个 worktree 从头编译全部依赖。只设置当前会话时可省略 `-WriteCargoConfig`。
+
 ## 版本号与发版
 
 FrameShelf 版本号格式为 `major.minor.patch`（大版本-小版本-修复版本）：

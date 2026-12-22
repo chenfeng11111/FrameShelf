@@ -29,3 +29,11 @@ rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "60cc4d617329
 [workspace.lints.cargo]
 # 脚手架阶段各 crate 依赖已按目标架构接好，待实现代码逐步使用。
 unused_dependencies = "allow"
+
+# Windows 上完整调试信息会让每个测试二进制生成数百 MB 的 PDB，链接和写盘都很慢；
+# 保留行号满足 backtrace 即可，第三方依赖不再生成调试信息。测试（test profile）继承 dev。
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
