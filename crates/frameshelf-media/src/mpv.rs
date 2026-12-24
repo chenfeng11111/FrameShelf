@@ -35,6 +35,7 @@ const MPV_EVENT_START_FILE: c_int = 6;
 const MPV_EVENT_END_FILE: c_int = 7;
 const MPV_EVENT_FILE_LOADED: c_int = 8;
 const MPV_EVENT_PROPERTY_CHANGE: c_int = 22;
+const MPV_EVENT_QUEUE_OVERFLOW: c_int = 24;
 
 /// `MPV_END_FILE_REASON_EOF` / `STOP` / `ERROR` from client.h.
 pub const END_FILE_REASON_EOF: c_int = 0;
@@ -79,6 +80,15 @@ struct MpvEventEndFile {
     playlist_insert_num_entries: c_int,
 }
 
+/// `struct mpv_event_log_message` (client.h).
+#[repr(C)]
+struct MpvEventLogMessage {
+    prefix: *const c_char,
+    level: c_int,
+    text: *const c_char,
+    log_level: c_int,
+}
+
 type ClientApiVersionFn = unsafe extern "C" fn() -> c_ulong;
 type ErrorStringFn = unsafe extern "C" fn(c_int) -> *const c_char;
 type CreateFn = unsafe extern "C" fn() -> MpvHandle;
@@ -89,6 +99,7 @@ type SetOptionStringFn = unsafe extern "C" fn(MpvHandle, *const c_char, *const c
 type SetPropertyFn = unsafe extern "C" fn(MpvHandle, *const c_char, c_int, *mut c_void) -> c_int;
 
 type GetPropertyStringFn = unsafe extern "C" fn(MpvHandle, *const c_char) -> *mut c_char;
+type GetPropertyFn = unsafe extern "C" fn(MpvHandle, *const c_char, c_int, *mut c_void) -> c_int;
 type CommandFn = unsafe extern "C" fn(MpvHandle, *const *const c_char) -> c_int;
 type RequestLogMessagesFn = unsafe extern "C" fn(MpvHandle, *const c_char) -> c_int;
 type ObservePropertyFn = unsafe extern "C" fn(MpvHandle, u64, *const c_char, c_int) -> c_int;
@@ -111,6 +122,7 @@ pub struct MpvApi {
     set_option_string: SetOptionStringFn,
     set_property: SetPropertyFn,
     get_property_string: GetPropertyStringFn,
+    get_property: GetPropertyFn,
     command: CommandFn,
     request_log_messages: RequestLogMessagesFn,
     observe_property: ObservePropertyFn,
@@ -150,6 +162,7 @@ impl MpvApi {
         let set_property = load_sym!(library, "mpv_set_property", SetPropertyFn);
         let get_property_string =
             load_sym!(library, "mpv_get_property_string", GetPropertyStringFn);
+        let get_property = load_sym!(library, "mpv_get_property", GetPropertyFn);
         let command = load_sym!(library, "mpv_command", CommandFn);
         let request_log_messages =
             load_sym!(library, "mpv_request_log_messages", RequestLogMessagesFn);
@@ -173,6 +186,7 @@ impl MpvApi {
             set_option_string,
             set_property,
             get_property_string,
+            get_property,
             command,
             request_log_messages,
             observe_property,
@@ -306,13 +320,22 @@ pub struct PlayerState {
     pub paused_for_cache: Option<bool>,
     pub loaded: bool,
     pub error: Option<String>,
+    /// Serial of the most recent [`MpvPlayer::loadfile`]. File events belonging
+    /// to an older serial are stale and never reach the UI.
+    pub load_serial: u64,
 }
 
 /// Asynchronous player events drained by the UI poll loop.
+///
+/// File events carry the [`PlayerState::load_serial`] they belong to; events of
+/// a superseded load are filtered out by [`MpvPlayer::take_events`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEvent {
-    FileLoaded,
+    FileLoaded {
+        serial: u64,
+    },
     EndFile {
+        serial: u64,
         reason: c_int,
         eof: bool,
         error: Option<String>,
@@ -320,21 +343,59 @@ pub enum PlayerEvent {
     Shutdown,
 }
 
+impl PlayerEvent {
+    fn serial(&self) -> Option<u64> {
+        match self {
+            PlayerEvent::FileLoaded { serial } | PlayerEvent::EndFile { serial, .. } => {
+                Some(*serial)
+            }
+            PlayerEvent::Shutdown => None,
+        }
+    }
+}
+
+/// Mutable state guarded by one mutex so that “which serial is current” and
+/// “apply an event to the snapshot” are decided atomically.
+struct State {
+    snapshot: PlayerState,
+    /// Serial of the file whose `START_FILE` was seen last. `END_FILE` and
+    /// `FILE_LOADED` belong to it.
+    playing_serial: u64,
+}
+
+/// Diagnostics kept for troubleshooting: observe failures, mpv error-level log
+/// messages and queue overflows. Bounded so a chatty core cannot grow it.
+const MAX_DIAGNOSTICS: usize = 64;
+
 struct Shared {
-    state: Mutex<PlayerState>,
+    state: Mutex<State>,
     events: Mutex<VecDeque<PlayerEvent>>,
+    diagnostics: Mutex<VecDeque<String>>,
 }
 
 impl Shared {
-    fn with_state(&self, f: impl FnOnce(&mut PlayerState)) {
-        if let Ok(mut state) = self.state.lock() {
-            f(&mut state);
-        }
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut self.lock_state())
     }
 
     fn push_event(&self, event: PlayerEvent) {
         if let Ok(mut events) = self.events.lock() {
             events.push_back(event);
+        }
+    }
+
+    fn push_diagnostic(&self, message: String) {
+        if let Ok(mut diagnostics) = self.diagnostics.lock() {
+            if diagnostics.len() >= MAX_DIAGNOSTICS {
+                diagnostics.pop_front();
+            }
+            diagnostics.push_back(message);
         }
     }
 }
@@ -344,6 +405,9 @@ pub struct MpvPlayer {
     api: Arc<MpvApi>,
     handle: Mutex<Option<MpvHandle>>,
     event_thread: Mutex<Option<JoinHandle<()>>>,
+    /// Serializes [`MpvPlayer::destroy`]: a second caller waits until the first
+    /// one has finished tearing the core down.
+    destroying: Mutex<()>,
     stop: Arc<AtomicBool>,
     shared: Arc<Shared>,
 }
@@ -430,6 +494,15 @@ impl MpvPlayer {
         let _ = set_property_double(api.as_ref(), handle, "speed", 1.0);
         let _ = set_property_flag(api.as_ref(), handle, "mute", false);
 
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                snapshot: PlayerState::default(),
+                playing_serial: 0,
+            }),
+            events: Mutex::new(VecDeque::new()),
+            diagnostics: Mutex::new(VecDeque::new()),
+        });
+
         for (id, name, format) in [
             (PROP_TIME_POS, "time-pos", MPV_FORMAT_DOUBLE),
             (PROP_DURATION, "duration", MPV_FORMAT_DOUBLE),
@@ -443,14 +516,14 @@ impl MpvPlayer {
             let cname = CString::new(name).unwrap();
             let rc = unsafe { (api.observe_property)(handle, id, cname.as_ptr(), format) };
             if rc < 0 {
-                let _ = rc;
+                // 观察失败会让对应状态永远不更新：记录下来，而不是静默丢弃返回值。
+                shared.push_diagnostic(format!(
+                    "mpv_observe_property {name} failed: {}",
+                    api.error_string(rc)
+                ));
             }
         }
 
-        let shared = Arc::new(Shared {
-            state: Mutex::new(PlayerState::default()),
-            events: Mutex::new(VecDeque::new()),
-        });
         let stop = Arc::new(AtomicBool::new(false));
         let thread_shared = Arc::clone(&shared);
         let thread_stop = Arc::clone(&stop);
@@ -476,24 +549,33 @@ impl MpvPlayer {
             api,
             handle: Mutex::new(Some(handle)),
             event_thread: Mutex::new(Some(event_thread)),
+            destroying: Mutex::new(()),
             stop,
             shared,
         })
     }
 
     pub fn snapshot(&self) -> PlayerState {
-        self.shared
-            .state
-            .lock()
-            .map(|state| state.clone())
-            .unwrap_or_default()
+        self.shared.lock_state().snapshot.clone()
     }
 
+    /// Drain the queued events, dropping file events that belong to a load
+    /// superseded by a newer [`MpvPlayer::loadfile`].
+    ///
+    /// The previous file's `END_FILE` always arrives *after* `loadfile` reset
+    /// the state (the UI calls `stop()` then `load()`); without this filter the
+    /// UI would release the new file's playback lease or report a bogus error.
     pub fn take_events(&self) -> Vec<PlayerEvent> {
+        drain_current_events(&self.shared)
+    }
+
+    /// Diagnostics collected from mpv (observe failures, error-level log
+    /// messages, queue overflows), oldest first.
+    pub fn diagnostics(&self) -> Vec<String> {
         self.shared
-            .events
+            .diagnostics
             .lock()
-            .map(|mut events| events.drain(..).collect())
+            .map(|diagnostics| diagnostics.iter().cloned().collect())
             .unwrap_or_default()
     }
 
@@ -513,11 +595,12 @@ impl MpvPlayer {
 
     pub fn loadfile(&self, path: &str) -> Result<(), String> {
         self.shared.with_state(|state| {
-            state.error = None;
-            state.eof_reached = Some(false);
-            state.time_pos = None;
-            state.duration = None;
-            state.loaded = false;
+            state.snapshot.load_serial += 1;
+            state.snapshot.error = None;
+            state.snapshot.eof_reached = Some(false);
+            state.snapshot.time_pos = None;
+            state.snapshot.duration = None;
+            state.snapshot.loaded = false;
         });
         self.with_handle(|api, handle| command(api, handle, &["loadfile", path, "replace"]))
     }
@@ -555,6 +638,9 @@ impl MpvPlayer {
     pub fn screenshot_to_file(&self, destination: &Path) -> Result<(), String> {
         let destination_text = destination.to_string_lossy().into_owned();
         let _ = fs::remove_file(destination);
+        // The command is issued under the handle lock; the wait below runs
+        // without it so other commands and `destroy` are not blocked for
+        // seconds by a screenshot that never lands.
         self.with_handle(|api, handle| {
             command(
                 api,
@@ -596,7 +682,15 @@ impl MpvPlayer {
     }
 
     /// Stop the event thread, destroy the mpv core and release the file handle.
+    ///
+    /// Concurrent callers are serialized: the call returns only after the core
+    /// has been torn down, so the caller can safely destroy the child window
+    /// afterwards even when another thread started `destroy` first.
     pub fn destroy(&self) {
+        let _destroying = self
+            .destroying
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let handle = self.handle.lock().ok().and_then(|mut guard| guard.take());
         let Some(handle) = handle else {
             return;
@@ -612,7 +706,8 @@ impl MpvPlayer {
             let _ = join.join();
         }
         // SAFETY: the event thread has joined and no other call can obtain the
-        // handle (it was removed from the mutex above).
+        // handle (it was removed from the mutex above, and `destroying` keeps
+        // any other `destroy` call out until this one returns).
         unsafe { (self.api.terminate_destroy)(handle) };
     }
 }
@@ -621,6 +716,18 @@ impl Drop for MpvPlayer {
     fn drop(&mut self) {
         self.destroy();
     }
+}
+
+/// Drain queued events, keeping only file events of the current load serial.
+fn drain_current_events(shared: &Shared) -> Vec<PlayerEvent> {
+    let current = shared.lock_state().snapshot.load_serial;
+    let Ok(mut events) = shared.events.lock() else {
+        return Vec::new();
+    };
+    events
+        .drain(..)
+        .filter(|event| event.serial().is_none_or(|serial| serial == current))
+        .collect()
 }
 
 fn event_loop(api: Arc<MpvApi>, handle: MpvHandle, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
@@ -632,63 +739,168 @@ fn event_loop(api: Arc<MpvApi>, handle: MpvHandle, shared: Arc<Shared>, stop: Ar
         // SAFETY: the event pointer stays valid until the next wait_event call.
         let event = unsafe { &*ev_ptr };
         match event.event_id {
-            MPV_EVENT_NONE => {}
-            MPV_EVENT_PROPERTY_CHANGE => {
-                if event.data.is_null() {
-                    continue;
+            MPV_EVENT_QUEUE_OVERFLOW => {
+                // 事件被丢弃：观察到的属性可能已失同步，立即重新读取。
+                shared.push_diagnostic(
+                    "mpv event queue overflow; resyncing observed properties".to_string(),
+                );
+                resync_state(&api, handle, &shared);
+            }
+            MPV_EVENT_LOG_MESSAGE => {
+                if !event.data.is_null() {
+                    // SAFETY: data points to mpv_event_log_message for this event id.
+                    let message = unsafe { &*(event.data as *const MpvEventLogMessage) };
+                    let prefix = if message.prefix.is_null() {
+                        String::new()
+                    } else {
+                        // SAFETY: mpv log prefixes are NUL-terminated strings.
+                        unsafe { CStr::from_ptr(message.prefix) }
+                            .to_string_lossy()
+                            .into_owned()
+                    };
+                    let text = if message.text.is_null() {
+                        String::new()
+                    } else {
+                        // SAFETY: mpv log texts are NUL-terminated strings.
+                        unsafe { CStr::from_ptr(message.text) }
+                            .to_string_lossy()
+                            .into_owned()
+                    };
+                    shared.push_diagnostic(format!(
+                        "mpv[{}] {}",
+                        prefix.trim(),
+                        text.trim_end_matches('\n')
+                    ));
                 }
-                // SAFETY: data points to mpv_event_property for this event id.
-                let prop = unsafe { &*(event.data as *const MpvEventProperty) };
-                apply_property(&shared, event.reply_userdata, prop);
-            }
-            MPV_EVENT_START_FILE => {
-                shared.with_state(|state| {
-                    state.loaded = false;
-                    state.error = None;
-                    state.eof_reached = Some(false);
-                });
-            }
-            MPV_EVENT_FILE_LOADED => {
-                shared.with_state(|state| {
-                    state.loaded = true;
-                    state.error = None;
-                });
-                shared.push_event(PlayerEvent::FileLoaded);
-            }
-            MPV_EVENT_END_FILE => {
-                let (reason, error_code) = if event.data.is_null() {
-                    (-1, 0)
-                } else {
-                    // SAFETY: data points to mpv_event_end_file for this event id.
-                    let end = unsafe { &*(event.data as *const MpvEventEndFile) };
-                    (end.reason, end.error)
-                };
-                let eof = reason == END_FILE_REASON_EOF;
-                let error = if reason == END_FILE_REASON_ERROR || error_code != 0 {
-                    Some(api.error_string(error_code))
-                } else {
-                    None
-                };
-                shared.with_state(|state| {
-                    state.loaded = false;
-                    state.core_idle = Some(true);
-                    if eof {
-                        state.eof_reached = Some(true);
-                    }
-                    if let Some(error) = &error {
-                        state.error = Some(error.clone());
-                    }
-                });
-                shared.push_event(PlayerEvent::EndFile { reason, eof, error });
             }
             MPV_EVENT_SHUTDOWN => {
                 shared.push_event(PlayerEvent::Shutdown);
                 break;
             }
-            MPV_EVENT_LOG_MESSAGE => {}
-            _ => {}
+            _ => process_event(&shared, event, |code| api.error_string(code)),
         }
     }
+}
+
+/// Apply one non-diagnostic event to the shared state and event queue.
+///
+/// File events belong to the serial that was current when their `START_FILE`
+/// arrived; an event of a superseded load never touches the snapshot.
+fn process_event(shared: &Shared, event: &MpvEvent, describe_error: impl Fn(c_int) -> String) {
+    match event.event_id {
+        MPV_EVENT_NONE => {}
+        MPV_EVENT_PROPERTY_CHANGE => {
+            if event.data.is_null() {
+                return;
+            }
+            // SAFETY: data points to mpv_event_property for this event id.
+            let prop = unsafe { &*(event.data as *const MpvEventProperty) };
+            apply_property(shared, event.reply_userdata, prop);
+        }
+        MPV_EVENT_START_FILE => {
+            shared.with_state(|state| {
+                // 从此刻起，文件事件归属最近一次 loadfile。
+                state.playing_serial = state.snapshot.load_serial;
+                state.snapshot.loaded = false;
+                state.snapshot.error = None;
+                state.snapshot.eof_reached = Some(false);
+            });
+        }
+        MPV_EVENT_FILE_LOADED => {
+            let serial = shared.with_state(|state| {
+                let serial = state.playing_serial;
+                if serial == state.snapshot.load_serial {
+                    state.snapshot.loaded = true;
+                    state.snapshot.error = None;
+                }
+                serial
+            });
+            shared.push_event(PlayerEvent::FileLoaded { serial });
+        }
+        MPV_EVENT_END_FILE => {
+            let (reason, error_code) = if event.data.is_null() {
+                (-1, 0)
+            } else {
+                // SAFETY: data points to mpv_event_end_file for this event id.
+                let end = unsafe { &*(event.data as *const MpvEventEndFile) };
+                (end.reason, end.error)
+            };
+            let eof = reason == END_FILE_REASON_EOF;
+            let error = if reason == END_FILE_REASON_ERROR || error_code != 0 {
+                Some(describe_error(error_code))
+            } else {
+                None
+            };
+            let serial = shared.with_state(|state| {
+                let serial = state.playing_serial;
+                if serial == state.snapshot.load_serial {
+                    state.snapshot.loaded = false;
+                    state.snapshot.core_idle = Some(true);
+                    if eof {
+                        state.snapshot.eof_reached = Some(true);
+                    }
+                    if let Some(error) = &error {
+                        state.snapshot.error = Some(error.clone());
+                    }
+                }
+                serial
+            });
+            shared.push_event(PlayerEvent::EndFile {
+                serial,
+                reason,
+                eof,
+                error,
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Re-read the observed properties after an event queue overflow dropped
+/// property change notifications. Unreadable properties are reported as unset,
+/// which is what a `MPV_FORMAT_NONE` change event would have delivered.
+fn resync_state(api: &MpvApi, handle: MpvHandle, shared: &Shared) {
+    let mut state = shared.lock_state();
+    state.snapshot.time_pos = get_property_double(api, handle, "time-pos");
+    state.snapshot.duration = get_property_double(api, handle, "duration");
+    state.snapshot.paused = get_property_flag(api, handle, "pause");
+    state.snapshot.eof_reached = get_property_flag(api, handle, "eof-reached");
+    state.snapshot.core_idle = get_property_flag(api, handle, "core-idle");
+    state.snapshot.paused_for_cache = get_property_flag(api, handle, "paused-for-cache");
+}
+
+fn get_property_double(api: &MpvApi, handle: MpvHandle, name: &str) -> Option<f64> {
+    let Ok(cname) = CString::new(name) else {
+        return None;
+    };
+    let mut value = 0.0f64;
+    // SAFETY: `value` is a valid writable f64 and the format matches it.
+    let rc = unsafe {
+        (api.get_property)(
+            handle,
+            cname.as_ptr(),
+            MPV_FORMAT_DOUBLE,
+            (&mut value as *mut f64).cast::<c_void>(),
+        )
+    };
+    (rc >= 0).then_some(value)
+}
+
+fn get_property_flag(api: &MpvApi, handle: MpvHandle, name: &str) -> Option<bool> {
+    let Ok(cname) = CString::new(name) else {
+        return None;
+    };
+    let mut value: c_int = 0;
+    // SAFETY: `value` is a valid writable c_int and the format matches it.
+    let rc = unsafe {
+        (api.get_property)(
+            handle,
+            cname.as_ptr(),
+            MPV_FORMAT_FLAG,
+            (&mut value as *mut c_int).cast::<c_void>(),
+        )
+    };
+    (rc >= 0).then_some(value != 0)
 }
 
 fn apply_property(shared: &Shared, id: u64, prop: &MpvEventProperty) {
@@ -713,28 +925,31 @@ fn apply_property(shared: &Shared, id: u64, prop: &MpvEventProperty) {
             _ => 0,
         }
     };
-    shared.with_state(|state| match id {
-        PROP_TIME_POS => {
-            state.time_pos = property_double(prop);
+    shared.with_state(|state| {
+        let snapshot = &mut state.snapshot;
+        match id {
+            PROP_TIME_POS => {
+                snapshot.time_pos = property_double(prop);
+            }
+            PROP_DURATION => {
+                snapshot.duration = property_double(prop);
+            }
+            PROP_PAUSE => {
+                snapshot.paused = property_flag(prop);
+            }
+            PROP_EOF_REACHED => {
+                snapshot.eof_reached = property_flag(prop);
+            }
+            PROP_CORE_IDLE => {
+                snapshot.core_idle = property_flag(prop);
+            }
+            PROP_PAUSED_FOR_CACHE => {
+                snapshot.paused_for_cache = property_flag(prop);
+            }
+            // track-list / video-out-params are observed with MPV_FORMAT_NONE
+            // purely as low-level change notifications; no value is stored.
+            _ => {}
         }
-        PROP_DURATION => {
-            state.duration = property_double(prop);
-        }
-        PROP_PAUSE => {
-            state.paused = property_flag(prop);
-        }
-        PROP_EOF_REACHED => {
-            state.eof_reached = property_flag(prop);
-        }
-        PROP_CORE_IDLE => {
-            state.core_idle = property_flag(prop);
-        }
-        PROP_PAUSED_FOR_CACHE => {
-            state.paused_for_cache = property_flag(prop);
-        }
-        // track-list / video-out-params are observed with MPV_FORMAT_NONE
-        // purely as low-level change notifications; no value is stored.
-        _ => {}
     });
 }
 
@@ -1049,12 +1264,204 @@ mod tests {
             player
                 .take_events()
                 .iter()
-                .any(|e| matches!(e, PlayerEvent::FileLoaded))
+                .any(|e| matches!(e, PlayerEvent::FileLoaded { .. }))
         );
         player.stop().unwrap();
         wait_for(&player, Duration::from_secs(3), |state| {
             state.core_idle == Some(true) && !state.loaded
         });
         player.destroy();
+    }
+
+    #[test]
+    fn reloading_drops_the_previous_files_end_event() {
+        let Some(api) = api_or_skip() else {
+            return;
+        };
+        let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("tests")
+            .join("fixtures")
+            .join("legacy-library")
+            .join("视频")
+            .join("clip.mp4");
+        if !clip.is_file() {
+            eprintln!("skipping playback test: missing fixture {}", clip.display());
+            return;
+        }
+
+        let player = MpvPlayer::new_headless(api).unwrap();
+        player.loadfile(&clip.to_string_lossy()).unwrap();
+        wait_for(&player, Duration::from_secs(8), |state| state.loaded);
+        let _ = player.take_events();
+
+        // UI 的切换顺序：先 stop() 再 load()；旧文件的 END_FILE(STOP) 必然在新文件之后才被消费。
+        player.stop().unwrap();
+        player.loadfile(&clip.to_string_lossy()).unwrap();
+        let serial = player.snapshot().load_serial;
+        assert_eq!(serial, 2);
+
+        wait_for(&player, Duration::from_secs(8), |state| state.loaded);
+        let events = player.take_events();
+        assert!(
+            events.iter().all(|event| event
+                .serial()
+                .is_none_or(|event_serial| event_serial == serial)),
+            "stale events leaked to the UI: {events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, PlayerEvent::FileLoaded { .. })),
+            "new file's FileLoaded missing: {events:?}"
+        );
+        assert_eq!(player.snapshot().error, None);
+        player.destroy();
+    }
+
+    fn test_shared() -> Shared {
+        Shared {
+            state: Mutex::new(State {
+                snapshot: PlayerState::default(),
+                playing_serial: 0,
+            }),
+            events: Mutex::new(VecDeque::new()),
+            diagnostics: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    fn plain_event(event_id: c_int) -> MpvEvent {
+        MpvEvent {
+            event_id,
+            error: 0,
+            reply_userdata: 0,
+            data: ptr::null_mut(),
+        }
+    }
+
+    fn describe(code: c_int) -> String {
+        format!("mpv error {code}")
+    }
+
+    fn deliver_end_file(shared: &Shared, reason: c_int, error: c_int) {
+        let mut end = MpvEventEndFile {
+            reason,
+            error,
+            playlist_entry_id: 0,
+            playlist_insert_id: 0,
+            playlist_insert_num_entries: 0,
+        };
+        let event = MpvEvent {
+            event_id: MPV_EVENT_END_FILE,
+            error: 0,
+            reply_userdata: 0,
+            data: (&mut end as *mut MpvEventEndFile).cast::<c_void>(),
+        };
+        process_event(shared, &event, describe);
+    }
+
+    /// 与 `MpvPlayer::loadfile` 一样递增序号并重置状态（不发出 mpv 命令）。
+    fn begin_load(shared: &Shared) {
+        shared.with_state(|state| {
+            state.snapshot.load_serial += 1;
+            state.snapshot.error = None;
+            state.snapshot.eof_reached = Some(false);
+            state.snapshot.time_pos = None;
+            state.snapshot.duration = None;
+            state.snapshot.loaded = false;
+        });
+    }
+
+    #[test]
+    fn end_file_of_a_superseded_load_is_ignored() {
+        let shared = test_shared();
+
+        // 文件 A 启动并加载完成（序号 0）。
+        process_event(&shared, &plain_event(MPV_EVENT_START_FILE), describe);
+        process_event(&shared, &plain_event(MPV_EVENT_FILE_LOADED), describe);
+        assert!(shared.lock_state().snapshot.loaded);
+
+        // 序号递增、状态重置之后，A 的 END_FILE 才到：既不改状态，也不出现在事件里。
+        begin_load(&shared);
+        deliver_end_file(&shared, END_FILE_REASON_STOP, -20);
+
+        {
+            let state = shared.lock_state();
+            assert_eq!(state.snapshot.load_serial, 1);
+            assert_eq!(
+                state.snapshot.error, None,
+                "stale event must not set an error"
+            );
+            assert_eq!(
+                state.snapshot.core_idle, None,
+                "stale event must not mark the new file idle"
+            );
+        }
+        assert!(
+            drain_current_events(&shared).is_empty(),
+            "stale events must not reach the UI"
+        );
+
+        // 新文件 B 启动后，它的结束事件正常生效。
+        process_event(&shared, &plain_event(MPV_EVENT_START_FILE), describe);
+        process_event(&shared, &plain_event(MPV_EVENT_FILE_LOADED), describe);
+        assert_eq!(
+            drain_current_events(&shared),
+            [PlayerEvent::FileLoaded { serial: 1 }]
+        );
+        assert!(shared.lock_state().snapshot.loaded);
+
+        deliver_end_file(&shared, END_FILE_REASON_EOF, 0);
+        let events = drain_current_events(&shared);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            events[0],
+            PlayerEvent::EndFile {
+                serial: 1,
+                eof: true,
+                error: None,
+                ..
+            }
+        ));
+        let state = shared.lock_state();
+        assert_eq!(state.snapshot.eof_reached, Some(true));
+        assert!(!state.snapshot.loaded);
+    }
+
+    #[test]
+    fn end_file_error_of_the_current_load_is_reported() {
+        let shared = test_shared();
+        begin_load(&shared);
+        process_event(&shared, &plain_event(MPV_EVENT_START_FILE), describe);
+        deliver_end_file(&shared, END_FILE_REASON_ERROR, -13);
+
+        let events = drain_current_events(&shared);
+        assert!(matches!(
+            events.as_slice(),
+            [PlayerEvent::EndFile {
+                serial: 1,
+                eof: false,
+                error: Some(_),
+                ..
+            }]
+        ));
+        assert_eq!(
+            shared.lock_state().snapshot.error.as_deref(),
+            Some("mpv error -13")
+        );
+    }
+
+    #[test]
+    fn diagnostics_are_bounded() {
+        let shared = test_shared();
+        for index in 0..(MAX_DIAGNOSTICS + 10) {
+            shared.push_diagnostic(format!("message {index}"));
+        }
+        let Ok(diagnostics) = shared.diagnostics.lock() else {
+            panic!("diagnostics lock poisoned");
+        };
+        assert_eq!(diagnostics.len(), MAX_DIAGNOSTICS);
+        assert_eq!(diagnostics.front().map(String::as_str), Some("message 10"));
     }
 }

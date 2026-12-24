@@ -107,10 +107,16 @@ struct ActiveRun {
 struct CompletionGuard {
     shared: Arc<Shared>,
     run_id: u64,
+    /// 正常退出时由运行循环自己完成清理（与“是否接手下一个范围”的决定在同一临界区内）。
+    finished: bool,
 }
 
 impl Drop for CompletionGuard {
     fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+
         let mut state = lock_or_recover(&self.shared.state);
         state.worker_threads.remove(&thread::current().id());
         if state
@@ -193,13 +199,14 @@ impl MetadataIndexer {
                 return;
             }
 
-            if state.active.is_some() {
-                // 正在运行的循环会在下一轮迭代时切换到新文件夹。
+            if state.active.is_some() || state.running > 0 {
+                // 正在运行的循环会在下一轮迭代时切换到新文件夹；上一个循环即使已被 stop()
+                // 取消、仍在收尾，也由它接手这个范围——绝不同时启动第二个线程。
                 state.pending_scope = Some(scope);
                 return;
             }
 
-            // 没有正在运行的循环，或者上一个循环只是在 Stop() 之后收尾：本次请求在这里直接启动。
+            // 没有正在运行的循环：本次请求在这里直接启动。
             state.pending_scope = None;
             state.next_run_id = state.next_run_id.wrapping_add(1);
             let run_id = state.next_run_id;
@@ -209,6 +216,8 @@ impl MetadataIndexer {
                 cancel: cancel.clone(),
             });
             state.running += 1;
+            // 已结束的线程句柄不再需要保留。
+            state.handles.retain(|handle| !handle.is_finished());
 
             let shared = Arc::clone(&self.shared);
             match thread::Builder::new()
@@ -355,48 +364,97 @@ impl Shared {
     }
 }
 
-/// 后台运行入口：执行一次遍历，随后清除活动状态并报告结束。
+/// 后台运行入口：执行一次遍历并报告结束；收尾期间若有新范围，则由同一个线程接着执行。
+///
+/// 任何时刻最多只有一个运行线程：`stop()` 之后立刻 `request()` 时，上一个线程可能还在
+/// 收尾（读取器不响应取消），这时新范围交给它接手，而不是再启动一个线程同时遍历和写库。
 fn run(shared: Arc<Shared>, initial_scope: MediaQuery, cancel: CancelToken, run_id: u64) {
     {
         let mut state = lock_or_recover(&shared.state);
         state.worker_threads.insert(thread::current().id());
     }
 
-    let _completion = CompletionGuard {
+    let mut completion = CompletionGuard {
         shared: Arc::clone(&shared),
         run_id,
+        finished: false,
     };
 
     let mut scope = initial_scope;
-    let mut total = 0usize;
-    let mut completed = 0usize;
-    let mut indexed = 0usize;
+    let mut cancel = cancel;
+    let mut run_id = run_id;
 
-    // 失败与取消都在这里吞掉：读取资源库只是尽力而为；剩下的内容会由下一次请求接手处理。
-    let _ = run_walk(
-        &shared,
-        &mut scope,
-        &cancel,
-        &mut total,
-        &mut completed,
-        &mut indexed,
-    );
+    loop {
+        let mut total = 0usize;
+        let mut completed = 0usize;
+        let mut indexed = 0usize;
 
-    {
-        let mut state = lock_or_recover(&shared.state);
-        if state
-            .active
-            .as_ref()
-            .is_some_and(|active| active.id == run_id)
-        {
-            state.active = None;
+        // 失败与取消都在这里吞掉：读取资源库只是尽力而为；剩下的内容会由下一次请求接手处理。
+        let _ = run_walk(
+            &shared,
+            &mut scope,
+            &cancel,
+            &mut total,
+            &mut completed,
+            &mut indexed,
+        );
+
+        let progress = MetadataIndexProgress::new(total.max(completed), completed, indexed);
+
+        if let Some(callback) = &shared.on_finished {
+            callback(progress);
         }
-    }
 
-    let progress = MetadataIndexProgress::new(total.max(completed), completed, indexed);
+        // 结束本次运行，并在同一临界区内决定“接手下一个范围”还是“退出并让 running 归零”。
+        let next = {
+            let mut state = lock_or_recover(&shared.state);
+            if state
+                .active
+                .as_ref()
+                .is_some_and(|active| active.id == run_id)
+            {
+                state.active = None;
+            }
 
-    if let Some(callback) = &shared.on_finished {
-        callback(progress);
+            let next_scope = if state.disposed {
+                None
+            } else {
+                state.pending_scope.take()
+            };
+
+            match next_scope {
+                Some(next_scope) => {
+                    state.next_run_id = state.next_run_id.wrapping_add(1);
+                    let next_id = state.next_run_id;
+                    let next_cancel = CancelToken::new();
+                    state.active = Some(ActiveRun {
+                        id: next_id,
+                        cancel: next_cancel.clone(),
+                    });
+                    Some((next_scope, next_cancel, next_id))
+                }
+                None => {
+                    state.worker_threads.remove(&thread::current().id());
+                    state.running = state.running.saturating_sub(1);
+                    None
+                }
+            }
+        };
+
+        match next {
+            Some((next_scope, next_cancel, next_id)) => {
+                scope = next_scope;
+                cancel = next_cancel;
+                run_id = next_id;
+                completion.run_id = next_id;
+            }
+            None => {
+                completion.finished = true;
+                drop(completion);
+                shared.idle.notify_all();
+                return;
+            }
+        }
     }
 }
 
@@ -1063,6 +1121,49 @@ mod tests {
     }
 
     #[test]
+    fn a_request_during_shutdown_is_served_by_the_same_worker() {
+        let (workspace, library, store) = create_workspace();
+
+        write_file(&workspace, &relative(&["Library", "a", "one.mp4"]), b"one");
+        write_file(&workspace, &relative(&["Library", "b", "two.mp4"]), b"two");
+        let inserted = store
+            .add_media(&[
+                library_record(&relative(&["a", "one.mp4"]), "one.mp4", MediaKind::Video),
+                library_record(&relative(&["b", "two.mp4"]), "two.mp4", MediaKind::Video),
+            ])
+            .unwrap();
+        let ids = ids_by_name(&inserted);
+
+        let metadata = Arc::new(BlockingReader::new());
+        let indexer = MetadataIndexer::new(library, store.clone(), metadata.clone(), None);
+
+        indexer.request(folder_scope("a"));
+        assert!(metadata.wait_started(TEST_TIMEOUT), "第一次分析应已开始");
+
+        // 第一次分析仍阻塞在读取器里：stop() 之后立刻请求另一个文件夹。
+        indexer.stop();
+        indexer.request(folder_scope("b"));
+
+        // 旧线程还在收尾时绝不启动第二个线程：新范围由它接手。
+        assert_eq!(metadata.call_count(), 1);
+
+        metadata.release();
+        wait_idle(&indexer);
+
+        assert_eq!(metadata.call_count(), 2);
+        // 被取消的运行没有写入任何内容；新范围由同一个线程处理完毕。
+        assert!(store.get_metadata(ids["one.mp4"]).unwrap().is_none());
+        assert_eq!(
+            store
+                .get_metadata(ids["two.mp4"])
+                .unwrap()
+                .unwrap()
+                .duration_ms,
+            Some(1_000)
+        );
+    }
+
+    #[test]
     fn video_that_yields_nothing_is_recorded_and_not_read_again() {
         let (workspace, library, store) = create_workspace();
 
@@ -1424,7 +1525,7 @@ mod tests {
     }
 
     #[test]
-    fn reader_failure_is_recorded_and_does_not_terminate() {
+    fn reader_failure_leaves_the_file_pending_and_does_not_terminate() {
         let (workspace, library, store) = create_workspace();
 
         write_file(&workspace, &relative(&["Library", "bad.mp4"]), b"bad");
@@ -1459,9 +1560,14 @@ mod tests {
         wait_idle(&indexer);
 
         assert_eq!(metadata.call_count(), 2);
-        let bad = store.get_metadata(ids["bad.mp4"]).unwrap().unwrap();
-        assert_eq!(bad.duration_ms, None);
-        assert!(!bad.extracted_at.is_empty());
+        // 读取器失败是基础设施故障：不写空行，文件保持待处理，下次运行会重试。
+        assert!(store.get_metadata(ids["bad.mp4"]).unwrap().is_none());
+        assert_eq!(
+            store
+                .count_videos_without_metadata(&MediaQuery::default())
+                .unwrap(),
+            1
+        );
         assert_eq!(
             store
                 .get_metadata(ids["good.mp4"])

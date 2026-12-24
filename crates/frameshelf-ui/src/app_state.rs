@@ -34,9 +34,11 @@ pub mod duplicates;
 pub mod folders_tags;
 pub mod library;
 pub mod preview_detail;
+pub mod settings_saver;
 pub mod thumbs;
 pub mod update;
 
+pub use settings_saver::SettingsSaver;
 pub use update::{UpdateDialogState, UpdateDownloadDetail, UpdateInfoState, UpdateUiState};
 
 /// A closure applied on the UI thread after background work completes.
@@ -327,6 +329,10 @@ pub struct BrowseState {
     pub metadata_loading: Option<i64>,
     /// 当前详情面板读取媒体信息失败时的提示（媒体 id 与文本）。
     pub metadata_error: Option<(i64, String)>,
+    /// 详情面板正在进行的元数据读取的取消令牌；切换选择时取消上一个任务。
+    pub metadata_cancel: Option<CancelToken>,
+    /// 用户每次改动选择都会递增；后台查询返回时据此判断是否恢复请求时的选择集。
+    pub selection_revision: u64,
     /// Accumulated precise (trackpad) wheel delta for one-row-per-notch scrolling.
     pub wheel_accum: f32,
 }
@@ -364,6 +370,8 @@ impl Default for BrowseState {
             metadata_generation: 0,
             metadata_loading: None,
             metadata_error: None,
+            metadata_cancel: None,
+            selection_revision: 0,
             wheel_accum: 0.0,
         }
     }
@@ -491,6 +499,17 @@ impl AnimationPlayback {
         }
     }
 }
+
+/// 把只能在 UI 线程上释放的 `NativeView` 交给后台销毁流程带回 UI 线程。
+///
+/// `rune::NativeView` 不是 `Send`；这里只做所有权转移（创建与释放都在 UI 线程），
+/// 用来在 mpv 销毁期间保住容器槽位。
+#[allow(dead_code)]
+struct SendNativeView(rune::NativeView);
+
+// SAFETY: 值只在 UI 线程上创建与释放；跨线程期间只被移动，从不被访问或丢弃
+// （收件端关闭时由调用方显式泄漏，见 `PreviewState::shutdown_player`）。
+unsafe impl Send for SendNativeView {}
 
 pub struct PreviewState {
     pub media_id: Option<i64>,
@@ -636,15 +655,43 @@ impl PreviewState {
     }
 
     /// Tear down the player and release its child HWND + NativeView slot.
-    pub fn shutdown_player(&mut self) {
-        if let Some(player) = self.player.take() {
-            player.destroy();
-        }
-        // Drop the slot after the player has destroyed the child HWND.
-        self.native_view = None;
+    ///
+    /// With a `poster`, the blocking mpv teardown runs on a background thread;
+    /// the controller (which owns the child HWND) and the NativeView slot are
+    /// released back on the UI thread afterwards. Without one (application
+    /// teardown) everything is destroyed synchronously.
+    pub fn shutdown_player(&mut self, poster: Option<&UiPoster>) {
+        let player = self.player.take();
+        let native_view = self.native_view.take().map(SendNativeView);
         self.playback_lease = None;
         self.file_loaded = false;
         self.playback_started = false;
+
+        match (player, poster) {
+            (Some(player), Some(poster)) => {
+                let poster = poster.clone();
+                // 闭包持有一份引用，保证控制器（及其子窗口）在 mpv 销毁完成之前不被释放。
+                let held = player.clone();
+                player.destroy_in_background(Box::new(move || {
+                    let message = UiMessage::Apply(Box::new(move |_s: &mut AppState| {
+                        // 子窗口句柄与容器槽位都必须在 UI 线程上释放，且在 mpv 销毁之后。
+                        drop(held);
+                        drop(native_view);
+                    }));
+                    if let Err(error) = poster.send(message) {
+                        // 收件端已关闭（应用正在退出）：NativeView 只能在 UI 线程上释放，这里不释放。
+                        let UiMessage::Apply(action) = error.0;
+                        std::mem::forget(action);
+                    }
+                }));
+            }
+            (player, _) => {
+                if let Some(player) = player {
+                    player.destroy();
+                }
+                drop(native_view);
+            }
+        }
     }
 
     /// Pixels currently shown in the preview image area.
@@ -848,7 +895,6 @@ pub struct ImportDialogState {
     pub has_errors: bool,
     pub errors: Vec<String>,
     pub was_started: bool,
-    pub candidate_token: u64,
     pub cancel: Option<CancelToken>,
 }
 
@@ -872,7 +918,6 @@ impl ImportDialogState {
             has_errors: false,
             errors: Vec::new(),
             was_started: false,
-            candidate_token: 0,
             cancel: None,
         }
     }
@@ -1059,6 +1104,13 @@ pub struct DuplicateGroupState {
     pub is_expanded: bool,
 }
 
+/// 查重结果列表里的一行：分组标题，或已展开分组中的一个成员。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuplicateRow {
+    Group(usize),
+    Item { group: usize, item: usize },
+}
+
 pub struct DuplicateWindowState {
     pub is_open: bool,
     pub scope_folder: String,
@@ -1069,10 +1121,14 @@ pub struct DuplicateWindowState {
     pub is_scanning: bool,
     pub scan_text: String,
     pub scan_percent: f64,
-    pub scan_generation: u64,
     pub cancel: Option<CancelToken>,
     pub result: Option<DuplicateScanResult>,
     pub groups: Vec<DuplicateGroupState>,
+    /// 分组与展开状态展平后的行列表，供虚拟列表按行号构建元素。
+    /// 每次改动 `groups` 或展开状态之后都必须调用 [`DuplicateWindowState::refresh_rows`]。
+    pub rows: Vec<DuplicateRow>,
+    /// 虚拟列表最近一次报告的可见行范围；窗口尚未报告时为空。
+    pub visible_rows: std::ops::Range<usize>,
     pub manual: frameshelf_core::services::duplicate_scan::ManualGroups,
     pub checked: HashMap<i64, bool>,
     pub selected_ids: HashSet<i64>,
@@ -1120,12 +1176,20 @@ pub struct AppState {
     pub metadata_indexer: Option<frameshelf_core::services::metadata_indexer::MetadataIndexer>,
     pub metadata_indexer_generation: u64,
     pub dialog: Option<DialogState>,
+    /// 对话框输入框的 `on_edit` 闭包在对话框变体已不匹配时的丢弃缓冲区（避免按键触发 panic）。
+    pub scratch_edit: TextEdit,
     pub message: Option<MessageState>,
     pub duplicate: Option<DuplicateWindowState>,
     pub duplicate_handle: DuplicateWindowHandleSlot,
     /// Identifies the current duplicate-window thumbnail target so results
     /// from a closed/rescanned window are ignored.
     pub duplicate_thumb_generation: u64,
+    /// 查重扫描的全局代数：窗口关闭再打开后旧扫描的结果不会写进新窗口。
+    pub duplicate_scan_generation: u64,
+    /// 导入对话框候选扫描的全局代数：对话框重建后旧扫描的结果不会写进新对话框。
+    pub import_candidate_generation: u64,
+    /// 串行化的设置保存队列（只保留最新快照）。
+    pub settings_saver: SettingsSaver,
     pub thumbs: ThumbStore,
     pub mailbox_tx: UiPoster,
     pub mailbox_wake: Arc<Mutex<Option<rune::Waker>>>,
@@ -1160,6 +1224,7 @@ impl AppState {
         preview.volume = settings.playback_volume.clamp(0, 100);
         preview.volume_live.snap(preview.volume as f32 / 100.0);
         preview.is_muted = settings.playback_muted;
+        let settings_saver = SettingsSaver::new(mailbox_tx.clone());
         Self {
             layout: LayoutState {
                 left_ratio: left.0,
@@ -1185,10 +1250,14 @@ impl AppState {
             metadata_indexer: None,
             metadata_indexer_generation: 0,
             dialog: None,
+            scratch_edit: TextEdit::default(),
             message: None,
             duplicate: None,
             duplicate_handle: DuplicateWindowHandleSlot { handle: None },
             duplicate_thumb_generation: 0,
+            duplicate_scan_generation: 0,
+            import_candidate_generation: 0,
+            settings_saver,
             thumbs: ThumbStore::default(),
             mailbox_tx,
             mailbox_wake,
@@ -1391,15 +1460,17 @@ impl AppState {
         }
     }
 
-    /// Persist settings asynchronously (best-effort, like the legacy app).
+    /// 提交最新设置快照；由串行保存队列在后台落盘（见 [`SettingsSaver`]）。
     pub fn persist_settings(&self) {
-        let Some(store) = self.app_services.settings_store.clone() else {
-            return;
-        };
-        let settings = self.settings.clone();
-        self.spawn_task("frameshelf-save-settings", move || {
-            let _ = store.save(&settings);
-        });
+        self.settings_saver.submit(
+            self.app_services.settings_store.clone(),
+            self.settings.clone(),
+        );
+    }
+
+    /// 等待已提交的设置快照全部落盘；返回最近一次保存错误（如果有）。
+    pub fn flush_settings(&self) -> Option<String> {
+        self.settings_saver.flush()
     }
 
     /// Persist layout ratios into `settings` and save.
@@ -1672,9 +1743,9 @@ impl Drop for AppState {
         }
         // Destroy mpv cores and release file handles before the window/NativeView
         // containers go away.
-        self.preview.shutdown_player();
+        self.preview.shutdown_player(None);
         if let Some(duplicate) = self.duplicate.as_mut() {
-            duplicate.preview.shutdown_player();
+            duplicate.preview.shutdown_player(None);
         }
         let (left, right) =
             layout::normalize_columns(self.layout.left_ratio, self.layout.right_ratio);
@@ -1683,9 +1754,8 @@ impl Drop for AppState {
         self.settings.left_top_ratio = layout::normalize_top(self.layout.left_top_ratio);
         self.settings.right_top_ratio = layout::normalize_top(self.layout.right_top_ratio);
         self.settings.items_per_row = self.browse.items_per_row as i32;
-        if let Some(store) = &self.app_services.settings_store {
-            let _ = store.save(&self.settings);
-        }
+        // 提交最终快照；保存器的 Drop 会等它落盘后再退出。
+        self.persist_settings();
     }
 }
 

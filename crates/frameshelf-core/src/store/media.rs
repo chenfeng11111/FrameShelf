@@ -109,11 +109,11 @@ pub(crate) fn update_file_state(
     size_bytes: i64,
     last_write_time: &str,
 ) -> Result<()> {
-    connection.execute(
+    let affected = connection.execute(
         "UPDATE media SET size_bytes = ?, modified_at = ? WHERE id = ?;",
         params![size_bytes, last_write_time, media_id],
     )?;
-    Ok(())
+    ensure_media_updated(affected, media_id)
 }
 
 pub(crate) fn move_media(
@@ -122,11 +122,11 @@ pub(crate) fn move_media(
     stored_path: &str,
     folder: &str,
 ) -> Result<()> {
-    connection.execute(
+    let affected = connection.execute(
         "UPDATE media SET path = ?, folder = ? WHERE id = ?;",
         params![stored_path, folder, media_id],
     )?;
-    Ok(())
+    ensure_media_updated(affected, media_id)
 }
 
 pub(crate) fn rename_media(
@@ -135,10 +135,20 @@ pub(crate) fn rename_media(
     stored_path: &str,
     file_name: &str,
 ) -> Result<()> {
-    connection.execute(
+    let affected = connection.execute(
         "UPDATE media SET path = ?, file_name = ? WHERE id = ?;",
         params![stored_path, file_name, media_id],
     )?;
+    ensure_media_updated(affected, media_id)
+}
+
+/// 单行更新必须命中记录：影响行数为 0 说明目标 id 已不存在，不能静默成功。
+fn ensure_media_updated(affected: usize, media_id: i64) -> Result<()> {
+    if affected == 0 {
+        return Err(Error::NotFound(format!(
+            "媒体记录不存在（id={media_id}）。"
+        )));
+    }
     Ok(())
 }
 

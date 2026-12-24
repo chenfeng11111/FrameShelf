@@ -97,6 +97,16 @@ pub trait PlaybackController: Send + Sync {
     fn snapshot(&self) -> PlayerSnapshot;
     fn take_events(&self) -> Vec<PlayerEvent>;
     fn destroy(&self);
+    /// Destroy the player without blocking the caller: `after` runs once the
+    /// (potentially blocking) teardown has finished, on a background thread.
+    ///
+    /// Callers that own window handles must keep them alive until `after` runs
+    /// and release them there. Implementations that cannot defer teardown fall
+    /// back to [`Self::destroy`] followed by `after`.
+    fn destroy_in_background(&self, after: Box<dyn FnOnce() + Send + 'static>) {
+        self.destroy();
+        after();
+    }
 }
 
 /// Creates players bound to a Rune `NativeView` slot (implemented on Windows

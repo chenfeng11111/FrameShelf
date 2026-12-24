@@ -15,8 +15,8 @@ use crate::store::util::format_utc_now;
 use crate::traits::LibraryBackend;
 
 use super::{
-    TestLibrary, combine, date_timestamp, expect_invalid, library_record, library_record_full,
-    library_video, referenced_record, utc_timestamp,
+    TestLibrary, combine, date_timestamp, expect_invalid, expect_not_found, library_record,
+    library_record_full, library_video, referenced_record, utc_timestamp,
 };
 
 fn names(
@@ -593,6 +593,20 @@ fn rename_changes_the_stored_path_and_file_name() {
 }
 
 #[test]
+fn single_row_media_updates_report_missing_ids() {
+    let test = TestLibrary::new();
+    let store = test.open_store();
+
+    let expected = "媒体记录不存在（id=9999）。";
+    expect_not_found(
+        store.update_file_state(9_999, 1, &utc_timestamp(2025, 1, 1, 0, 0, 0)),
+        expected,
+    );
+    expect_not_found(store.move_media(9_999, "a.jpg", ""), expected);
+    expect_not_found(store.rename_media(9_999, "a.jpg", "a.jpg"), expected);
+}
+
+#[test]
 fn rename_folder_rewrites_the_paths_of_the_folder_and_its_subfolders() {
     let test = TestLibrary::new();
     let store = test.open_store();
@@ -910,6 +924,61 @@ fn tag_counts_and_media_tag_lookup_track_assignments() {
     let by_media = store.get_all_media_tags().unwrap();
     assert_eq!(by_media.len(), 1);
     assert!(by_media.contains_key(&inserted[1].id));
+}
+
+#[test]
+fn adding_a_missing_tag_to_media_is_rejected() {
+    let test = TestLibrary::new();
+    let store = test.open_store();
+
+    let inserted = store
+        .add_media(&[library_record("a.jpg", "a.jpg")])
+        .unwrap();
+
+    expect_not_found(
+        store.add_tag_to_media(&[inserted[0].id], 9_999),
+        "标签不存在。",
+    );
+    assert!(store.get_all_media_tags().unwrap().is_empty());
+}
+
+#[test]
+fn media_tag_lookup_reports_each_tags_media_count() {
+    let test = TestLibrary::new();
+    let store = test.open_store();
+
+    let inserted = store
+        .add_media(&[
+            library_record("a.jpg", "a.jpg"),
+            library_record("b.jpg", "b.jpg"),
+            library_record("c.jpg", "c.jpg"),
+        ])
+        .unwrap();
+    let ids: Vec<i64> = inserted.iter().map(|record| record.id).collect();
+
+    let shared = store.create_tag("共享", None).unwrap();
+    let solo = store.create_tag("独有", None).unwrap();
+    store.add_tag_to_media(&ids, shared.id).unwrap();
+    store.add_tag_to_media(&[ids[0]], solo.id).unwrap();
+
+    let by_media = store.get_all_media_tags().unwrap();
+    let count_of = |media_id: i64, tag_id: i64| {
+        by_media[&media_id]
+            .iter()
+            .find(|tag| tag.id == tag_id)
+            .unwrap()
+            .media_count
+    };
+    assert_eq!(count_of(ids[0], shared.id), 3);
+    assert_eq!(count_of(ids[1], shared.id), 3);
+    assert_eq!(count_of(ids[0], solo.id), 1);
+
+    // 每个媒体的标签按名称排序。
+    let names: Vec<&str> = by_media[&ids[0]]
+        .iter()
+        .map(|tag| tag.name.as_str())
+        .collect();
+    assert_eq!(names, ["共享", "独有"]);
 }
 
 #[test]
@@ -1374,6 +1443,31 @@ fn folder_order_skips_blank_and_repeated_entries() {
 }
 
 #[test]
+fn folder_order_dedup_matches_the_ascii_nocase_constraint() {
+    let test = TestLibrary::new();
+    let store = test.open_store();
+
+    // 主键是 `COLLATE NOCASE`（只折叠 ASCII）：ASCII 大小写变体必须去重，
+    // 非 ASCII 大小写变体在数据库里是两个不同的名称，必须都保留。
+    store
+        .save_folder_order(&FolderOrderState {
+            mode: FolderSortMode::Manual,
+            folders: vec![
+                "Alpha".to_string(),
+                "ALPHA".to_string(),
+                "Ärger".to_string(),
+                "ärger".to_string(),
+            ],
+        })
+        .unwrap();
+
+    assert_eq!(
+        store.get_folder_order().unwrap().folders,
+        ["Alpha", "Ärger", "ärger"]
+    );
+}
+
+#[test]
 fn open_accepts_database_path_and_library_root_path() {
     let test = TestLibrary::new();
     let db_path = test.database_path();
@@ -1419,4 +1513,34 @@ fn rating_note_is_stored_per_library_and_normalized() {
     other_store.save_rating_note("另一个资源库").unwrap();
     assert_eq!(other_store.get_rating_note().unwrap(), "另一个资源库");
     assert_eq!(reopened.get_rating_note().unwrap(), "");
+}
+
+#[test]
+fn open_treats_a_missing_dotted_path_as_a_library_root() {
+    let test = TestLibrary::new();
+
+    // 尚不存在、带点的目录名不能被当成数据库文件。
+    let dotted_root = test.workspace().join("2024.05");
+    let by_root = SqliteLibraryStore::open(&dotted_root).unwrap();
+    assert_eq!(by_root.library().root_path(), dotted_root.to_string_lossy());
+    assert!(dotted_root.join(".frameshelf").join("library.db").exists());
+    drop(by_root);
+
+    // 尚不存在的明确数据库文件名仍然是数据库文件。
+    let database_path = test.workspace().join("missing").join("library.db");
+    let by_database_path = SqliteLibraryStore::open(&database_path).unwrap();
+    assert!(database_path.is_file());
+    assert_eq!(
+        by_database_path
+            .count_media(&MediaQuery::default())
+            .unwrap(),
+        0
+    );
+    assert!(
+        !test
+            .workspace()
+            .join("missing")
+            .join(".frameshelf")
+            .exists()
+    );
 }

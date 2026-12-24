@@ -18,10 +18,12 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
 
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
@@ -30,13 +32,16 @@ use crate::models::{
     MediaRemovalResult, MoveResult,
 };
 use crate::rules::batch_rename::{self, Source};
-use crate::services::path_guard;
+use crate::services::{file_ops, path_guard};
 use crate::traits::{LibraryBackend, RecycleBin};
 
 const MAX_FOLDER_NAME_LENGTH: usize = 100;
 const MAX_FILE_NAME_LENGTH: usize = 255;
 /// 丢失文件检查每批检查的记录数，与旧版 `BrowseViewModel.MissingCheckChunkSize` 一致。
 const MISSING_CHECK_CHUNK_SIZE: usize = 48;
+
+/// 文件夹重命名的事前日志（位于数据目录）：磁盘改名与记录改写之间崩溃时据此补齐。
+const PENDING_FOLDER_RENAME_FILE: &str = "pending-folder-rename.json";
 
 const RESERVED_FILE_NAMES: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "CLOCK$", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
@@ -92,11 +97,7 @@ pub fn get_folders(library: &Library) -> Result<Vec<String>> {
             folders.push(relative);
 
             // 目录联接和符号链接可能指回目录树自身；它们会被列出，但不会进入其中。
-            let is_reparse_point = file_type.is_symlink()
-                || fs::symlink_metadata(&path)
-                    .is_ok_and(|metadata| metadata.file_type().is_symlink());
-
-            if !is_reparse_point {
+            if !path_guard::is_reparse_point(&path) {
                 pending.push(path);
             }
         }
@@ -214,20 +215,37 @@ pub fn rename_folder(
         return Ok(relative);
     }
 
+    // 相对路径是词法计算，可以在改动磁盘之前得到。
+    let Some(renamed) = library.try_get_relative_path(&target_text) else {
+        return Err(Error::Other("无法计算重命名后的文件夹路径。".to_string()));
+    };
+
+    // 事前日志先落盘：磁盘改名与记录改写之间崩溃（或记录改写失败且无法恢复原名）时，
+    // 下次打开资源库会据此把记录补齐，整棵子树不会变成“丢失”项。
+    let mut pending = PendingFolderRename {
+        old_folder: relative.clone(),
+        new_folder: renamed.clone(),
+        phase: FolderRenamePhase::Prepared,
+    };
+    if let Err(error) = write_pending_rename(library, &pending) {
+        return Err(Error::Other(format!(
+            "无法重命名文件夹“{relative}”：无法写入重命名日志（{error}）"
+        )));
+    }
+
     match move_directory(&source_path, &target_path) {
         Ok(()) => {}
         Err(Error::Io(error)) => {
+            clear_pending_rename(library);
             return Err(Error::Other(format!(
                 "无法重命名文件夹“{relative}”：{error}"
             )));
         }
-        Err(error) => return Err(error),
+        Err(error) => {
+            clear_pending_rename(library);
+            return Err(error);
+        }
     }
-
-    let Some(renamed) = library.try_get_relative_path(&target_text) else {
-        try_move_directory_back(&target_path, &source_path);
-        return Err(Error::Other("无法计算重命名后的文件夹路径。".to_string()));
-    };
 
     let update_result: Result<usize> = (|| {
         cancel.check()?;
@@ -235,23 +253,156 @@ pub fn rename_folder(
     })();
 
     match update_result {
-        Ok(_) => Ok(renamed),
+        Ok(_) => {
+            clear_pending_rename(library);
+            Ok(renamed)
+        }
         Err(Error::Cancelled) => {
             // 未能更新的记录不能指向已不存在的文件夹。
-            try_move_directory_back(&target_path, &source_path);
+            let restored = try_move_directory_back(&target_path, &source_path);
+            settle_pending_rename(library, &mut pending, restored);
             Err(Error::Cancelled)
         }
         Err(error) => {
             // 未能更新的记录不能指向已不存在的文件夹。
             let restored = try_move_directory_back(&target_path, &source_path);
+            settle_pending_rename(library, &mut pending, restored);
             let reason = error_text(&error);
             Err(Error::Other(if restored {
                 format!("文件夹“{name}”的记录更新失败，已恢复原名：{reason}")
             } else {
-                format!("文件夹已改名为“{name}”，但记录更新失败，且无法恢复原名：{reason}")
+                format!(
+                    "文件夹已改名为“{name}”，但记录更新失败，且无法恢复原名：{reason}。下次打开资源库时会自动补齐记录。"
+                )
             }))
         }
     }
+}
+
+/// 补齐上次未完成的文件夹重命名：磁盘上已改名、记录却仍指向旧名时改写记录。
+///
+/// 打开资源库时调用；返回是否改写了记录。无法判定磁盘状态时只清除日志、不改动记录；
+/// 写入记录失败时保留日志并返回错误，下次打开再试。
+pub fn recover_pending_folder_renames(
+    library: &Library,
+    store: &dyn LibraryBackend,
+) -> Result<bool> {
+    let Some(pending) = read_pending_rename(library) else {
+        return Ok(false);
+    };
+
+    // 日志里的路径必须是安全的库内相对路径，绝不让被篡改的日志把记录改到别处。
+    if !path_guard::is_safe_stored_path(&pending.old_folder)
+        || !path_guard::is_safe_stored_path(&pending.new_folder)
+        || pending.old_folder == pending.new_folder
+    {
+        clear_pending_rename(library);
+        return Ok(false);
+    }
+
+    let old_path = Path::new(library.root_path()).join(&pending.old_folder);
+    let new_path = Path::new(library.root_path()).join(&pending.new_folder);
+    let old_exists = directory_exists_with_exact_name(&old_path);
+    let new_exists = directory_exists_with_exact_name(&new_path);
+
+    // “新名存在且旧名不存在”说明磁盘改名已完成；旧名又被别处创建时，只有日志已明确
+    // 进入“已改名”阶段才认定改名完成（否则视为尚未改名）。
+    let renamed_on_disk =
+        new_exists && (!old_exists || pending.phase == FolderRenamePhase::Renamed);
+
+    if !renamed_on_disk {
+        clear_pending_rename(library);
+        return Ok(false);
+    }
+
+    // 幂等：记录已经改写过时匹配不到任何行。
+    store.rename_folder(&pending.old_folder, &pending.new_folder)?;
+    clear_pending_rename(library);
+    Ok(true)
+}
+
+/// 文件夹重命名日志所处的阶段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum FolderRenamePhase {
+    /// 日志已落盘，磁盘上的重命名可能尚未发生。
+    Prepared,
+    /// 磁盘上的重命名已完成，数据库记录尚未改写。
+    Renamed,
+}
+
+/// 一次进行中的文件夹重命名（资源库相对路径）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingFolderRename {
+    old_folder: String,
+    new_folder: String,
+    phase: FolderRenamePhase,
+}
+
+fn pending_rename_path(library: &Library) -> PathBuf {
+    library.data_directory().join(PENDING_FOLDER_RENAME_FILE)
+}
+
+/// 原子写入日志并落盘；写入失败时调用方必须放弃本次重命名。
+fn write_pending_rename(library: &Library, pending: &PendingFolderRename) -> Result<()> {
+    let path = pending_rename_path(library);
+    let temp_path = path.with_file_name(format!(
+        ".{PENDING_FOLDER_RENAME_FILE}.{}.tmp",
+        std::process::id()
+    ));
+
+    let result = (|| -> Result<()> {
+        let json = serde_json::to_vec(pending)?;
+        let mut file = fs::File::create(&temp_path)?;
+        file.write_all(&json)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp_path, &path)?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+
+    result
+}
+
+fn read_pending_rename(library: &Library) -> Option<PendingFolderRename> {
+    let json = fs::read_to_string(pending_rename_path(library)).ok()?;
+    serde_json::from_str(&json).ok()
+}
+
+fn clear_pending_rename(library: &Library) {
+    let _ = fs::remove_file(pending_rename_path(library));
+}
+
+/// 磁盘改名之后、记录改写之前收尾日志：文件夹已恢复原名时清除日志；无法恢复时把日志
+/// 标记为“已改名”，让下次打开资源库时补齐记录。标记失败也不要紧：恢复例程会检查磁盘状态。
+fn settle_pending_rename(library: &Library, pending: &mut PendingFolderRename, restored: bool) {
+    if restored {
+        clear_pending_rename(library);
+        return;
+    }
+
+    pending.phase = FolderRenamePhase::Renamed;
+    let _ = write_pending_rename(library, pending);
+}
+
+/// 目录是否以完全相同的名称存在（区分大小写）。仅改变大小写的重命名在 Windows 上
+/// 无法用 `Path::exists` 区分“改名前”还是“改名后”。
+fn directory_exists_with_exact_name(path: &Path) -> bool {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return false;
+    };
+
+    entries
+        .flatten()
+        .any(|entry| entry.file_name() == name && entry.path().is_dir())
 }
 
 /// 将资源库文件移动到 `target` 文件夹（为 `None` 或空表示资源库根目录）并更新其记录。
@@ -827,7 +978,20 @@ fn move_one_media(
             return Err(Error::Other("目标文件不在资源库内。".to_string()));
         }
 
-        fs::rename(&source_path, &target_path)?;
+        // 绝不覆盖已有目标；目标在检查之后才出现时换一个空闲名称再试一次。
+        match file_ops::move_file_no_replace(&source_path, &target_path, cancel) {
+            Err(Error::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let retry_path = find_free_target_path(&target_path);
+
+                if !path_guard::is_within_library(library, &retry_path) {
+                    return Err(Error::Other("目标文件不在资源库内。".to_string()));
+                }
+
+                file_ops::move_file_no_replace(&source_path, &retry_path, cancel)?;
+                target_path = retry_path;
+            }
+            outcome => outcome?,
+        }
 
         let update_result: Result<()> = (|| {
             let Some(stored_path) = library.try_get_relative_path(&path_text(&target_path)) else {
@@ -887,20 +1051,35 @@ fn rename_file_core(
 
     // std::fs::rename 在 Windows 上会替换已存在的目标；旧版 File.Move 则拒绝覆盖。
     // 调用方通常已在前面检查过，这里再保护一次，避免在计划与执行之间出现同名文件时被覆盖。
-    if source_text != target_text
-        && !eq_ignore_case(&source_text, &target_text)
-        && target_path.exists()
-    {
+    let case_only_change = source_text != target_text && eq_ignore_case(&source_text, &target_text);
+
+    if source_text != target_text && !case_only_change && target_path.exists() {
         return Err(Error::Other(format!(
             "无法重命名“{}”：目标文件已存在。",
             record.file_name
         )));
     }
 
-    if let Err(error) = fs::rename(source_path, target_path) {
+    let move_result = if case_only_change {
+        // 两个路径指向同一个文件：重命名只改变大小写，不会覆盖别的内容。
+        cancel.check()?;
+        fs::rename(source_path, target_path).map_err(Error::Io)
+    } else if source_text == target_text {
+        Ok(())
+    } else {
+        // 原子地拒绝已存在的目标；取消时返回 Cancelled 而不是“无法重命名”。
+        file_ops::move_file_no_replace(source_path, target_path, cancel)
+    };
+
+    if let Err(Error::Cancelled) = move_result {
+        return Err(Error::Cancelled);
+    }
+
+    if let Err(error) = move_result {
         return Err(Error::Other(format!(
-            "无法重命名“{}”：{error}",
-            record.file_name
+            "无法重命名“{}”：{}",
+            record.file_name,
+            error_text(&error)
         )));
     }
 
@@ -1203,7 +1382,11 @@ fn try_move_back(moved_path: &Path, original_path: &Path) -> bool {
     }
 
     // 文件会留在目标文件夹中；错误会报告给调用方。
-    fs::rename(moved_path, original_path).is_ok()
+    if same_file {
+        fs::rename(moved_path, original_path).is_ok()
+    } else {
+        file_ops::move_file_no_replace(moved_path, original_path, &CancelToken::new()).is_ok()
+    }
 }
 
 fn unique_suffix() -> String {
@@ -2741,6 +2924,183 @@ mod tests {
             rename_folder(&library_model, store.as_ref(), "", "", &cancel),
             Err(Error::Cancelled)
         ));
+    }
+
+    #[test]
+    fn rename_folder_clears_its_journal_after_success_and_after_rollback() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library_model = create_test_library(&workspace);
+        let store = open_test_store(&library_model);
+        let cancel = CancelToken::new();
+        let journal = pending_rename_path(&library_model);
+
+        create_file(&workspace, "Library/旅行/a.jpg", "a");
+        // 目标文件夹“相册”只存在于数据库中：磁盘上可以改名，但记录的新路径已被占用。
+        store
+            .add_media(&[
+                library_record(&join_path(&["旅行", "a.jpg"]), "a.jpg"),
+                library_record(&join_path(&["相册", "a.jpg"]), "a.jpg"),
+            ])
+            .unwrap();
+
+        rename_folder(&library_model, store.as_ref(), "旅行", "照片", &cancel).unwrap();
+        assert!(!journal.exists());
+
+        // 记录改写失败并恢复原名之后同样不留日志。
+        assert_other_contains(
+            rename_folder(&library_model, store.as_ref(), "照片", "相册", &cancel),
+            "记录更新失败",
+        );
+        assert!(!journal.exists());
+        assert!(!recover_pending_folder_renames(&library_model, store.as_ref()).unwrap());
+    }
+
+    /// 模拟“磁盘已改名、记录未改写”时留下的日志。
+    fn write_journal(
+        library: &Library,
+        old_folder: &str,
+        new_folder: &str,
+        phase: FolderRenamePhase,
+    ) {
+        write_pending_rename(
+            library,
+            &PendingFolderRename {
+                old_folder: old_folder.to_string(),
+                new_folder: new_folder.to_string(),
+                phase,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn pending_folder_rename_is_recovered_when_the_disk_rename_completed() {
+        for phase in [FolderRenamePhase::Prepared, FolderRenamePhase::Renamed] {
+            let workspace = tempfile::tempdir().unwrap();
+            let library_model = create_test_library(&workspace);
+            let store = open_test_store(&library_model);
+
+            create_file(&workspace, "Library/旅行/2024/a.jpg", "a");
+            store
+                .add_media(&[library_record(
+                    &join_path(&["旅行", "2024", "a.jpg"]),
+                    "a.jpg",
+                )])
+                .unwrap();
+
+            // 磁盘改名已完成，记录仍指向旧名。
+            let root = Path::new(library_model.root_path());
+            fs::rename(root.join("旅行"), root.join("相册")).unwrap();
+            write_journal(&library_model, "旅行", "相册", phase);
+
+            assert!(recover_pending_folder_renames(&library_model, store.as_ref()).unwrap());
+            assert!(!pending_rename_path(&library_model).exists());
+
+            let records = store.query_media(&MediaQuery::default()).unwrap();
+            assert_eq!(
+                records[0].stored_path,
+                join_path(&["相册", "2024", "a.jpg"])
+            );
+            assert_eq!(records[0].folder, join_path(&["相册", "2024"]));
+        }
+    }
+
+    #[test]
+    fn pending_folder_rename_is_recovered_after_a_case_only_rename() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library_model = create_test_library(&workspace);
+        let store = open_test_store(&library_model);
+
+        create_file(&workspace, "Library/travel/a.jpg", "a");
+        store
+            .add_media(&[library_record(&join_path(&["travel", "a.jpg"]), "a.jpg")])
+            .unwrap();
+
+        let root = Path::new(library_model.root_path());
+        move_directory(&root.join("travel"), &root.join("Travel")).unwrap();
+        write_journal(
+            &library_model,
+            "travel",
+            "Travel",
+            FolderRenamePhase::Prepared,
+        );
+
+        assert!(recover_pending_folder_renames(&library_model, store.as_ref()).unwrap());
+        let records = store.query_media(&MediaQuery::default()).unwrap();
+        assert_eq!(records[0].stored_path, join_path(&["Travel", "a.jpg"]));
+    }
+
+    #[test]
+    fn pending_folder_rename_in_renamed_phase_survives_a_recreated_old_folder() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library_model = create_test_library(&workspace);
+        let store = open_test_store(&library_model);
+
+        create_file(&workspace, "Library/旅行/a.jpg", "a");
+        store
+            .add_media(&[library_record(&join_path(&["旅行", "a.jpg"]), "a.jpg")])
+            .unwrap();
+
+        let root = Path::new(library_model.root_path());
+        fs::rename(root.join("旅行"), root.join("相册")).unwrap();
+        // 改名之后别处又建了一个同名文件夹：日志已进入“已改名”阶段，记录仍应改写。
+        fs::create_dir(root.join("旅行")).unwrap();
+        write_journal(&library_model, "旅行", "相册", FolderRenamePhase::Renamed);
+
+        assert!(recover_pending_folder_renames(&library_model, store.as_ref()).unwrap());
+        let records = store.query_media(&MediaQuery::default()).unwrap();
+        assert_eq!(records[0].stored_path, join_path(&["相册", "a.jpg"]));
+    }
+
+    #[test]
+    fn pending_folder_rename_is_dropped_when_the_disk_rename_did_not_happen() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library_model = create_test_library(&workspace);
+        let store = open_test_store(&library_model);
+
+        create_file(&workspace, "Library/旅行/a.jpg", "a");
+        store
+            .add_media(&[library_record(&join_path(&["旅行", "a.jpg"]), "a.jpg")])
+            .unwrap();
+
+        // 日志刚写好就崩溃：磁盘上仍是旧名，记录无需改动。
+        write_journal(&library_model, "旅行", "相册", FolderRenamePhase::Prepared);
+
+        assert!(!recover_pending_folder_renames(&library_model, store.as_ref()).unwrap());
+        assert!(!pending_rename_path(&library_model).exists());
+        let records = store.query_media(&MediaQuery::default()).unwrap();
+        assert_eq!(records[0].stored_path, join_path(&["旅行", "a.jpg"]));
+    }
+
+    #[test]
+    fn tampered_pending_folder_rename_is_dropped_without_touching_records() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library_model = create_test_library(&workspace);
+        let store = open_test_store(&library_model);
+
+        create_file(&workspace, "Library/旅行/a.jpg", "a");
+        store
+            .add_media(&[library_record(&join_path(&["旅行", "a.jpg"]), "a.jpg")])
+            .unwrap();
+
+        for (old_folder, new_folder) in [
+            (r"C:\Windows", "相册"),
+            ("旅行", r"..\..\outside"),
+            ("旅行", ".frameshelf"),
+            ("旅行", "旅行"),
+        ] {
+            write_journal(
+                &library_model,
+                old_folder,
+                new_folder,
+                FolderRenamePhase::Renamed,
+            );
+            assert!(!recover_pending_folder_renames(&library_model, store.as_ref()).unwrap());
+            assert!(!pending_rename_path(&library_model).exists());
+        }
+
+        let records = store.query_media(&MediaQuery::default()).unwrap();
+        assert_eq!(records[0].stored_path, join_path(&["旅行", "a.jpg"]));
     }
 
     #[test]

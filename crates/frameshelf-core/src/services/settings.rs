@@ -208,7 +208,7 @@ impl AppSettingsService {
         drop(file);
 
         let result = match write_result {
-            Ok(()) => std::fs::rename(&temp_path, &self.settings_path).map_err(Error::from),
+            Ok(()) => replace_with_retry(&temp_path, &self.settings_path).map_err(Error::from),
             Err(error) => Err(Error::from(error)),
         };
 
@@ -610,6 +610,28 @@ fn create_temp_file(directory: &Path, file_name: &OsStr) -> Result<(PathBuf, Fil
     }
 
     Err(Error::Other("无法创建设置临时文件。".to_string()))
+}
+
+/// 原子替换目标文件。目标被短暂占用（杀毒软件、索引服务、另一个保存）时重试几次，
+/// 而不是立刻让整次保存失败。
+fn replace_with_retry(temp_path: &Path, target: &Path) -> std::io::Result<()> {
+    const ATTEMPTS: usize = 3;
+    const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
+    let mut last_error = None;
+    for attempt in 1..=ATTEMPTS {
+        match std::fs::rename(temp_path, target) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_error = Some(error);
+                if attempt < ATTEMPTS {
+                    std::thread::sleep(RETRY_DELAY);
+                }
+            }
+        }
+    }
+
+    Err(last_error.unwrap_or_else(|| std::io::Error::other("无法替换设置文件")))
 }
 
 fn temp_file_token() -> String {

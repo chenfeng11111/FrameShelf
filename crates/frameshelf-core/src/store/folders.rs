@@ -70,12 +70,14 @@ pub(crate) fn save_folder_order(
     state: &FolderOrderState,
 ) -> Result<()> {
     // 顺序是一份文件夹列表；重复存储同一个文件夹会违反主键约束。
+    // `folder_order.folder` 使用 `COLLATE NOCASE`，只折叠 ASCII 字母；去重必须用同一规则，
+    // 否则去重结果与唯一约束不一致：Unicode 折叠会把数据库视为不同的名称（如 "Ärger" 与 "ärger"）悄悄丢掉。
     let mut folders = Vec::new();
     let mut seen = HashSet::new();
 
     for folder in &state.folders {
         let trimmed = folder.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_lowercase()) {
+        if !trimmed.is_empty() && seen.insert(trimmed.to_ascii_uppercase()) {
             folders.push(trimmed.to_string());
         }
     }

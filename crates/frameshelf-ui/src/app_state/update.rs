@@ -124,10 +124,7 @@ impl ProgressTracker {
     }
 }
 
-fn send_apply(
-    tx: &UiPoster,
-    action: impl FnOnce(&mut AppState) + Send + 'static,
-) {
+fn send_apply(tx: &UiPoster, action: impl FnOnce(&mut AppState) + Send + 'static) {
     let _ = tx.send(UiMessage::Apply(Box::new(action)));
 }
 
@@ -383,9 +380,10 @@ impl AppState {
             Ok(()) => {
                 self.save_layout_snapshot();
                 self.settings.items_per_row = self.browse.items_per_row as i32;
-                if let Some(store) = &self.app_services.settings_store {
-                    let _ = store.save(&self.settings);
-                }
+                // 进程即将退出：把最终快照交给串行保存队列并等它落盘，
+                // 不再与尚未完成的异步保存并发。
+                self.persist_settings();
+                self.flush_settings();
                 // The helper waits for this process to exit before swapping files.
                 std::process::exit(0);
             }

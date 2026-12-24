@@ -63,17 +63,25 @@ pub(crate) fn update_marker_note(
     marker_id: i64,
     note: Option<&str>,
 ) -> Result<()> {
-    connection.execute(
+    let affected = connection.execute(
         "UPDATE media_markers SET note = ? WHERE id = ?;",
         params![MediaMarker::normalize_note(note), marker_id],
     )?;
-    Ok(())
+    ensure_marker_affected(affected, marker_id)
 }
 
 pub(crate) fn remove_marker(connection: &mut Connection, marker_id: i64) -> Result<()> {
-    connection.execute(
+    let affected = connection.execute(
         "DELETE FROM media_markers WHERE id = ?;",
         params![marker_id],
     )?;
+    ensure_marker_affected(affected, marker_id)
+}
+
+/// 单行更新/删除必须命中记录：影响行数为 0 说明标记已不存在，不能静默成功。
+fn ensure_marker_affected(affected: usize, marker_id: i64) -> Result<()> {
+    if affected == 0 {
+        return Err(Error::NotFound(format!("标记不存在（id={marker_id}）。")));
+    }
     Ok(())
 }

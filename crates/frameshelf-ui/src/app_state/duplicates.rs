@@ -15,12 +15,22 @@ use rune::{Key, KeyEvent, SharedWindowSpec, Tx};
 
 use super::preview_detail::{ensure_preview_player, poll_preview_player, start_preview_file};
 use super::{
-    AppState, DuplicateGroupState, DuplicateWindowState, FolderKey, MessageAction, PreviewState,
-    UiMessage,
+    AppState, DuplicateGroupState, DuplicateRow, DuplicateWindowState, FolderKey, MessageAction,
+    PreviewState, UiMessage,
 };
-use crate::thumbs::{LRU_CAP, ThumbStore};
+use crate::thumbs::ThumbStore;
 
 pub const DUPLICATE_WINDOW_KEY: &str = "duplicates";
+
+/// 查重窗口缩略图缓存的固定上限。解码后的 RGBA 常驻内存因此与候选数无关；
+/// 只有可见行（及少量预留）会请求缩略图，滚出视口的会被 LRU 回收。
+const DUPLICATE_THUMB_CAP: usize = 256;
+
+/// 可见行范围上下各多请求的行数。
+const DUPLICATE_THUMB_OVERSCAN_ROWS: usize = 8;
+
+/// 窗口尚未报告可见行时，只为列表最前面的这么多行请求缩略图。
+const DUPLICATE_THUMB_INITIAL_ROWS: usize = 64;
 
 pub fn matching_group_for(state: &DuplicateWindowState, media_id: i64) -> Option<&DuplicateGroup> {
     state
@@ -42,10 +52,11 @@ impl DuplicateWindowState {
             is_scanning: false,
             scan_text: String::new(),
             scan_percent: 0.0,
-            scan_generation: 0,
             cancel: None,
             result: None,
             groups: Vec::new(),
+            rows: Vec::new(),
+            visible_rows: 0..0,
             manual: ManualGroups::new(),
             checked: HashMap::new(),
             selected_ids: HashSet::new(),
@@ -57,8 +68,67 @@ impl DuplicateWindowState {
             scan_cancelled: false,
             pending_remove_ids: Vec::new(),
             pending_reveal_id: None,
-            thumbs: ThumbStore::default(),
+            thumbs: ThumbStore::new(DUPLICATE_THUMB_CAP),
         }
+    }
+
+    /// 重建展平后的行列表；改动 `groups` 或展开状态之后必须调用。
+    pub fn refresh_rows(&mut self) {
+        let mut rows = Vec::with_capacity(self.groups.len());
+        for (group_index, group) in self.groups.iter().enumerate() {
+            rows.push(DuplicateRow::Group(group_index));
+            if group.is_expanded {
+                for item in 0..group.group.items.len() {
+                    rows.push(DuplicateRow::Item {
+                        group: group_index,
+                        item,
+                    });
+                }
+            }
+        }
+        self.rows = rows;
+    }
+
+    /// 行号对应的成员记录。
+    pub fn row_record(&self, row: usize) -> Option<&frameshelf_core::models::MediaRecord> {
+        match self.rows.get(row)? {
+            DuplicateRow::Group(_) => None,
+            DuplicateRow::Item { group, item } => self
+                .groups
+                .get(*group)?
+                .group
+                .items
+                .get(*item)
+                .map(|candidate| &candidate.record),
+        }
+    }
+
+    /// 需要缩略图的行范围：可见行加少量预留；可见范围未知时取列表最前面的一段。
+    fn thumbnail_row_range(&self) -> std::ops::Range<usize> {
+        let total = self.rows.len();
+        if self.visible_rows.start < self.visible_rows.end && self.visible_rows.start < total {
+            let start = self
+                .visible_rows
+                .start
+                .saturating_sub(DUPLICATE_THUMB_OVERSCAN_ROWS);
+            let end = (self.visible_rows.end + DUPLICATE_THUMB_OVERSCAN_ROWS).min(total);
+            return start..end;
+        }
+        0..total.min(DUPLICATE_THUMB_INITIAL_ROWS)
+    }
+
+    fn records_in_rows(
+        &self,
+        range: std::ops::Range<usize>,
+        only_missing: bool,
+    ) -> Vec<frameshelf_core::models::MediaRecord> {
+        let end = range.end.min(self.rows.len());
+        let start = range.start.min(end);
+        (start..end)
+            .filter_map(|row| self.row_record(row))
+            .filter(|record| !only_missing || self.thumbs.needs_load(record.id))
+            .cloned()
+            .collect()
     }
 
     pub fn checked_for(&self, group: &DuplicateGroup, candidate: &DuplicateCandidate) -> bool {
@@ -88,6 +158,7 @@ impl DuplicateWindowState {
         self.tolerance_ms = tolerance_ms;
         let Some(result) = &self.result else {
             self.groups.clear();
+            self.refresh_rows();
             return;
         };
         let entries: Vec<VideoDurationEntry> = result
@@ -163,6 +234,7 @@ impl DuplicateWindowState {
             result.picture_tolerance_percent = self.picture_tolerance_percent;
             result.compared_thumbnails = compare_thumbnails;
         }
+        self.refresh_rows();
         self.sync_preview();
     }
 
@@ -202,23 +274,33 @@ impl DuplicateWindowState {
         ids
     }
 
+    /// 已勾选的数量与总大小；单次遍历，避免每个勾选项再线性查找一次。
+    fn checked_summary(&self) -> (usize, i64) {
+        let mut count = 0usize;
+        let mut bytes = 0i64;
+        for group_state in &self.groups {
+            for item in &group_state.group.items {
+                if self.checked_for(&group_state.group, item) {
+                    count += 1;
+                    bytes += item.record.size_bytes;
+                }
+            }
+        }
+        (count, bytes)
+    }
+
     pub fn checked_size(&self) -> i64 {
-        self.checked_ids()
-            .into_iter()
-            .filter_map(|id| self.candidate(id))
-            .map(|candidate| candidate.record.size_bytes)
-            .sum()
+        self.checked_summary().1
     }
 
     pub fn selection_text(&self) -> String {
-        let ids = self.checked_ids();
-        if ids.is_empty() {
+        let (count, bytes) = self.checked_summary();
+        if count == 0 {
             "勾选要移出资源库的副本".to_string()
         } else {
             format!(
-                "已选 {} 项 · 可释放约 {}",
-                ids.len(),
-                frameshelf_core::rules::format::format_size(self.checked_size())
+                "已选 {count} 项 · 可释放约 {}",
+                frameshelf_core::rules::format::format_size(bytes)
             )
         }
     }
@@ -449,12 +531,15 @@ impl AppState {
             return;
         };
         self.duplicate_thumb_generation = self.duplicate_thumb_generation.wrapping_add(1);
+        self.duplicate_scan_generation = self.duplicate_scan_generation.wrapping_add(1);
         if let Some(cancel) = duplicate.cancel.take() {
             cancel.cancel();
         }
         // Destroy the second mpv instance and release its file handle before
-        // any pending remove/reveal action runs.
-        duplicate.preview.shutdown_player();
+        // any pending remove/reveal action runs. The blocking teardown runs in
+        // the background; the child window is released back on the UI thread.
+        let poster = self.make_poster();
+        duplicate.preview.shutdown_player(Some(&poster));
         self.settings.duplicate_preview_ratio = duplicate.preview_ratio.clamp(0.15, 0.75);
         self.persist_settings();
         self.duplicate_handle.handle = None;
@@ -484,8 +569,10 @@ impl AppState {
         if let Some(cancel) = duplicate.cancel.take() {
             cancel.cancel();
         }
-        duplicate.scan_generation = duplicate.scan_generation.wrapping_add(1);
-        let generation = duplicate.scan_generation;
+        // 全局代数：窗口关闭再打开后（窗口状态里的计数会从 0 重新开始），旧扫描的结果不会
+        // 写进新窗口，也不会把新扫描的取消令牌清空。
+        self.duplicate_scan_generation = self.duplicate_scan_generation.wrapping_add(1);
+        let generation = self.duplicate_scan_generation;
         let scope_folder = duplicate.scope_folder.clone();
         let include_subfolders = duplicate.include_subfolders;
         let compare_thumbnails = duplicate.compare_thumbnails;
@@ -498,6 +585,8 @@ impl AppState {
         duplicate.scan_percent = 0.0;
         duplicate.result = None;
         duplicate.groups.clear();
+        duplicate.refresh_rows();
+        duplicate.visible_rows = 0..0;
         duplicate.checked.clear();
         duplicate.thumbs.clear();
         duplicate.selected_ids.clear();
@@ -553,7 +642,7 @@ impl AppState {
                         let Some(duplicate) = s.duplicate.as_mut() else {
                             return;
                         };
-                        if duplicate.scan_generation != generation || !duplicate.is_scanning {
+                        if s.duplicate_scan_generation != generation || !duplicate.is_scanning {
                             return;
                         }
                         duplicate.scan_percent = if progress.total > 0 {
@@ -615,7 +704,7 @@ impl AppState {
                 let Some(duplicate) = s.duplicate.as_mut() else {
                     return;
                 };
-                if duplicate.scan_generation != generation {
+                if s.duplicate_scan_generation != generation {
                     return;
                 }
                 duplicate.is_scanning = false;
@@ -657,52 +746,47 @@ impl AppState {
         self.request_duplicate_thumbnails();
     }
 
+    /// 扫描完成后为列表开头的可见行请求缩略图；其余行在滚入视口时再请求。
     pub fn request_duplicate_thumbnails(&mut self) {
-        let records: Vec<frameshelf_core::models::MediaRecord> = self
-            .duplicate
-            .as_ref()
-            .and_then(|duplicate| duplicate.result.as_ref())
-            .map(|result| {
-                result
-                    .candidates
-                    .iter()
-                    .map(|candidate| candidate.record.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if records.is_empty() {
-            return;
-        }
-        if let Some(duplicate) = self.duplicate.as_mut() {
-            // The duplicate list renders every expanded row at once; keep the
-            // whole result set in its own cache instead of cycling it through
-            // the main window's LRU budget.
-            duplicate.thumbs.set_cap(records.len().max(LRU_CAP));
-        }
-        let generation = self.duplicate_thumb_generation;
-        self.request_duplicate_thumbs_for_records(records, generation);
-    }
-
-    /// Retry any duplicate-row thumbnails that are not cached, pending or failed.
-    pub fn ensure_duplicate_thumbnails(&mut self) {
-        let Some(duplicate) = self.duplicate.as_ref() else {
+        let Some(duplicate) = self.duplicate.as_mut() else {
             return;
         };
         if duplicate.is_scanning {
             return;
         }
-        let records: Vec<frameshelf_core::models::MediaRecord> = duplicate
-            .result
-            .as_ref()
-            .map(|result| {
-                result
-                    .candidates
-                    .iter()
-                    .filter(|candidate| duplicate.thumbs.needs_load(candidate.record.id))
-                    .map(|candidate| candidate.record.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let range = duplicate.thumbnail_row_range();
+        let records = duplicate.records_in_rows(range, false);
+        if records.is_empty() {
+            return;
+        }
+        let generation = self.duplicate_thumb_generation;
+        self.request_duplicate_thumbs_for_records(records, generation);
+    }
+
+    /// 虚拟列表报告的可见行范围。
+    pub fn on_duplicate_visible_rows(&mut self, rows: std::ops::Range<usize>) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        let end = rows.end.min(duplicate.rows.len());
+        let start = rows.start.min(end);
+        if duplicate.visible_rows == (start..end) {
+            return;
+        }
+        duplicate.visible_rows = start..end;
+        self.ensure_duplicate_thumbnails();
+    }
+
+    /// 重试可见行中尚未缓存、失败或被清除的缩略图。
+    pub fn ensure_duplicate_thumbnails(&mut self) {
+        let Some(duplicate) = self.duplicate.as_mut() else {
+            return;
+        };
+        if duplicate.is_scanning {
+            return;
+        }
+        let range = duplicate.thumbnail_row_range();
+        let records = duplicate.records_in_rows(range, true);
         if records.is_empty() {
             return;
         }
@@ -814,6 +898,7 @@ impl AppState {
             && let Some(group) = duplicate.groups.get_mut(index)
         {
             group.is_expanded = !group.is_expanded;
+            duplicate.refresh_rows();
         }
     }
 
@@ -993,10 +1078,8 @@ impl AppState {
             return;
         }
         let path = candidate.record.resolve_path(services.library.root_path());
-        if !path.is_file() {
-            dup.preview.message = Some("文件不存在。".to_string());
-            return;
-        }
+        // 不在 UI 线程上检查文件是否存在（网络盘会卡住数秒）；文件若已消失，
+        // mpv 会在加载时报告错误并显示在预览区。
         if !dup.preview.show_video {
             if dup.preview.playback_lease.is_none() {
                 dup.preview.playback_lease = services

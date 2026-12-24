@@ -19,11 +19,16 @@
 │  ├─ library.db                      # SQLite 数据库（WAL 模式）
 │  ├─ library.db-wal                  # WAL 日志（运行时由 SQLite 生成）
 │  ├─ library.db-shm                  # WAL 共享内存（运行时由 SQLite 生成）
+│  ├─ pending-folder-rename.json      # 文件夹重命名的事前日志（仅在重命名进行中存在，见下）
 │  └─ thumbnails/                     # 缩略图缓存
 │     ├─ <media.id>.jpg               # 每条媒体一个缓存文件
 │     └─ <media.id>.<guid:N>.tmp      # 生成中的临时文件（完成后原子改名/清理）
 └─ ...                                # 复制/剪切导入的媒体（按文件夹组织）
 ```
+
+`pending-folder-rename.json` 是 Rust 实现新增的事前日志：重命名文件夹前先落盘，磁盘改名与
+记录改写之间崩溃（或记录改写失败且无法恢复原名）时，下次打开资源库会据此把记录补齐，
+随后删除该文件。它不属于旧版契约，旧版会忽略这个未知文件。
 
 依据：
 

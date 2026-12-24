@@ -19,10 +19,11 @@
 //! # 线程模型与 COM 初始化
 //!
 //! `IShellItemImageFactory::GetImage` 是同步阻塞调用，且 Shell 扩展必须在 STA 线程上使用。
-//! [`ShellThumbnailGenerator::new`] 会启动一个常驻的后台 STA 工作线程
-//! （`FrameShelf.ShellThumbnails.STA`），在线程内调用 `CoInitializeEx(None, COINIT_APARTMENTTHREADED)`，
-//! 之后串行处理队列中的请求，直到生成器被释放、请求通道关闭后调用 `CoUninitialize` 退出。
-//! 所有请求串行执行（旧版 `WorkerCount = 1`），调用方线程通过通道接收结果并轮询取消令牌。
+//! 每个请求都在自己的后台 STA 线程（`FrameShelf.ShellThumbnails.STA`）上执行：线程内调用
+//! `CoInitializeEx(None, COINIT_APARTMENTTHREADED)`，处理完一个请求后调用 `CoUninitialize` 退出。
+//! 调用方通过通道接收结果并轮询取消令牌；超时或取消时只放弃这一个线程（它在 `GetImage`
+//! 返回后自行退出，且不会写目标文件），后续请求不会排在一个卡住的线程后面——常驻单线程
+//! 队列一旦卡住，会让该资源库的 Shell 缩略图在进程生命周期内全部超时。
 //!
 //! # 错误语义
 //!
@@ -31,9 +32,9 @@
 
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -70,20 +71,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// 基于 Windows Shell `IShellItemImageFactory` 的缩略图生成器。
 ///
-/// 构造时启动一个常驻 STA 工作线程；`Send + Sync`，可被多个调用线程并发使用（请求在内部串行
-/// 处理）。生成器被释放时请求通道关闭，工作线程处理完当前请求后退出。
-pub struct ShellThumbnailGenerator {
-    /// 请求发送端；线程创建失败时为 `None`，此时所有请求都返回 `Ok(false)`。
-    sender: Option<Mutex<Sender<Job>>>,
-}
-
-impl std::fmt::Debug for ShellThumbnailGenerator {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ShellThumbnailGenerator")
-            .field("worker_started", &self.sender.is_some())
-            .finish()
-    }
-}
+/// 每个请求在专用的 STA 线程上执行；`Send + Sync`，可被多个调用线程并发使用。
+#[derive(Debug)]
+pub struct ShellThumbnailGenerator;
 
 impl Default for ShellThumbnailGenerator {
     fn default() -> Self {
@@ -92,19 +82,9 @@ impl Default for ShellThumbnailGenerator {
 }
 
 impl ShellThumbnailGenerator {
-    /// 创建一个生成器并启动常驻的 STA 工作线程。
+    /// 创建生成器。
     pub fn new() -> Self {
-        let (sender, receiver) = mpsc::channel::<Job>();
-        let spawn_result = thread::Builder::new()
-            .name("FrameShelf.ShellThumbnails.STA".to_string())
-            .spawn(move || worker_main(receiver));
-
-        match spawn_result {
-            Ok(_) => Self {
-                sender: Some(Mutex::new(sender)),
-            },
-            Err(_) => Self { sender: None },
-        }
+        Self
     }
 }
 
@@ -138,10 +118,6 @@ impl ThumbnailGenerator for ShellThumbnailGenerator {
     fn try_generate(&self, request: &ThumbnailRequest, cancel: &CancelToken) -> Result<bool> {
         cancel.check()?;
 
-        let Some(sender) = &self.sender else {
-            return Ok(false);
-        };
-
         let abandoned = Arc::new(AtomicBool::new(false));
         let deadline = Instant::now() + REQUEST_TIMEOUT;
         let (reply_sender, reply_receiver) = mpsc::channel();
@@ -153,14 +129,14 @@ impl ThumbnailGenerator for ShellThumbnailGenerator {
             reply: reply_sender,
         };
 
+        // 每个请求一个专用 STA 线程：`GetImage` 阻塞时只会卡住这一个请求的线程；调用方
+        // 超时或取消后直接放弃它，后续请求照常得到新的线程。
+        if thread::Builder::new()
+            .name("FrameShelf.ShellThumbnails.STA".to_string())
+            .spawn(move || worker_main(job))
+            .is_err()
         {
-            let sender = match sender.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            if sender.send(job).is_err() {
-                return Ok(false);
-            }
+            return Ok(false);
         }
 
         loop {
@@ -192,20 +168,19 @@ impl ThumbnailGenerator for ShellThumbnailGenerator {
     }
 }
 
-/// 常驻 STA 工作线程主循环。
-fn worker_main(receiver: Receiver<Job>) {
+/// 单个请求专用的 STA 线程入口：处理一个请求后退出。
+fn worker_main(job: Job) {
     // SAFETY: 当前是专用后台线程，在进入任何 Shell/COM 调用前显式初始化 STA。
     let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let initialized = init.is_ok();
 
-    for job in receiver {
-        let result = if initialized {
-            process_job(&job)
-        } else {
-            Ok(false)
-        };
-        let _ = job.reply.send(result);
-    }
+    let result = if initialized {
+        process_job(&job)
+    } else {
+        Ok(false)
+    };
+    // 调用方可能已超时或取消并丢弃了接收端；发送失败无妨。
+    let _ = job.reply.send(result);
 
     if initialized {
         // SAFETY: 与成功的 `CoInitializeEx`（含 S_FALSE）配对，且在同一线程内。

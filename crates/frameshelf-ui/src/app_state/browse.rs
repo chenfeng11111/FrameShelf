@@ -101,7 +101,11 @@ impl AppState {
     /// Stop the indexer and discard any in-flight progress notifications.
     pub fn stop_metadata_indexing(&mut self) {
         self.metadata_indexer_generation = self.metadata_indexer_generation.wrapping_add(1);
-        self.metadata_indexer = None;
+        if let Some(indexer) = self.metadata_indexer.take() {
+            // 丢弃索引器会等待它的后台线程结束，而读取器不响应取消；放到后台任务里，
+            // 不让 UI 线程等待一次不可中断的元数据读取。
+            self.spawn_task("frameshelf-indexer-dispose", move || drop(indexer));
+        }
         self.progress.metadata_index.clear();
     }
 
@@ -263,6 +267,7 @@ impl AppState {
         } else {
             None
         };
+        let selection_revision = self.browse.selection_revision;
         let backend = services.backend.clone();
         let library = services.library.clone();
         self.browse.is_loading = true;
@@ -300,9 +305,11 @@ impl AppState {
                         s.browse.items = items;
                         s.browse.error_text = None;
                         if preserve_selection {
-                            s.browse.selection.selected = preserve_selected.into_iter().collect();
-                            s.browse.selection.primary = preserve_primary;
-                            s.prune_selection();
+                            s.restore_selection_after_reload(
+                                selection_revision,
+                                preserve_selected,
+                                preserve_primary,
+                            );
                         } else {
                             s.browse.selection.clear();
                         }
@@ -320,6 +327,21 @@ impl AppState {
         });
     }
 
+    /// 查询返回后恢复选择：查询期间用户没有改动选择时恢复请求时的选择集；
+    /// 用户已经点过别处时保留用户的新选择，只剔除结果里已不存在的项。
+    fn restore_selection_after_reload(
+        &mut self,
+        selection_revision: u64,
+        preserve_selected: Vec<i64>,
+        preserve_primary: Option<i64>,
+    ) {
+        if self.browse.selection_revision == selection_revision {
+            self.browse.selection.selected = preserve_selected.into_iter().collect();
+            self.browse.selection.primary = preserve_primary;
+        }
+        self.prune_selection();
+    }
+
     pub fn reload_browse_sync(&mut self, preserve_selection: bool) {
         let Some(services) = self.services() else {
             return;
@@ -335,6 +357,7 @@ impl AppState {
         } else {
             None
         };
+        let selection_revision = self.browse.selection_revision;
         match (|| -> Result<_, String> {
             let records = services
                 .backend
@@ -371,9 +394,11 @@ impl AppState {
                 self.browse.is_loading = false;
                 self.browse.generation = self.browse.generation.wrapping_add(1);
                 if preserve_selection {
-                    self.browse.selection.selected = preserve_selected.into_iter().collect();
-                    self.browse.selection.primary = preserve_primary;
-                    self.prune_selection();
+                    self.restore_selection_after_reload(
+                        selection_revision,
+                        preserve_selected,
+                        preserve_primary,
+                    );
                 } else {
                     self.browse.selection.clear();
                 }
@@ -767,6 +792,7 @@ impl AppState {
     }
 
     fn on_selection_changed(&mut self) {
+        self.browse.selection_revision = self.browse.selection_revision.wrapping_add(1);
         self.sync_preview_to_selection(true);
         self.schedule_primary_metadata();
     }
@@ -940,16 +966,17 @@ impl AppState {
         let Some(id) = self.browse.selection.primary else {
             return;
         };
-        let Some(path) = self
-            .item_by_id(id)
-            .and_then(|item| self.current_record_path(&item.record))
-        else {
+        let Some(item) = self.item_by_id(id) else {
             return;
         };
-        if !path.is_file() {
+        // 用加载时在后台算好的“丢失”标记，避免在 UI 线程上访问文件系统（网络盘会卡住数秒）。
+        if item.is_missing {
             self.set_status("文件不存在。");
             return;
         }
+        let Some(path) = self.current_record_path(&item.record) else {
+            return;
+        };
         if tx.open_path(&path).is_ok() {
             self.set_status(format!(
                 "已用默认程序打开：{}",
@@ -959,13 +986,14 @@ impl AppState {
     }
 
     pub fn open_item_external(&mut self, id: i64, tx: &mut Tx) {
-        let Some(path) = self
-            .item_by_id(id)
-            .and_then(|item| self.current_record_path(&item.record))
-        else {
+        let Some(item) = self.item_by_id(id) else {
             return;
         };
-        if path.is_file() {
+        if item.is_missing {
+            self.set_status("文件不存在。");
+            return;
+        }
+        if let Some(path) = self.current_record_path(&item.record) {
             let _ = tx.open_path(&path);
         }
     }

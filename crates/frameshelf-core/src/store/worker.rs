@@ -50,6 +50,7 @@ impl Worker {
                 while let Ok(message) = receiver.recv() {
                     match message {
                         Message::Run(job) => {
+                            // 兜底：即使消息闭包本身 panic 也不让工作线程退出。
                             let _ = catch_unwind(AssertUnwindSafe(|| job(&mut connection)));
                         }
                         Message::Shutdown => break,
@@ -76,6 +77,9 @@ impl Worker {
     }
 
     /// 在当前工作线程上串行执行 `job` 并阻塞等待结果。
+    ///
+    /// `job` 发生 panic 时工作线程保持存活，panic 信息作为 [`Error::Other`] 回传给调用方；
+    /// 否则结果通道会随 panic 一起断开，调用方只能看到一句与原因无关的 "store worker is closed"。
     pub(crate) fn run<T, F>(&self, job: F) -> Result<T>
     where
         T: Send + 'static,
@@ -83,7 +87,13 @@ impl Worker {
     {
         let (result_sender, result_receiver) = mpsc::channel::<Result<T>>();
         let message = Message::Run(Box::new(move |connection| {
-            let result = job(connection);
+            let result = match catch_unwind(AssertUnwindSafe(|| job(connection))) {
+                Ok(result) => result,
+                Err(payload) => Err(Error::Other(format!(
+                    "store worker job panicked: {}",
+                    panic_payload_text(payload.as_ref())
+                ))),
+            };
             let _ = result_sender.send(result);
         }));
 
@@ -114,6 +124,17 @@ impl Drop for Worker {
         {
             let _ = handle.join();
         }
+    }
+}
+
+/// 提取 panic 载荷里的文本，供错误信息回传。
+fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_string()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "unknown panic payload".to_string()
     }
 }
 

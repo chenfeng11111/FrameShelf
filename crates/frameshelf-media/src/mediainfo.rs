@@ -446,8 +446,9 @@ impl MetadataReader for MediaInfoReader {
         cancel.check()?;
 
         let Some(mut handle) = self.lib.new_handle() else {
-            cancel.check()?;
-            return Ok(None);
+            // 基础设施故障（原生库无法创建句柄），不是“这个文件读不出信息”：
+            // 调用方不得据此把文件记为“已分析但没有结果”。
+            return Err(Error::Other("MediaInfo 无法创建读取句柄。".to_string()));
         };
 
         // 保持数值为原始文本并禁用网络访问（与 spike 一致）。

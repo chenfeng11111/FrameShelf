@@ -76,19 +76,8 @@ pub fn build(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 && let Ok(index) = id.parse::<usize>()
                 && let Some(item) = s.settings.recent_libraries.get(index).cloned()
             {
-                if std::path::Path::new(&item.path).is_dir() {
-                    s.open_library_async(item.path, None);
-                } else {
-                    frameshelf_core::services::settings::remove_recent_library(
-                        &mut s.settings,
-                        &item.path,
-                    );
-                    s.persist_settings();
-                    s.show_error(
-                        "无法打开资源库",
-                        "该最近资源库目录不存在，已从最近列表移除。",
-                    );
-                }
+                // 目录存在性检查在后台进行，不在 UI 线程上访问文件系统。
+                s.open_recent_library(item.path);
             }
         });
     });

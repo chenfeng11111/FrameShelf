@@ -3,7 +3,7 @@
 use crate::models::MediaMarker;
 use crate::traits::LibraryBackend;
 
-use super::{TestLibrary, expect_invalid, expect_sqlite_error, library_video};
+use super::{TestLibrary, expect_invalid, expect_not_found, expect_sqlite_error, library_video};
 
 #[test]
 fn a_video_keeps_multiple_markers_in_position_order() {
@@ -173,4 +173,14 @@ fn markers_need_an_existing_media_item() {
     let store = test.open_store();
 
     expect_sqlite_error(store.add_marker(9_999, 1_000, Some("没有这个媒体")));
+}
+
+#[test]
+fn updating_or_removing_a_missing_marker_is_rejected() {
+    let test = TestLibrary::new();
+    let store = test.open_store();
+
+    let expected = "标记不存在（id=9999）。";
+    expect_not_found(store.update_marker_note(9_999, Some("备注")), expected);
+    expect_not_found(store.remove_marker(9_999), expected);
 }

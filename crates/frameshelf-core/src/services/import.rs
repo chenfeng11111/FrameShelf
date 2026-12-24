@@ -14,6 +14,8 @@
 //! - 目标位置已有同名文件时：只有大小、完整精度的修改时间与文件内容都相同才视为相同文件，
 //!   此时不传输并直接登记目标文件（移动模式下原文件保留在原处并记录一条说明）；否则按
 //!   `名称 (1).扩展名` 的顺序寻找空闲文件名，绝不覆盖已有文件。
+//! - 剪切移动从不覆盖已有目标：同卷优先使用硬链接（目标已存在时原子失败），跨卷退回
+//!   “复制 + 落盘 + 删除源文件”；扫描来源文件夹时不进入目录联接与符号链接目录。
 //! - 剪切移动完成后清理因此变空的源文件夹（先删最深层级，仍含其他文件或位于资源库内
 //!   的文件夹保持不动）。
 //! - 进度对每个候选文件报告一次；取消时已处理的批次会先写入存储层，已导入的项保留在
@@ -29,8 +31,8 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use std::fs::{self, File, FileTimes, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -44,14 +46,12 @@ use crate::rules::media_formats;
 use crate::services::path_guard;
 use crate::traits::LibraryBackend;
 
+use super::file_ops::{self, COPY_BUFFER_SIZE};
 use super::library::{format_utc_now, format_utc_time};
 use super::scanner;
 
 /// 每批写入存储层的媒体记录数量（旧版 `BatchSize = 100`）。
 const BATCH_SIZE: usize = 100;
-
-/// 复制文件时使用的缓冲区大小（旧版 `CopyBufferSize = 1 MiB`）。
-const COPY_BUFFER_SIZE: usize = 1024 * 1024;
 
 /// 导入服务的无状态包装类型（对应旧版 `ImportService`）。
 #[derive(Debug, Clone, Copy, Default)]
@@ -273,7 +273,7 @@ fn process_plan(
                 ))
             })?;
 
-            copy_file(source_path, target_path, timestamp, cancel)?;
+            file_ops::copy_file(source_path, target_path, timestamp, cancel)?;
             transfer = Some(Transfer {
                 source: source_path.to_path_buf(),
                 target: target_path.to_path_buf(),
@@ -360,10 +360,13 @@ fn rollback_transfer(transfer: &Transfer) -> io::Result<()> {
                 "原位置已存在同名文件",
             ));
         }
-        if let Some(parent) = transfer.source.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::rename(&transfer.target, &transfer.source)
+
+        // 回滚不可取消，也不覆盖原位置上的文件；跨卷时同样退回“复制 + 删除”。
+        file_ops::move_file_no_replace(&transfer.target, &transfer.source, &CancelToken::new())
+            .map_err(|error| match error {
+                Error::Io(error) => error,
+                other => io::Error::other(other.to_string()),
+            })
     } else {
         fs::remove_file(&transfer.target)
     }
@@ -437,7 +440,7 @@ fn enumerate_candidates_core(
         let path = Path::new(&full_path);
 
         if path.is_dir() {
-            let items = match scanner::scan_folder(&full_path, recursive) {
+            let items = match scanner::scan_folder(&full_path, recursive, cancel) {
                 Ok(items) => items,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(_) => continue,
@@ -748,77 +751,11 @@ fn find_free_target_path(desired_path: &str, claimed_targets: &HashSet<String>) 
     unreachable!("空闲文件名查找不会无限循环")
 }
 
-/// 复制文件并保留修改时间（对应旧版 `CopyFileAsync`）。
-///
-/// 目标以 `CreateNew` 打开，绝不覆盖已有文件；复制失败或取消时尽量删除不完整的目标文件。
-fn copy_file(
-    source_path: &Path,
-    target_path: &Path,
-    last_write_time: SystemTime,
-    cancel: &CancelToken,
-) -> Result<()> {
-    if let Some(target_directory) = target_path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(target_directory)?;
-    }
-
-    let result = (|| -> Result<()> {
-        let mut source = File::open(source_path)?;
-        let mut target = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target_path)?;
-        let mut buffer = vec![0u8; COPY_BUFFER_SIZE];
-
-        loop {
-            cancel.check()?;
-            let read = source.read(&mut buffer)?;
-
-            if read == 0 {
-                break;
-            }
-
-            target.write_all(&buffer[..read])?;
-        }
-
-        target.set_times(FileTimes::new().set_modified(last_write_time))?;
-        // 落盘后再报告成功：断电后不会出现“记录已在、文件内容只有一半”的状态。
-        target.sync_all()?;
-        Ok(())
-    })();
-
-    if let Err(error) = result {
-        try_delete(target_path);
-        return Err(error);
-    }
-
-    Ok(())
-}
-
 /// 移动文件（对应旧版 `MoveFile`）：不覆盖已有目标、保留时间戳，失败时源文件保持完好。
+///
+/// 同卷优先使用硬链接（目标已存在时原子失败），跨卷退回“复制 + 落盘 + 删除源文件”。
 fn move_file(source_path: &Path, target_path: &Path, cancel: &CancelToken) -> Result<()> {
-    cancel.check()?;
-
-    if let Some(target_directory) = target_path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(target_directory)?;
-    }
-
-    // Rust 的 fs::rename 在 Windows 上可能覆盖已有目标；这里先检查，与旧版 File.Move
-    // “永不覆盖”的语义保持一致（无法完全消除与外部进程之间的竞态）。
-    if fs::symlink_metadata(target_path).is_ok() {
-        return Err(Error::Io(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!("目标文件已存在：{}", target_path.display()),
-        )));
-    }
-
-    fs::rename(source_path, target_path)?;
-    Ok(())
+    file_ops::move_file_no_replace(source_path, target_path, cancel)
 }
 
 /// 删除移动导入之后已变空的文件夹，先处理最深的层级。
@@ -870,6 +807,8 @@ fn remove_empty_source_directories(library: &Library, candidates: &[Candidate]) 
 }
 
 /// 递归收集目录下的全部子目录（不含 `root` 自身）。
+///
+/// 目录联接与符号链接目录不会被收集：清理空目录绝不能伸到它们指向的位置。
 fn collect_directories_recursive(root: &Path) -> io::Result<Vec<String>> {
     let mut directories = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -881,7 +820,7 @@ fn collect_directories_recursive(root: &Path) -> io::Result<Vec<String>> {
             let path = entry.path();
             let is_directory = file_type.is_dir() || (file_type.is_symlink() && path.is_dir());
 
-            if is_directory {
+            if is_directory && !path_guard::is_reparse_point(&path) {
                 directories.push(path.to_string_lossy().into_owned());
                 pending.push(path);
             }
@@ -920,11 +859,6 @@ fn folder_of(stored_path: &str) -> String {
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-/// 尝试删除不完整的复制目标；失败时忽略（旧版 `TryDelete`）。
-fn try_delete(path: &Path) {
-    let _ = fs::remove_file(path);
 }
 
 /// 把时刻向下截断到整秒后，返回自 Unix 纪元起的秒数。
@@ -1204,8 +1138,9 @@ mod tests {
     }
 
     fn set_modified_time(path: &Path, time: SystemTime) {
-        let file = OpenOptions::new().write(true).open(path).unwrap();
-        file.set_times(FileTimes::new().set_modified(time)).unwrap();
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_times(fs::FileTimes::new().set_modified(time))
+            .unwrap();
     }
 
     fn utc_time(
@@ -1875,6 +1810,45 @@ mod tests {
             modified_second(&first.resolve_path(library.root_path())),
             epoch_second_floor(timestamp)
         );
+    }
+
+    #[test]
+    fn move_mode_never_scans_or_cleans_through_linked_directories() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_test_store(&library);
+
+        let source_folder = workspace_path(&workspace, "来源");
+        create_file(&workspace, r"来源\a.jpg", b"image", None);
+
+        // 链接指向来源目录之外：其中的媒体不能被导入，其中的空目录也不能被清理。
+        let outside = workspace_path(&workspace, "外部");
+        create_file(&workspace, r"外部\secret.jpg", b"secret", None);
+        fs::create_dir_all(outside.join("empty-sub")).unwrap();
+        let link = source_folder.join("link");
+        if std::os::windows::fs::symlink_dir(&outside, &link).is_err() {
+            // 创建符号链接需要特权；没有特权时跳过本测试。
+            return;
+        }
+
+        let result = import(
+            &library,
+            store.as_ref(),
+            &ImportRequest {
+                source_paths: vec![path_text(&source_folder)],
+                mode: ImportMode::Move,
+                target_folder: None,
+                recursive: true,
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        assert_eq!(result.imported_count, 1);
+        assert!(outside.join("secret.jpg").is_file());
+        assert!(outside.join("empty-sub").is_dir());
+        assert!(link.exists());
     }
 
     #[test]

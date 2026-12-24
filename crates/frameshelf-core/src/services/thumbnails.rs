@@ -4,9 +4,9 @@
 //! `Services/ThumbnailCache.cs`：
 //!
 //! - [`ThumbnailService`] 负责缓存命中判断、按优先级调用注入的 [`ThumbnailGenerator`]、
-//!   生成临时文件后原子改名、全局串行化、播放占用延后与同记录并发请求合并；
-//! - [`ThumbnailCache`] 负责访问时间（写入缩略图文件自身的最后访问时间）、目录大小内存跟踪
-//!   以及按最久未使用顺序把缓存清理到上限的 90%。
+//!   生成临时文件后原子改名、限制同时生成的数量、播放占用延后与同记录并发请求合并；
+//! - [`ThumbnailCache`] 负责访问时间（写入缩略图文件自身的最后访问时间）、目录大小内存跟踪、
+//!   保护刚交给调用方的缩略图以及按最久未使用顺序把缓存清理到上限的 90%。
 //!
 //! 某条记录的缩略图保存为
 //! `<资源库根>/.frameshelf/thumbnails/<id>.jpg`，当媒体文件在缩略图生成之后被修改
@@ -50,6 +50,22 @@ const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// 等待同一条记录的共享生成任务的最长时间；超过后等待者放弃（leader 仍可继续）。
 const IN_FLIGHT_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// 同时生成的缩略图数量上限。旧版是全局串行（1），一个卡住的文件会让网格里所有其它
+/// 缩略图一起排队；放宽到 2 之后，卡住的文件最多占住一半的生成能力。
+const GENERATION_CONCURRENCY: usize = 2;
+
+/// 刚交给调用方的缩略图在这段时间内不会被缓存清理删除：调用方可能还没来得及读取它。
+const PIN_DURATION: Duration = Duration::from_secs(60);
+
+/// 保护中的缩略图数量达到该值时，先清掉已过期的条目。
+const MAX_PINNED_ENTRIES: usize = 4096;
+
+/// 缩略图改名覆盖旧文件时的尝试次数；目标被短暂占用（资源管理器、杀毒软件）时重试。
+const RENAME_ATTEMPTS: usize = 3;
+
+/// 两次改名尝试之间的等待。
+const RENAME_RETRY_DELAY: Duration = Duration::from_millis(50);
+
 /// 生成临时文件唯一标识的进程内计数器。
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -59,45 +75,50 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// 可取消的互斥锁（对应旧版 `SemaphoreSlim(1, 1)` 的 `WaitAsync(cancellationToken)`）。
+/// 可取消的计数信号量（对应旧版 `SemaphoreSlim` 的 `WaitAsync(cancellationToken)`）。
 ///
-/// 同步 API 中等待锁时按短间隔轮询取消令牌，避免调用方取消后仍一直阻塞。
+/// 同步 API 中等待许可时按短间隔轮询取消令牌，避免调用方取消后仍一直阻塞。
 #[derive(Debug)]
 struct Gate {
-    locked: Mutex<bool>,
+    available: Mutex<usize>,
     changed: Condvar,
 }
 
 impl Gate {
+    /// 只有一个许可的互斥锁。
     fn new() -> Self {
+        Self::with_permits(1)
+    }
+
+    fn with_permits(permits: usize) -> Self {
         Self {
-            locked: Mutex::new(false),
+            available: Mutex::new(permits.max(1)),
             changed: Condvar::new(),
         }
     }
 
     fn acquire(&self, cancel: &CancelToken) -> Result<GateGuard<'_>> {
         cancel.check()?;
-        let mut locked = lock(&self.locked);
+        let mut available = lock(&self.available);
 
         loop {
-            if !*locked {
-                *locked = true;
+            if *available > 0 {
+                *available -= 1;
                 return Ok(GateGuard { gate: self });
             }
 
             cancel.check()?;
             let (next, _) = self
                 .changed
-                .wait_timeout(locked, WAIT_POLL_INTERVAL)
+                .wait_timeout(available, WAIT_POLL_INTERVAL)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            locked = next;
+            available = next;
         }
     }
 
     fn release(&self) {
-        let mut locked = lock(&self.locked);
-        *locked = false;
+        let mut available = lock(&self.available);
+        *available += 1;
         self.changed.notify_all();
     }
 }
@@ -128,6 +149,8 @@ impl Drop for GateGuard<'_> {
 pub struct ThumbnailCache {
     /// 规范化（小写）后的缓存目录 -> 已记录的大小。
     usages: Mutex<HashMap<String, CacheUsage>>,
+    /// 规范化（小写）后的缩略图路径 -> 保护截止时刻。
+    pinned: Mutex<HashMap<String, Instant>>,
     /// 清理操作串行化（对应旧版 `SemaphoreSlim _trimGate`）。
     trim_gate: Gate,
 }
@@ -155,7 +178,37 @@ impl ThumbnailCache {
     pub fn new() -> Self {
         Self {
             usages: Mutex::new(HashMap::new()),
+            pinned: Mutex::new(HashMap::new()),
             trim_gate: Gate::new(),
+        }
+    }
+
+    /// 保护一张刚交给调用方的缩略图：[`Self::trim`] 在 [`PIN_DURATION`] 内不会删除它。
+    ///
+    /// 命中缓存的路径会立即返回给界面，界面随后才去读取并解码；清理若在这之间删掉文件，
+    /// 界面会把该记录记为“本次会话不再重试”。新生成的缩略图同样受保护。
+    pub fn pin(&self, thumbnail_path: &Path) {
+        let mut pinned = lock(&self.pinned);
+        let now = Instant::now();
+
+        if pinned.len() >= MAX_PINNED_ENTRIES {
+            pinned.retain(|_, until| *until > now);
+        }
+
+        pinned.insert(pin_key(thumbnail_path), now + PIN_DURATION);
+    }
+
+    fn is_pinned(&self, thumbnail_path: &Path) -> bool {
+        let key = pin_key(thumbnail_path);
+        let mut pinned = lock(&self.pinned);
+
+        match pinned.get(&key) {
+            Some(until) if *until > Instant::now() => true,
+            Some(_) => {
+                pinned.remove(&key);
+                false
+            }
+            None => false,
         }
     }
 
@@ -251,8 +304,9 @@ impl ThumbnailCache {
     /// 返回删除的缩略图数量。
     ///
     /// 只统计 `directory` 顶层的 `.jpg` 文件（扩展名比较不区分大小写，不递归）。删除时按
-    /// 最后访问时间升序、同一时间按完整路径 Ordinal 升序逐个删除；删除失败的条目保留，
-    /// 留待下次清理重试。取消时返回 [`Error::Cancelled`]。
+    /// 最后访问时间升序、同一时间按完整路径 Ordinal 升序逐个删除；刚交给调用方、仍在保护期
+    /// 内的缩略图（[`Self::pin`]）以及删除失败的条目保留，留待下次清理重试。取消时返回
+    /// [`Error::Cancelled`]。
     pub fn trim(&self, directory: &Path, limit_bytes: i64, cancel: &CancelToken) -> Result<usize> {
         if limit_bytes <= 0 {
             return Ok(0);
@@ -284,6 +338,11 @@ impl ThumbnailCache {
             }
 
             cancel.check()?;
+
+            // 刚交给调用方的缩略图可能还没被读取：跳过，留到保护期结束后再清理。
+            if self.is_pinned(&entry.path) {
+                continue;
+            }
 
             match fs::remove_file(&entry.path) {
                 Ok(()) => {
@@ -317,6 +376,10 @@ impl ThumbnailCache {
 
 fn usage_key(directory: &Path) -> String {
     directory.to_string_lossy().to_lowercase()
+}
+
+fn pin_key(thumbnail_path: &Path) -> String {
+    thumbnail_path.to_string_lossy().to_lowercase()
 }
 
 /// 对应旧版 `(long)(limitBytes * TrimTargetRatio)`（向上限的 90% 取整）。
@@ -512,7 +575,7 @@ impl ThumbnailService {
             cache: Arc::new(ThumbnailCache::new()),
             playback,
             cache_limit_bytes,
-            generation_gate: Gate::new(),
+            generation_gate: Gate::with_permits(GENERATION_CONCURRENCY),
             in_flight: Mutex::new(HashMap::new()),
         }
     }
@@ -552,8 +615,9 @@ impl ThumbnailService {
         match status {
             CacheStatus::MediaMissing => return Ok(None),
             CacheStatus::Fresh => {
-                // 缩略图正在使用中，因此不会是缓存上限下次删除的对象。上限本身在后台检查：
-                // 显示卡片从不等待目录扫描。
+                // 缩略图正在使用中，因此不会是缓存上限下次删除的对象：先保护它，再在后台
+                // 更新访问时间并检查上限；显示卡片从不等待目录扫描。
+                self.cache.pin(&thumbnail_path);
                 self.schedule_cache_maintenance(library, &thumbnail_path);
                 return Ok(Some(thumbnail_path));
             }
@@ -680,10 +744,10 @@ impl ThumbnailService {
             });
     }
 
-    /// 播放占用延后与全局串行化循环。
+    /// 播放占用延后与生成许可循环。
     ///
-    /// 正向该文件播放时先等待，播放暂停或结束后再生成；随后取得串行化锁，保证整个服务同一
-    /// 时刻只生成一张缩略图（包括 libmpv 截帧）。等待锁期间可能又开始了播放，此时释放锁后
+    /// 正向该文件播放时先等待，播放暂停或结束后再生成；随后取得生成许可（同一时刻最多
+    /// [`GENERATION_CONCURRENCY`] 张）。等待许可期间可能又开始了播放，此时释放许可后
     /// 重新等待。
     fn generate_core(
         &self,
@@ -764,20 +828,31 @@ impl ThumbnailService {
 
         let previous_bytes = get_file_length(thumbnail_path);
 
-        // 缩略图会立即出现；写了一半的文件永远不会暴露出来。
-        match fs::rename(temp_path, thumbnail_path) {
-            Ok(()) => {
-                let current_bytes = get_file_length(thumbnail_path);
-                self.cache.track(directory, current_bytes - previous_bytes);
-            }
-            Err(_) => {
-                return Ok(if thumbnail_path.is_file() {
-                    Some(thumbnail_path.to_path_buf())
-                } else {
-                    None
-                });
+        // 缩略图会立即出现；写了一半的文件永远不会暴露出来。目标被短暂占用时重试几次；
+        // 仍然失败则本次生成视为失败——绝不返回已经过期的旧缩略图（它下次会被重新生成）。
+        let mut renamed = false;
+        for attempt in 1..=RENAME_ATTEMPTS {
+            match fs::rename(temp_path, thumbnail_path) {
+                Ok(()) => {
+                    renamed = true;
+                    break;
+                }
+                Err(_) if attempt < RENAME_ATTEMPTS => {
+                    cancel.check()?;
+                    thread::sleep(RENAME_RETRY_DELAY);
+                }
+                Err(_) => break,
             }
         }
+
+        if !renamed {
+            return Ok(None);
+        }
+
+        let current_bytes = get_file_length(thumbnail_path);
+        self.cache.track(directory, current_bytes - previous_bytes);
+        // 新缩略图马上要交给调用方读取：先保护它，再做缓存上限清理。
+        self.cache.pin(thumbnail_path);
 
         // 旧版生成完成后调用 EnsureCacheWithinLimitAsync(library)，不传本次取消令牌。
         let _ = self.ensure_cache_within_limit(library, &CancelToken::new());
@@ -1649,6 +1724,27 @@ mod tests {
         assert!(workspace.path().join("1.jpg").exists());
     }
 
+    #[test]
+    fn cache_trim_keeps_recently_returned_thumbnails() {
+        let workspace = tempdir().unwrap();
+        let cache = ThumbnailCache::new();
+
+        let oldest = create_entry(workspace.path(), "1.jpg", 100, 3.0);
+        let middle = create_entry(workspace.path(), "2.jpg", 100, 2.0);
+        let newest = create_entry(workspace.path(), "3.jpg", 100, 1.0);
+        // 最旧的一张刚交给调用方：即使它排在删除顺序的最前面也必须保留。
+        cache.pin(&oldest);
+
+        let deleted = cache
+            .trim(workspace.path(), 250, &CancelToken::new())
+            .unwrap();
+
+        assert_eq!(1, deleted);
+        assert!(oldest.exists());
+        assert!(!middle.exists());
+        assert!(newest.exists());
+    }
+
     #[cfg(windows)]
     fn hold_file_open(path: &Path) -> fs::File {
         use std::os::windows::fs::OpenOptionsExt;
@@ -1967,13 +2063,7 @@ mod tests {
         let probe_calls_for_probe = Arc::clone(&probe_calls);
         let probe: Probe = Arc::new(move |_request: &ThumbnailRequest| {
             if probe_calls_for_probe.fetch_add(1, Ordering::SeqCst) == 0 {
-                started_tx
-                    .lock()
-                    .unwrap()
-                    .take()
-                    .unwrap()
-                    .send(())
-                    .unwrap();
+                started_tx.lock().unwrap().take().unwrap().send(()).unwrap();
                 release_rx.lock().unwrap().recv().unwrap();
             }
         });
@@ -1984,8 +2074,7 @@ mod tests {
         let waiter_cancel = CancelToken::new();
 
         thread::scope(|scope| {
-            let leader =
-                scope.spawn(|| service.get_thumbnail(&library, &record, &leader_cancel));
+            let leader = scope.spawn(|| service.get_thumbnail(&library, &record, &leader_cancel));
             started_rx.recv().unwrap();
 
             let waiter = scope.spawn(|| service.get_thumbnail(&library, &record, &waiter_cancel));
@@ -2006,13 +2095,15 @@ mod tests {
     }
 
     #[test]
-    fn generation_is_serialized_across_different_records() {
+    fn generation_concurrency_is_bounded() {
         let workspace = tempdir().unwrap();
         let library = library_in(&workspace);
         let first = create_record(21, "a.jpg", MediaKind::Image);
         let second = create_record(22, "b.jpg", MediaKind::Image);
+        let third = create_record(25, "c.jpg", MediaKind::Image);
         create_media_file(&library, &first);
         create_media_file(&library, &second);
+        create_media_file(&library, &third);
 
         let generator =
             Arc::new(FakeGenerator::new("shell").with_delay(Duration::from_millis(150)));
@@ -2023,6 +2114,7 @@ mod tests {
             let handles = [
                 scope.spawn(|| service.get_thumbnail(&library, &first, &cancel)),
                 scope.spawn(|| service.get_thumbnail(&library, &second, &cancel)),
+                scope.spawn(|| service.get_thumbnail(&library, &third, &cancel)),
             ];
             handles
                 .into_iter()
@@ -2033,8 +2125,12 @@ mod tests {
         for result in results {
             assert!(result.unwrap().is_some());
         }
-        assert_eq!(2, generator.calls());
-        assert_eq!(1, generator.max_concurrency());
+        assert_eq!(3, generator.calls());
+        let max = generator.max_concurrency();
+        assert!(
+            (1..=GENERATION_CONCURRENCY).contains(&max),
+            "unexpected generation concurrency: {max}"
+        );
     }
 
     #[test]
@@ -2080,8 +2176,10 @@ mod tests {
         let service = Arc::new(service_with(vec![Arc::clone(&generator)], &coordinator, 0));
         let cancel = CancelToken::new();
 
-        // 先手动占住串行锁，模拟另一张缩略图正在生成。
-        let gate_guard = service.generation_gate.acquire(&cancel).unwrap();
+        // 先手动占住全部生成许可，模拟其它缩略图正在生成。
+        let gate_guards: Vec<_> = (0..GENERATION_CONCURRENCY)
+            .map(|_| service.generation_gate.acquire(&cancel).unwrap())
+            .collect();
         let pending = {
             let service = Arc::clone(&service);
             let library = library.clone();
@@ -2090,14 +2188,14 @@ mod tests {
             thread::spawn(move || service.get_thumbnail(&library, &record, &cancel))
         };
 
-        // 给等待方足够时间通过播放检查并阻塞在串行锁上。
+        // 给等待方足够时间通过播放检查并阻塞在生成许可上。
         thread::sleep(Duration::from_millis(200));
         assert_eq!(0, generator.calls());
 
-        // 在等待锁期间开始播放：释放锁后应先复查播放状态并重新等待。
+        // 在等待许可期间开始播放：取得许可后应先复查播放状态并重新等待。
         let media_path_text = media_path.to_string_lossy().into_owned();
         let lease = coordinator.begin_playback(&media_path_text).unwrap();
-        drop(gate_guard);
+        drop(gate_guards);
 
         thread::sleep(Duration::from_millis(200));
         assert_eq!(0, generator.calls());
@@ -2108,6 +2206,67 @@ mod tests {
         let result = pending.join().unwrap().unwrap();
         assert_eq!(Some(thumbnail_path(&library, &record)), result);
         assert_eq!(1, generator.calls());
+    }
+
+    #[test]
+    fn a_freshly_returned_thumbnail_survives_an_immediate_trim() {
+        let workspace = tempdir().unwrap();
+        let library = library_in(&workspace);
+        let record = create_record(32, "a.jpg", MediaKind::Image);
+        create_media_file(&library, &record);
+
+        let generator = Arc::new(FakeGenerator::new("shell"));
+        let service = service_with(vec![Arc::clone(&generator)], &playback(), 0);
+
+        // 第一次生成并返回；第二次命中缓存。
+        let first = service
+            .get_thumbnail(&library, &record, &CancelToken::new())
+            .unwrap()
+            .unwrap();
+        let second = service
+            .get_thumbnail(&library, &record, &CancelToken::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, second);
+
+        // 命中后立即把缓存清理到极小的上限：刚返回的缩略图必须保留。
+        let deleted = service
+            .cache()
+            .trim(&library.thumbnail_directory(), 1, &CancelToken::new())
+            .unwrap();
+        assert_eq!(0, deleted);
+        assert!(second.is_file());
+    }
+
+    // 旧缩略图被独占打开时无法被替换：不能把已经过期的旧图交给调用方。
+    #[cfg(windows)]
+    #[test]
+    fn a_stale_thumbnail_that_cannot_be_replaced_is_not_returned() {
+        let workspace = tempdir().unwrap();
+        let library = library_in(&workspace);
+        let record = create_record(31, "a.jpg", MediaKind::Image);
+        let media_path = create_media_file(&library, &record);
+
+        let stale = thumbnail_path(&library, &record);
+        fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        fs::write(&stale, FAKE_JPEG).unwrap();
+        // 媒体文件比缩略图新：缓存已过期，必须重新生成。
+        set_modified(&stale, now_minus(Duration::from_secs(3600)));
+        set_modified(&media_path, SystemTime::now());
+        let handle = hold_file_open(&stale);
+
+        let generator = Arc::new(FakeGenerator::new("shell"));
+        let service = service_with(vec![Arc::clone(&generator)], &playback(), 0);
+
+        let result = service
+            .get_thumbnail(&library, &record, &CancelToken::new())
+            .unwrap();
+
+        assert_eq!(None, result);
+        assert_eq!(1, generator.calls());
+        assert_no_temporary_files(&library.thumbnail_directory());
+
+        drop(handle);
     }
 
     #[test]

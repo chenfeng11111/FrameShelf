@@ -170,15 +170,22 @@ impl AppState {
             self.set_new_library_error("请选择资源库文件夹。".to_string());
             return;
         }
-        if !Path::new(&folder).is_dir() {
-            self.set_new_library_error("文件夹不存在，请重新选择。".to_string());
-            return;
-        }
         let mut name = state.name_edit.text.trim().to_string();
         if name.is_empty() {
             name = folder_display_name(&folder);
         }
-        self.open_library_async(folder, Some(name));
+        // 目录存在性检查会访问文件系统（网络盘可能卡住数秒），放到后台任务里。
+        let tx = self.make_poster();
+        self.spawn_task("frameshelf-check-library-folder", move || {
+            let exists = Path::new(&folder).is_dir();
+            let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                if exists {
+                    s.open_library_async(folder, Some(name));
+                } else {
+                    s.set_new_library_error("文件夹不存在，请重新选择。".to_string());
+                }
+            })));
+        });
     }
 
     fn set_new_library_error(&mut self, error: String) {
@@ -213,8 +220,6 @@ impl AppState {
         let Some(DialogState::Import(state)) = self.dialog.as_mut() else {
             return;
         };
-        state.candidate_token = state.candidate_token.wrapping_add(1);
-        let token = state.candidate_token;
         let sources = state.sources.clone();
         if sources.is_empty() {
             state.candidate_count = 0;
@@ -225,6 +230,9 @@ impl AppState {
         }
         state.is_enumerating = true;
         state.candidate_text = "正在扫描来源…".to_string();
+        // 全局代数：对话框重建后旧扫描的结果不会写进新对话框（对话框状态里的计数会从 0 重新开始）。
+        self.import_candidate_generation = self.import_candidate_generation.wrapping_add(1);
+        let generation = self.import_candidate_generation;
         let tx = self.make_poster();
         self.spawn_task("frameshelf-enumerate-import", move || {
             let cancel = CancelToken::new();
@@ -236,12 +244,12 @@ impl AppState {
                 })
                 .map_err(|e| e.to_string());
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                if s.import_candidate_generation != generation {
+                    return;
+                }
                 let Some(DialogState::Import(state)) = s.dialog.as_mut() else {
                     return;
                 };
-                if state.candidate_token != token {
-                    return;
-                }
                 state.is_enumerating = false;
                 match result {
                     Ok((count, size)) => {
@@ -545,11 +553,12 @@ impl AppState {
         if selected.is_empty() {
             return;
         }
+        let selected_set: HashSet<i64> = selected.iter().copied().collect();
         let records: Vec<MediaRecord> = self
             .browse
             .items
             .iter()
-            .filter(|item| selected.contains(&item.record.id))
+            .filter(|item| selected_set.contains(&item.record.id))
             .map(|item| item.record.clone())
             .collect();
         let library_records: Vec<&MediaRecord> = records
@@ -631,11 +640,12 @@ impl AppState {
         };
         // Stop playback before moving files so the player releases its handles.
         self.stop_preview_internal();
+        let id_set: HashSet<i64> = ids.iter().copied().collect();
         let records: Vec<MediaRecord> = self
             .browse
             .items
             .iter()
-            .filter(|item| ids.contains(&item.record.id))
+            .filter(|item| id_set.contains(&item.record.id))
             .map(|item| item.record.clone())
             .collect();
         self.dialog = None;
@@ -940,11 +950,12 @@ impl AppState {
                 let ids = media_ids.clone();
                 let new_name = text.clone();
                 let is_batch = ids.len() > 1;
+                let id_set: HashSet<i64> = ids.iter().copied().collect();
                 let records: Vec<MediaRecord> = self
                     .browse
                     .items
                     .iter()
-                    .filter(|item| ids.contains(&item.record.id))
+                    .filter(|item| id_set.contains(&item.record.id))
                     .map(|item| item.record.clone())
                     .collect();
                 if records.is_empty() {
@@ -1214,11 +1225,12 @@ impl AppState {
             self.show_error("移出资源库失败", "回收站服务不可用，无法移出文件。");
             return;
         };
+        let id_set: HashSet<i64> = ids.iter().copied().collect();
         let records: Vec<MediaRecord> = self
             .browse
             .items
             .iter()
-            .filter(|item| ids.contains(&item.record.id))
+            .filter(|item| id_set.contains(&item.record.id))
             .map(|item| item.record.clone())
             .collect();
         if records.is_empty() {
@@ -1287,11 +1299,12 @@ impl AppState {
         let Some(DialogState::TagPicker(picker)) = &self.dialog else {
             return (HashSet::new(), HashSet::new());
         };
+        let wanted: HashSet<i64> = picker.media_ids.iter().copied().collect();
         let items: Vec<&super::BrowseItem> = self
             .browse
             .items
             .iter()
-            .filter(|item| picker.media_ids.contains(&item.record.id))
+            .filter(|item| wanted.contains(&item.record.id))
             .collect();
         let total = items.len();
         if total == 0 {

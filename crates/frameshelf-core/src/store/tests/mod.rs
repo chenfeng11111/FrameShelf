@@ -145,6 +145,16 @@ pub(crate) fn expect_invalid<T: std::fmt::Debug>(
     }
 }
 
+pub(crate) fn expect_not_found<T: std::fmt::Debug>(
+    result: crate::error::Result<T>,
+    expected_message: &str,
+) {
+    match result {
+        Err(Error::NotFound(message)) => assert_eq!(message, expected_message),
+        other => panic!("expected NotFound({expected_message:?}), got {other:?}"),
+    }
+}
+
 pub(crate) fn expect_sqlite_error<T: std::fmt::Debug>(result: crate::error::Result<T>) {
     match result {
         Err(Error::Sqlite(_)) => {}

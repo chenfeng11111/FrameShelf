@@ -225,13 +225,29 @@ fn ensure_tag_group_exists(connection: &Connection, group_id: i64) -> Result<()>
     Ok(())
 }
 
+/// 当标签已不存在时返回错误，避免把媒体关联到已缺失的标签上。
+fn ensure_tag_exists(connection: &Connection, tag_id: i64) -> Result<()> {
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM tags WHERE id = ?;",
+        params![tag_id],
+        |row| row.get(0),
+    )?;
+
+    if count == 0 {
+        return Err(Error::NotFound("标签不存在。".to_string()));
+    }
+
+    Ok(())
+}
+
 pub(crate) fn get_all_media_tags(connection: &mut Connection) -> Result<MediaTagMap> {
+    // 每个标签的媒体数先整体聚合一次再连接；逐行相关子查询在关联表很大时是 O(n²)。
     let mut statement = connection.prepare(
-        "SELECT mt.media_id, t.id, t.name,
-       (SELECT COUNT(*) FROM media_tags AS c WHERE c.tag_id = t.id),
-       t.group_id
+        "SELECT mt.media_id, t.id, t.name, counts.media_count, t.group_id
 FROM media_tags AS mt
 JOIN tags AS t ON t.id = mt.tag_id
+JOIN (SELECT tag_id, COUNT(*) AS media_count FROM media_tags GROUP BY tag_id) AS counts
+  ON counts.tag_id = t.id
 ORDER BY t.name, t.id;",
     )?;
 
@@ -266,11 +282,15 @@ pub(crate) fn add_tag_to_media(
     }
 
     let transaction = connection.transaction()?;
+    // 标签不存在时显式报错：`INSERT OR IGNORE` 会把外键违反一并吞掉，调用方会误以为打标成功。
+    ensure_tag_exists(&transaction, tag_id)?;
     for chunk in media_ids.chunks(MAX_PARAMETERS_PER_STATEMENT) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
+        // 只忽略“已经打过这个标签”的唯一约束冲突，其它约束错误原样报错。
         let sql = format!(
-            "INSERT OR IGNORE INTO media_tags (media_id, tag_id) \
-SELECT id, ? FROM media WHERE id IN ({placeholders});"
+            "INSERT INTO media_tags (media_id, tag_id) \
+SELECT id, ? FROM media WHERE id IN ({placeholders}) \
+ON CONFLICT(media_id, tag_id) DO NOTHING;"
         );
         let mut values = Vec::with_capacity(chunk.len() + 1);
         values.push(rusqlite::types::Value::Integer(tag_id));

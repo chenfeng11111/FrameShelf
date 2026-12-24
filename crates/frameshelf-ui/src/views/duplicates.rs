@@ -1,5 +1,7 @@
 //! Duplicate-videos second window (shared AppState).
 
+use std::borrow::Cow;
+
 use frameshelf_core::models::{
     DuplicateCandidate, DuplicateGroup, DuplicateGroupVisualKind, MediaKind, MediaLocationKind,
 };
@@ -9,10 +11,11 @@ use frameshelf_core::rules::playback_rates;
 use frameshelf_core::services::duplicate_scan as duplicate_service;
 use rune::tok::{self, radius, type_};
 use rune::{
-    Color, Cursor, Cx, Drag, El, KeyEvent, Phase, PopupMenu, SurfaceFit, Tx, col, el, row, text,
+    Color, Cursor, Cx, Drag, El, GrowthSpec, KeyEvent, Phase, PopupMenu, SurfaceFit, Tx, col, el,
+    row, text,
 };
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, DuplicateGroupState, DuplicateRow, DuplicateWindowState};
 use crate::components;
 use crate::layout;
 
@@ -655,80 +658,24 @@ fn build_left_results(
                 ),
         );
     } else {
-        let mut list = col().key("dup-groups").w_full().gap(0.0);
-        let pictures_compared = dup
-            .result
-            .as_ref()
-            .map(|result| result.compared_thumbnails)
-            .unwrap_or(dup.compare_thumbnails);
-        for (index, group_state) in dup.groups.iter().enumerate() {
-            let group = &group_state.group;
-            let title = group_header_text(group, dup.tolerance_ms);
-            let detail = group_detail_text(group, pictures_compared);
-            let group_header = row()
-                .w_full()
-                .h(24.0)
-                .items_center()
-                .gap(6.0)
-                .child(
-                    row()
-                        .key(format!("dup-group-{index}"))
-                        .role("button")
-                        .label(title.clone())
-                        .checked(group_state.is_expanded)
-                        .focusable(true)
-                        .press_on_return()
-                        .cursor(Cursor::Pointer)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .h(24.0)
-                        .px(2.0)
-                        .gap(4.0)
-                        .items_center()
-                        .radius(radius::SM)
-                        .hover(t.hover)
-                        .help("点击折叠或展开这一组")
-                        .on_press(move |s: &mut AppState, _tx: &mut Tx| {
-                            s.duplicate_toggle_group(index)
-                        })
-                        .child(
-                            text(if group_state.is_expanded {
-                                "▾"
-                            } else {
-                                "▸"
-                            })
-                            .font(crate::theme::ARROW_FONT)
-                            .color(t.text_secondary),
-                        )
-                        .child(
-                            text(title)
-                                .font(crate::theme::CAPTION_STRONG)
-                                .color(t.text_secondary)
-                                .truncate()
-                                .grow(1.0),
-                        ),
-                )
-                .child(
-                    text(detail)
-                        .font(crate::theme::MICRO)
-                        .color(crate::theme::muted(dark))
-                        .truncate(),
-                );
-            let mut group_col = col()
-                .key(format!("dup-group-card-{index}"))
-                .w_full()
-                .gap(0.0)
-                .mb(10.0)
-                .child(group_header);
-            if group_state.is_expanded {
-                for candidate in &group.items {
-                    group_col = group_col.child(build_candidate_row(
-                        dup, group, candidate, t, accent, dark, red,
-                    ));
-                }
-            }
-            list = list.child(group_col);
-        }
+        // 虚拟列表：只为视口附近的行构建元素，几千个候选时也不至于每帧构建全部行。
+        let list = col()
+            .key("dup-groups")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                dup.rows.len(),
+                125.0,
+                |s: &AppState, index| duplicate_row_key(s, index),
+                move |s: &AppState, index| build_duplicate_row(s, index, t, accent, dark, red),
+            )
+            .virtual_overscan(0.5, 0.25)
+            // 少量结果时全部挂载（与虚拟化之前的渲染一致）；超过上限后才按视口窗口化。
+            .virtual_keep_mounted_up_to(200)
+            .on_visible_rows(|s: &mut AppState, range: std::ops::Range<usize>| {
+                s.on_duplicate_visible_rows(range);
+                false
+            });
         results_area = results_area.child(components::with_scrollbar(
             col()
                 .key("dup-results-scroll")
@@ -747,6 +694,125 @@ fn build_left_results(
 
     left = left.child(results_area).child(merge_footer);
     left
+}
+
+/// 虚拟列表行的稳定键。行元素自身的键会被这个键取代，因此成员行沿用原来的
+/// `dup-row-{id}`。
+fn duplicate_row_key(s: &AppState, index: usize) -> Cow<'_, str> {
+    let Some(dup) = s.duplicate.as_ref() else {
+        return Cow::Borrowed("dup-vrow-missing");
+    };
+    match dup.rows.get(index) {
+        Some(DuplicateRow::Group(group)) => Cow::Owned(format!("dup-group-row-{group}")),
+        Some(DuplicateRow::Item { group, item }) => {
+            match dup
+                .groups
+                .get(*group)
+                .and_then(|state| state.group.items.get(*item))
+            {
+                Some(candidate) => Cow::Owned(format!("dup-row-{}", candidate.record.id)),
+                None => Cow::Owned(format!("dup-vrow-{index}")),
+            }
+        }
+        None => Cow::Owned(format!("dup-vrow-{index}")),
+    }
+}
+
+fn build_duplicate_row(
+    s: &AppState,
+    index: usize,
+    t: tok::Theme,
+    accent: Color,
+    dark: bool,
+    red: Color,
+) -> El {
+    let Some(dup) = s.duplicate.as_ref() else {
+        return el();
+    };
+    match dup.rows.get(index).copied() {
+        Some(DuplicateRow::Group(group_index)) => {
+            let Some(group_state) = dup.groups.get(group_index) else {
+                return el();
+            };
+            build_group_header_row(dup, group_index, group_state, t, dark)
+        }
+        Some(DuplicateRow::Item { group, item }) => {
+            let Some(group_state) = dup.groups.get(group) else {
+                return el();
+            };
+            let Some(candidate) = group_state.group.items.get(item) else {
+                return el();
+            };
+            build_candidate_row(dup, &group_state.group, candidate, t, accent, dark, red)
+        }
+        None => el(),
+    }
+}
+
+fn build_group_header_row(
+    dup: &DuplicateWindowState,
+    index: usize,
+    group_state: &DuplicateGroupState,
+    t: tok::Theme,
+    dark: bool,
+) -> El {
+    let pictures_compared = dup
+        .result
+        .as_ref()
+        .map(|result| result.compared_thumbnails)
+        .unwrap_or(dup.compare_thumbnails);
+    let group = &group_state.group;
+    let title = group_header_text(group, dup.tolerance_ms);
+    let detail = group_detail_text(group, pictures_compared);
+    row()
+        .key(format!("dup-group-row-{index}"))
+        .w_full()
+        .h(24.0)
+        .mb(10.0)
+        .items_center()
+        .gap(6.0)
+        .child(
+            row()
+                .key(format!("dup-group-{index}"))
+                .role("button")
+                .label(title.clone())
+                .checked(group_state.is_expanded)
+                .focusable(true)
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .grow(1.0)
+                .min_w(0.0)
+                .h(24.0)
+                .px(2.0)
+                .gap(4.0)
+                .items_center()
+                .radius(radius::SM)
+                .hover(t.hover)
+                .help("点击折叠或展开这一组")
+                .on_press(move |s: &mut AppState, _tx: &mut Tx| s.duplicate_toggle_group(index))
+                .child(
+                    text(if group_state.is_expanded {
+                        "▾"
+                    } else {
+                        "▸"
+                    })
+                    .font(crate::theme::ARROW_FONT)
+                    .color(t.text_secondary),
+                )
+                .child(
+                    text(title)
+                        .font(crate::theme::CAPTION_STRONG)
+                        .color(t.text_secondary)
+                        .truncate()
+                        .grow(1.0),
+                ),
+        )
+        .child(
+            text(detail)
+                .font(crate::theme::MICRO)
+                .color(crate::theme::muted(dark))
+                .truncate(),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]

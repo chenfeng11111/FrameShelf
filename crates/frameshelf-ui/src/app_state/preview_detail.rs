@@ -264,7 +264,9 @@ impl AppState {
         self.preview.marker_load_token = self.preview.marker_load_token.wrapping_add(1);
         self.preview.playback_rate = playback_rates::normalize(self.settings.playback_rate);
         self.preview.volume = self.settings.playback_volume.clamp(0, 100);
-        self.preview.volume_live.snap(self.preview.volume as f32 / 100.0);
+        self.preview
+            .volume_live
+            .snap(self.preview.volume as f32 / 100.0);
         self.preview.is_muted = self.settings.playback_muted;
 
         if item.record.kind == MediaKind::Image {
@@ -294,19 +296,19 @@ impl AppState {
         let Some(path) = self.current_record_path(&record) else {
             return;
         };
-        let loader = services.image_loader.clone();
+        let image_loader = services.image_loader.clone();
+        let thumbnail_provider = services.thumbnails.clone();
+        let thumbnail_loader = services.thumbnail_loader.clone();
+        let library = services.library.clone();
         let token = self.preview.load_token;
         let media_id = record.id;
-        let supports_animation = media_formats::supports_animation(&record.file_name);
+        // 内置解码器只覆盖部分格式；其余格式（WebP / AVIF / HEIC / TIFF）回退到缩略图。
+        let decodable =
+            image_loader.is_some() && media_formats::supports_preview_decode(&record.file_name);
+        let supports_animation = decodable && media_formats::supports_animation(&record.file_name);
         self.preview.is_loading = true;
         self.preview.is_thumbnail = false;
         self.preview.animation = None;
-        let Some(loader) = loader else {
-            // Fall back to cached thumbnail when no image decoder is configured.
-            self.preview.is_loading = false;
-            self.preview.message = Some("无法解码此图片。".to_string());
-            return;
-        };
         let tx = self.make_poster();
         // 切换选择时取消上一个仍在进行的解码，避免多个全尺寸解码并发占用内存。
         if let Some(previous) = self.preview.image_cancel.take() {
@@ -317,19 +319,37 @@ impl AppState {
         self.spawn_task("frameshelf-preview-image", move || {
             let exists = path.is_file();
             let animation: Option<AnimatedBitmap> = if exists && supports_animation {
-                loader
-                    .load_animation(&path, 2048, &cancel)
+                image_loader
+                    .as_ref()
+                    .and_then(|loader| loader.load_animation(&path, 2048, &cancel))
                     .filter(|animation| animation.frames.len() > 1)
             } else {
                 None
             };
             let result = if animation.is_some() {
                 None
-            } else if exists {
-                loader.load_image(&path, 4096, &cancel)
+            } else if exists && decodable {
+                image_loader
+                    .as_ref()
+                    .and_then(|loader| loader.load_image(&path, 4096, &cancel))
             } else {
                 None
             };
+
+            // 无法直接解码时回退到缓存缩略图（必要时生成）。
+            let thumbnail = if animation.is_none() && result.is_none() && exists {
+                thumbnail_provider
+                    .as_ref()
+                    .and_then(|provider| provider.thumbnail_path(&library, &record, &cancel))
+                    .and_then(|thumbnail_path| {
+                        thumbnail_loader
+                            .as_ref()
+                            .and_then(|loader| loader.load_thumbnail(&thumbnail_path, &cancel))
+                    })
+            } else {
+                None
+            };
+
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                 if s.preview.media_id != Some(media_id) || s.preview.load_token != token {
                     return;
@@ -361,15 +381,25 @@ impl AppState {
                     Some(bitmap) if exists => {
                         s.preview.image_size = (bitmap.width, bitmap.height);
                         s.preview.image = Some(bitmap.into_pixels());
+                        s.preview.is_thumbnail = false;
                         s.preview.message = None;
                     }
                     _ => {
-                        s.preview.image = None;
-                        s.preview.message = Some(if exists {
-                            "无法解码此图片。".to_string()
+                        if let Some(bitmap) = thumbnail {
+                            s.preview.image_size = (bitmap.width, bitmap.height);
+                            s.preview.image = Some(bitmap.into_pixels());
+                            s.preview.is_thumbnail = true;
+                            s.preview.message =
+                                Some("此格式无法直接预览，显示的是缩略图。".to_string());
                         } else {
-                            "文件不存在。".to_string()
-                        });
+                            s.preview.image = None;
+                            s.preview.is_thumbnail = false;
+                            s.preview.message = Some(if exists {
+                                "无法解码此图片。".to_string()
+                            } else {
+                                "文件不存在。".to_string()
+                            });
+                        }
                     }
                 }
             })));
@@ -402,6 +432,11 @@ impl AppState {
     }
 
     pub fn schedule_primary_metadata(&mut self) {
+        // 切换选择时取消上一个仍在进行的元数据读取：按住方向键移动时不再有几十个后台
+        // 线程各自打开文件并排队写库。
+        if let Some(previous) = self.browse.metadata_cancel.take() {
+            previous.cancel();
+        }
         self.browse.metadata_error = None;
         let Some(primary_id) = self.browse.selection.primary else {
             self.browse.metadata_loading = None;
@@ -433,8 +468,7 @@ impl AppState {
                 .metadata_reader_error
                 .clone()
                 .unwrap_or_else(|| "未找到 libmediainfo.dll".to_string());
-            self.browse.metadata_error =
-                Some((primary_id, format!("无法读取媒体信息：{reason}")));
+            self.browse.metadata_error = Some((primary_id, format!("无法读取媒体信息：{reason}")));
             return;
         };
         let backend = services.backend.clone();
@@ -444,14 +478,18 @@ impl AppState {
         self.browse.metadata_generation = self.browse.metadata_generation.wrapping_add(1);
         let token = self.browse.metadata_generation;
         self.browse.metadata_loading = Some(primary_id);
+        let cancel = CancelToken::new();
+        self.browse.metadata_cancel = Some(cancel.clone());
         let tx = self.make_poster();
         self.spawn_task("frameshelf-detail-metadata", move || {
+            if cancel.is_cancelled() {
+                return;
+            }
             let existing = backend.get_metadata(primary_id).ok().flatten();
             let (metadata, error_text) = match existing {
                 Some(metadata) if !metadata_is_empty(&metadata) => (Some(metadata), None),
                 _ => {
                     // 缺失或之前分析失败留下的空行：用户主动选中时重新读取一次。
-                    let cancel = CancelToken::new();
                     let result = frameshelf_core::services::metadata::ensure_video_metadata(
                         &item.record,
                         &library,
@@ -460,6 +498,9 @@ impl AppState {
                         &cancel,
                         Some(playback.as_ref()),
                     );
+                    if cancel.is_cancelled() {
+                        return;
+                    }
                     let metadata = backend.get_metadata(primary_id).ok().flatten();
                     let error_text = if metadata
                         .as_ref()
@@ -468,6 +509,7 @@ impl AppState {
                         None
                     } else {
                         Some(match result {
+                            Err(frameshelf_core::Error::Cancelled) => return,
                             Err(error) => format!("无法读取媒体信息：{error}"),
                             Ok(_) => metadata_unavailable_message(kind),
                         })
@@ -540,18 +582,20 @@ impl AppState {
             let Some(services) = self.services() else {
                 return;
             };
-            let record = self
+            let item = self
                 .preview
                 .media_id
                 .and_then(|id| self.item_by_id(id))
-                .map(|item| item.record.clone());
-            let Some(record) = record else {
+                .cloned();
+            let Some(item) = item else {
                 return;
             };
-            let Some(path) = self.current_record_path(&record) else {
+            let Some(path) = self.current_record_path(&item.record) else {
                 return;
             };
-            if !path.is_file() {
+            // 用加载时在后台算好的“丢失”标记，不在 UI 线程上访问文件系统（网络盘会卡住数秒）；
+            // 文件若在之后消失，mpv 会在加载时报告错误。
+            if item.is_missing {
                 self.preview.is_missing = true;
                 self.preview.message = Some("文件不存在。".to_string());
                 return;
@@ -1203,8 +1247,13 @@ impl AppState {
         let star = star.clamp(0, 5);
         let current = self.primary_rating();
         let new_rating = if current == star { 0 } else { star };
+        let id_set: std::collections::HashSet<i64> = ids.iter().copied().collect();
+        // 乐观更新：先记下旧值，写库失败时恢复。
+        let mut previous: std::collections::HashMap<i64, i32> =
+            std::collections::HashMap::with_capacity(ids.len());
         for item in &mut self.browse.items {
-            if ids.contains(&item.record.id) {
+            if id_set.contains(&item.record.id) {
+                previous.insert(item.record.id, item.record.rating);
                 item.record.rating = new_rating;
             }
         }
@@ -1213,18 +1262,33 @@ impl AppState {
         };
         let backend = services.backend.clone();
         let tx = self.make_poster();
+        let resort = self.browse.sort_field == frameshelf_core::models::MediaSortField::Rating;
         self.spawn_task("frameshelf-set-rating", move || {
             let result = backend
                 .set_rating(&ids, new_rating)
                 .map_err(|e| e.to_string());
             let _ = tx.send(UiMessage::Apply(Box::new(
                 move |s: &mut AppState| match result {
-                    Ok(()) => s.set_status(if new_rating == 0 {
-                        "已清除评分".to_string()
-                    } else {
-                        format!("已设置为 {new_rating} 星")
-                    }),
-                    Err(error) => s.show_error("设置评分失败", error),
+                    Ok(()) => {
+                        s.set_status(if new_rating == 0 {
+                            "已清除评分".to_string()
+                        } else {
+                            format!("已设置为 {new_rating} 星")
+                        });
+                        // 按评分排序时新评分会改变顺序：重新查询而不是留着过期的顺序。
+                        if resort {
+                            s.reload_browse_async(true);
+                        }
+                    }
+                    Err(error) => {
+                        // 写库失败：撤销乐观更新，避免界面与数据库不一致。
+                        for item in &mut s.browse.items {
+                            if let Some(rating) = previous.get(&item.record.id) {
+                                item.record.rating = *rating;
+                            }
+                        }
+                        s.show_error("设置评分失败", error);
+                    }
                 },
             )));
         });
@@ -1355,16 +1419,29 @@ impl AppState {
             self.show_error("保存评分备注失败", "未打开资源库");
             return;
         };
-        if let Err(error) = services.backend.save_rating_note(&normalized) {
-            self.show_error("保存评分备注失败", error.to_string());
-            return;
-        }
-        self.dialog = None;
-        self.library.rating_note = normalized.clone();
-        self.set_status(if normalized.is_empty() {
-            "已清除评分备注".to_string()
-        } else {
-            "已保存评分备注".to_string()
+        // 写库是阻塞调用（网络盘或繁忙的磁盘上可能很慢），放到后台任务里。
+        let backend = services.backend.clone();
+        let tx = self.make_poster();
+        self.spawn_task("frameshelf-save-rating-note", move || {
+            let result = backend
+                .save_rating_note(&normalized)
+                .map_err(|error| error.to_string());
+            let _ = tx.send(UiMessage::Apply(Box::new(
+                move |s: &mut AppState| match result {
+                    Ok(()) => {
+                        if matches!(s.dialog, Some(DialogState::RatingNote(_))) {
+                            s.dialog = None;
+                        }
+                        s.library.rating_note = normalized.clone();
+                        s.set_status(if normalized.is_empty() {
+                            "已清除评分备注".to_string()
+                        } else {
+                            "已保存评分备注".to_string()
+                        });
+                    }
+                    Err(error) => s.show_error("保存评分备注失败", error),
+                },
+            )));
         });
     }
 

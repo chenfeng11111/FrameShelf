@@ -644,6 +644,7 @@ fn write_thumbnail(request: &ThumbnailRequest, cancel: &CancelToken) -> Result<b
     if !source_dimensions_allowed(source_width, source_height, MAX_SOURCE_PIXELS) {
         return Ok(false);
     }
+    let origin = codec.origin();
 
     let (target_width, target_height) = target_size(source_width, source_height);
     let sample = sample_size(
@@ -689,13 +690,57 @@ fn write_thumbnail(request: &ThumbnailRequest, cancel: &CancelToken) -> Result<b
         return Ok(false);
     };
     let snapshot = thumbnail.image_snapshot();
-    let Some(encoded) = snapshot.encode(None, EncodedImageFormat::JPEG, JPEG_QUALITY) else {
+    // 预览解码会应用 EXIF 方向；缩略图必须一致，否则同一张竖拍照片预览正确、缩略图旋转 90°。
+    let Some(upright) = apply_origin(snapshot, origin) else {
+        return Ok(false);
+    };
+    let Some(encoded) = upright.encode(None, EncodedImageFormat::JPEG, JPEG_QUALITY) else {
         return Ok(false);
     };
 
     cancel.check()?;
 
     Ok(std::fs::write(&request.destination_path, encoded.as_bytes()).is_ok())
+}
+
+/// 返回按 `origin`（EXIF 方向）摆正后的图像；`TopLeft` 时原样返回。
+fn apply_origin(image: Image, origin: EncodedOrigin) -> Option<Image> {
+    if origin == EncodedOrigin::TopLeft {
+        return Some(image);
+    }
+
+    let (width, height) = (image.width(), image.height());
+    let info = ImageInfo::new(
+        (width, height),
+        ColorType::RGBA8888,
+        AlphaType::Opaque,
+        None,
+    );
+    let row_bytes = width as usize * 4;
+    let mut pixels = checked_info_buffer(&info, row_bytes)?;
+    if !image.read_pixels(
+        &info,
+        &mut pixels,
+        row_bytes,
+        (0, 0),
+        skia_safe::image::CachingHint::Allow,
+    ) {
+        return None;
+    }
+
+    let oriented = apply_orientation(&pixels, width as usize, height as usize, origin);
+    let oriented_info = ImageInfo::new(
+        (oriented.width as i32, oriented.height as i32),
+        ColorType::RGBA8888,
+        AlphaType::Opaque,
+        None,
+    );
+    let oriented_row_bytes = oriented.width as usize * 4;
+    images::raster_from_data(
+        &oriented_info,
+        Data::new_with_owner(oriented.rgba),
+        oriented_row_bytes,
+    )
 }
 
 /// 计算缩略图目标尺寸：保持宽高比放入 480×480 方框，小图不放大。
@@ -986,6 +1031,44 @@ mod tests {
         // Flip horizontally (TopRight / EXIF 2): 2x1, blue then red.
         let flipped = apply_orientation(&pixels, 2, 1, EncodedOrigin::TopRight);
         assert_eq!(flipped.rgba, vec![0, 0, 255, 255, 255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn thumbnails_apply_exif_orientation_like_the_preview() {
+        let workspace = tempdir().unwrap();
+        let source = workspace.path().join("rotated.jpg");
+        let destination = workspace.path().join("rotated.tmp");
+        write_test_image(&source, 400, 200, EncodedImageFormat::JPEG);
+
+        // 注入 EXIF 方向 6（顺时针旋转 90°）：解码器报告的源尺寸仍是 400×200。
+        let mut bytes = std::fs::read(&source).unwrap();
+        let exif: [u8; 36] = [
+            0xFF, 0xE1, 0x00, 0x22, b'E', b'x', b'i', b'f', 0, 0, // APP1 + "Exif\0\0"
+            b'I', b'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, // TIFF header, IFD0 at offset 8
+            0x01, 0x00, // one entry
+            0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00,
+            0x00, // tag 0x0112 (orientation), SHORT, count 1, value 6
+            0x00, 0x00, 0x00, 0x00, // no next IFD
+        ];
+        bytes.splice(2..2, exif);
+        std::fs::write(&source, &bytes).unwrap();
+
+        let codec = open_codec_from_path(&source).expect("带 EXIF 的 JPEG 应可解码");
+        assert_eq!(codec.origin(), EncodedOrigin::RightTop);
+
+        let produced = SkiaImageThumbnailGenerator::new()
+            .try_generate(&request(&source, &destination), &CancelToken::new())
+            .unwrap();
+        assert!(produced);
+
+        let (thumbnail_width, thumbnail_height, _) = decode_output(&destination);
+        let preview = decode_image_rgba(&source, 4096).expect("预览应可解码");
+        assert_eq!(
+            (thumbnail_width as u32, thumbnail_height as u32),
+            (preview.width, preview.height),
+            "缩略图与预览必须应用同一个方向"
+        );
+        assert_eq!((thumbnail_width, thumbnail_height), (200, 400));
     }
 
     #[test]

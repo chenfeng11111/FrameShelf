@@ -109,6 +109,31 @@ impl AppState {
         }
     }
 
+    /// 打开最近列表里的资源库；目录已不存在时把它从最近列表移除并提示。
+    ///
+    /// 目录存在性检查会访问文件系统（网络盘可能卡住数秒），因此在后台进行。
+    pub fn open_recent_library(&mut self, root_path: String) {
+        let tx = self.make_poster();
+        self.spawn_task("frameshelf-check-recent-library", move || {
+            let exists = std::path::Path::new(&root_path).is_dir();
+            let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                if exists {
+                    s.open_library_async(root_path, None);
+                } else {
+                    frameshelf_core::services::settings::remove_recent_library(
+                        &mut s.settings,
+                        &root_path,
+                    );
+                    s.persist_settings();
+                    s.show_error(
+                        "无法打开资源库",
+                        "该最近资源库目录不存在，已从最近列表移除。",
+                    );
+                }
+            })));
+        });
+    }
+
     pub fn open_library_async(&mut self, root_path: impl Into<String>, name: Option<String>) {
         let root_path = root_path.into();
         let name = name.map(|n| n.trim().to_string());
@@ -353,19 +378,33 @@ impl AppState {
                 record,
             })
             .collect();
-        // Apply the current folder filter locally? The snapshot was loaded with
-        // all media; the query is applied by reload if a non-default filter is active.
-        self.browse.items = items;
-        self.browse.error_text = None;
-        self.browse.is_loading = false;
-        self.browse.generation = self.browse.generation.wrapping_add(1);
-        if preserve.selection {
-            self.prune_selection();
-        } else {
-            self.browse.selection.clear();
-        }
-        // If folder filter or other query differs from "all media", reload async.
+        // The snapshot was loaded with all media; a folder/tag/rating filter is applied by
+        // the reload below. Installing the full set first would briefly show the whole
+        // library in the grid and in the "N 项媒体" count, inconsistent with the selected folder.
         let needs_filter = !selected.is_all() || self.browse_has_query_filters();
+        if needs_filter {
+            if !same_library {
+                self.browse.items.clear();
+                self.browse.selection.clear();
+            }
+            self.browse.error_text = None;
+            self.browse.is_loading = true;
+            self.browse.generation = self.browse.generation.wrapping_add(1);
+            if !preserve.selection {
+                self.browse.selection.clear();
+            }
+        } else {
+            self.browse.items = items;
+            self.browse.error_text = None;
+            self.browse.is_loading = false;
+            self.browse.generation = self.browse.generation.wrapping_add(1);
+            if preserve.selection {
+                self.prune_selection();
+            } else {
+                self.browse.selection.clear();
+            }
+        }
+        self.browse.selection_revision = self.browse.selection_revision.wrapping_add(1);
         if needs_filter {
             self.reload_browse_async(true);
         }

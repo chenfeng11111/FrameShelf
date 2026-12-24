@@ -56,22 +56,22 @@ impl SqliteLibraryStore {
     /// 打开（不存在时创建）位于 `path` 的资源库数据库并初始化 schema。
     ///
     /// `path` 的解释：
-    /// - 已存在的目录，或不带扩展名的路径（且文件名不是 `library.db`）：视为资源库根目录，
-    ///   数据库位于 `<path>/.frameshelf/library.db`；
-    /// - 其它路径（通常为 `<root>/.frameshelf/library.db` 或 `*.db`）：视为 SQLite 数据库文件，
-    ///   自动创建缺失的父目录与数据库文件。
+    /// - 已存在的目录：视为资源库根目录，数据库位于 `<path>/.frameshelf/library.db`；
+    /// - 已存在的文件：视为 SQLite 数据库文件；
+    /// - 尚不存在的路径：文件名是 `library.db` 或扩展名为 `.db` / `.sqlite` / `.sqlite3` 时视为
+    ///   数据库文件（自动创建缺失的父目录），否则视为资源库根目录。这样带点的目录名
+    ///   （如 `D:\Photos\2024.05`）不会被当成数据库文件。
     ///
     /// 与旧版一致：数据库不存在时创建 schema 并写入 `schema_version = '1'`；
     /// 若已有 `schema_version` 大于当前版本或无法解析/低于当前版本，打开失败。
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let file_name = path.file_name().and_then(|name| name.to_str());
-        let looks_like_library_root =
-            path.is_dir() || (path.extension().is_none() && file_name != Some("library.db"));
 
-        if looks_like_library_root {
+        if !looks_like_database_file(path) {
             let root = path.to_string_lossy().into_owned();
-            let name = file_name
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
                 .filter(|name| !name.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| root.clone());
@@ -133,6 +133,32 @@ impl SqliteLibraryStore {
     pub fn database_path(&self) -> PathBuf {
         self.library.database_path()
     }
+}
+
+/// 判断 `path` 是否应按 SQLite 数据库文件解释（见 [`SqliteLibraryStore::open`]）。
+fn looks_like_database_file(path: &Path) -> bool {
+    if path.is_dir() {
+        return false;
+    }
+    if path.is_file() {
+        return true;
+    }
+
+    // 尚不存在的路径：只有明确的数据库文件名或扩展名才按数据库文件处理。
+    let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if file_name.eq_ignore_ascii_case("library.db") {
+        return true;
+    }
+
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("db")
+                || extension.eq_ignore_ascii_case("sqlite")
+                || extension.eq_ignore_ascii_case("sqlite3")
+        })
 }
 
 impl LibraryBackend for SqliteLibraryStore {

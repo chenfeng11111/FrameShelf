@@ -94,6 +94,8 @@ pub trait LibraryBackend: Send + Sync {
     fn remove_media_in_folder(&self, folder: &str) -> Result<Vec<i64>>;
 
     /// 更新某个媒体项已记录的文件大小和最后写入时间。
+    ///
+    /// `media_id` 不存在时返回 [`crate::Error::NotFound`]。
     fn update_file_state(
         &self,
         media_id: i64,
@@ -102,9 +104,13 @@ pub trait LibraryBackend: Send + Sync {
     ) -> Result<()>;
 
     /// 资源库文件在资源库内部被移动后，更新其存储路径和文件夹。
+    ///
+    /// `media_id` 不存在时返回 [`crate::Error::NotFound`]。
     fn move_media(&self, media_id: i64, stored_path: &str, folder: &str) -> Result<()>;
 
     /// 资源库文件就地重命名后，更新其存储路径和文件名。
+    ///
+    /// `media_id` 不存在时返回 [`crate::Error::NotFound`]。
     fn rename_media(&self, media_id: i64, stored_path: &str, file_name: &str) -> Result<()>;
 
     /// 文件夹在磁盘上重命名后，改写 `old_folder` 及其子文件夹中每个库内文件的路径和文件夹。
@@ -162,7 +168,9 @@ pub trait LibraryBackend: Send + Sync {
     /// 返回每个媒体项的标签，以媒体 id 为键。
     fn get_all_media_tags(&self) -> Result<HashMap<i64, Vec<Tag>>>;
 
-    /// 为给定媒体项批量添加标签。
+    /// 为给定媒体项批量添加标签（已带该标签的媒体项会被跳过）。
+    ///
+    /// `tag_id` 不存在时返回 [`crate::Error::NotFound`]。
     fn add_tag_to_media(&self, media_ids: &[i64], tag_id: i64) -> Result<()>;
 
     /// 从给定媒体项批量移除标签。
@@ -186,9 +194,13 @@ pub trait LibraryBackend: Send + Sync {
     ) -> Result<MediaMarker>;
 
     /// 替换标记的备注；备注为空时只保留时间点。
+    ///
+    /// `marker_id` 不存在时返回 [`crate::Error::NotFound`]。
     fn update_marker_note(&self, marker_id: i64, note: Option<&str>) -> Result<()>;
 
     /// 删除单个进度标记。
+    ///
+    /// `marker_id` 不存在时返回 [`crate::Error::NotFound`]。
     fn remove_marker(&self, marker_id: i64) -> Result<()>;
 }
 

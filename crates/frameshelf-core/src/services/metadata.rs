@@ -5,6 +5,7 @@
 //!
 //! - 已经读取、但没有得到任何可用信息的文件会保存一条空的元数据行，因为该行就是这次尝试的
 //!   记录，可以避免同一个损坏的文件被反复打开；
+//! - 读取器本身失败（基础设施故障）时不写入任何行，让文件保持待处理状态；
 //! - 暂时缺失的文件则完全不写入，等它回来之后会再分析一次。
 //!
 //! 读取本身通过 [`MetadataReader`] 抽象完成（Windows 上由 `frameshelf-media` 的 MediaInfo 实现），
@@ -21,7 +22,8 @@ use crate::traits::{LibraryBackend, MetadataReader};
 ///
 /// - 文件正在预览播放时（提供了 `playback`），先等待播放暂停、结束、出错或切换到其他媒体；
 /// - 文件不存在时不写入任何行，直接返回 `false`；
-/// - 读取器返回 `None` 或读取失败（取消除外）时写入一条只有提取时间的空行，返回 `false`；
+/// - 读取器返回 `None`（文件本身读不出信息）时写入一条只有提取时间的空行，返回 `false`；
+/// - 读取器失败（取消除外，属于基础设施故障）时**不写入任何行**，返回 `false`，下次会重试；
 /// - 读取器返回的元数据没有提取时间时由这里补上当前 UTC 时间；
 /// - 取消时返回 [`Error::Cancelled`]，不写入任何行。
 pub fn ensure_video_metadata(
@@ -46,7 +48,9 @@ pub fn ensure_video_metadata(
     let extracted = match reader.extract(&path, record.kind, cancel) {
         Ok(value) => value,
         Err(Error::Cancelled) => return Err(Error::Cancelled),
-        Err(_) => None,
+        // 读取器本身失败（原生库不可用等基础设施故障）不是文件的属性：什么都不写入，
+        // 让它保持待处理状态，下次再试；否则整库都会被永久记为“已分析但没有结果”。
+        Err(_) => return Ok(false),
     };
 
     // 读取器可能不响应取消（阻塞到返回才成功）；与旧版存储层「取消后跳过写入」一致，
@@ -191,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn reader_failure_is_recorded_as_empty_row() {
+    fn reader_failure_writes_nothing_so_the_file_stays_pending() {
         let dir = tempfile::tempdir().unwrap();
         let (library, store, record) = setup(dir.path(), "clip.mp4");
 
@@ -207,7 +211,11 @@ mod tests {
         .unwrap();
 
         assert!(!found);
-        assert!(store.get_metadata(record.id).unwrap().is_some());
+        assert!(store.get_metadata(record.id).unwrap().is_none());
+        assert_eq!(
+            store.count_videos_without_metadata(&all_media()).unwrap(),
+            1
+        );
     }
 
     #[test]

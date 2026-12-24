@@ -18,6 +18,13 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
 /// 可以包含多帧的图片格式。预览会逐帧播放，而不是只显示第一帧。
 pub const ANIMATED_IMAGE_EXTENSIONS: &[&str] = &[".gif", ".webp", ".png", ".avif"];
 
+/// 内置预览解码器（Skia：PNG / GIF / JPEG / BMP / WBMP / ICO）能够直接解码的图片扩展名。
+///
+/// 其余受支持的图片格式（WebP / AVIF / HEIC / TIFF）可以导入，也能通过 Shell 生成缩略图，
+/// 但预览无法直接解码，只能回退到缩略图。
+pub const PREVIEW_DECODABLE_IMAGE_EXTENSIONS: &[&str] =
+    &[".jpg", ".jpeg", ".jfif", ".png", ".gif", ".bmp"];
+
 /// 返回路径对应的媒体类型；扩展名不受支持时返回 `None`。
 ///
 /// 旧版在参数为 `null` 时会抛出空引用异常；这里参数为 `&str`，没有 `null`。扩展名的判定与
@@ -38,6 +45,11 @@ pub fn get_kind(file_path: &str) -> Option<MediaKind> {
 /// 当文件为可能包含动画的图片格式时返回 `true`。
 pub fn supports_animation(file_path: &str) -> bool {
     contains_ignore_case(ANIMATED_IMAGE_EXTENSIONS, extension(file_path))
+}
+
+/// 当内置预览解码器能直接解码该图片时返回 `true`；否则预览回退到缩略图。
+pub fn supports_preview_decode(file_path: &str) -> bool {
+    contains_ignore_case(PREVIEW_DECODABLE_IMAGE_EXTENSIONS, extension(file_path))
 }
 
 /// 为文件选择对话框构建筛选字符串（旧版用于 `Microsoft.Win32.OpenFileDialog`）。
@@ -104,9 +116,33 @@ fn extension(file_path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::{
-        ANIMATED_IMAGE_EXTENSIONS, IMAGE_EXTENSIONS, MediaKind, VIDEO_EXTENSIONS,
-        build_open_file_filter, get_kind, supports_animation,
+        ANIMATED_IMAGE_EXTENSIONS, IMAGE_EXTENSIONS, MediaKind, PREVIEW_DECODABLE_IMAGE_EXTENSIONS,
+        VIDEO_EXTENSIONS, build_open_file_filter, get_kind, supports_animation,
+        supports_preview_decode,
     };
+
+    #[test]
+    fn preview_decodable_extensions_cover_the_builtin_decoders() {
+        for file_name in ["a.jpg", "A.JPEG", "a.jfif", "a.png", "a.gif", "a.bmp"] {
+            assert!(supports_preview_decode(file_name), "{file_name}");
+        }
+        // 受支持但只能回退到缩略图的格式。
+        for file_name in ["a.webp", "a.avif", "a.heic", "a.heif", "a.tif", "a.tiff"] {
+            assert!(get_kind(file_name) == Some(MediaKind::Image), "{file_name}");
+            assert!(!supports_preview_decode(file_name), "{file_name}");
+        }
+        assert!(!supports_preview_decode("clip.mp4"));
+        assert!(!supports_preview_decode(""));
+        assert!(PREVIEW_DECODABLE_IMAGE_EXTENSIONS.len() <= IMAGE_EXTENSIONS.len());
+        // 预览只有在“内置解码器可解码”时才尝试逐帧播放。
+        for extension in ANIMATED_IMAGE_EXTENSIONS {
+            let file_name = format!("file{extension}");
+            assert!(
+                !supports_preview_decode(&file_name) || supports_animation(&file_name),
+                "{extension}"
+            );
+        }
+    }
 
     #[test]
     fn animation_support_follows_the_extension() {

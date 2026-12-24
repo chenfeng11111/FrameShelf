@@ -1,5 +1,6 @@
 //! 串行化测试：多线程并发调用写操作全部成功且结果一致。
 
+use std::fs;
 use std::sync::Arc;
 use std::thread;
 
@@ -7,9 +8,32 @@ use crate::error::Error;
 use crate::models::{
     FolderSortMode, MediaKind, MediaMetadata, MediaQuery, MediaSortField, SortDirection,
 };
+use crate::store::worker::Worker;
 use crate::traits::LibraryBackend;
 
 use super::{TestLibrary, date_timestamp, library_record_full};
+
+#[test]
+fn a_panicking_job_reports_the_panic_and_leaves_the_worker_usable() {
+    let test = TestLibrary::new();
+    fs::create_dir_all(test.library().data_directory()).unwrap();
+    let worker = Worker::spawn(test.database_path()).unwrap();
+
+    let panicked: crate::error::Result<()> = worker.run(|_| panic!("boom in job"));
+    match panicked {
+        Err(Error::Other(message)) => assert!(message.contains("boom in job"), "{message}"),
+        other => panic!("expected Other(..), got {other:?}"),
+    }
+
+    let count: i64 = worker
+        .run(|connection| {
+            let count =
+                connection.query_row("SELECT COUNT(*) FROM media;", [], |row| row.get(0))?;
+            Ok(count)
+        })
+        .unwrap();
+    assert_eq!(count, 0);
+}
 
 #[test]
 fn concurrent_writes_are_serialized_and_consistent() {

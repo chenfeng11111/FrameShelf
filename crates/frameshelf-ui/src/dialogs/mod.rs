@@ -456,7 +456,8 @@ fn build_new_library(
                         .color(t.text)
                         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
                             Some(DialogState::NewLibrary(state)) => &mut state.folder_edit,
-                            _ => unreachable!(),
+                            // 对话框可能已被后台任务替换：此时按键不应让应用崩溃。
+                            _ => &mut s.scratch_edit,
                         })
                         .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
                 )
@@ -509,7 +510,8 @@ fn build_new_library(
                 .color(t.text)
                 .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
                     Some(DialogState::NewLibrary(state)) => &mut state.name_edit,
-                    _ => unreachable!(),
+                    // 对话框可能已被后台任务替换：此时按键不应让应用崩溃。
+                    _ => &mut s.scratch_edit,
                 })
                 .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_new_library()),
         );
@@ -1259,7 +1261,8 @@ fn build_tag_picker(
         .color(t.text)
         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
             Some(DialogState::TagPicker(state)) => &mut state.search_edit,
-            _ => unreachable!(),
+            // 对话框可能已被后台任务替换：此时按键不应让应用崩溃。
+            _ => &mut s.scratch_edit,
         })
         .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_tag_picker());
 
@@ -1503,7 +1506,8 @@ fn build_text_prompt(
         .color(t.text)
         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
             Some(DialogState::TextPrompt(state)) => &mut state.edit,
-            _ => unreachable!(),
+            // 对话框可能已被后台任务替换：此时按键不应让应用崩溃。
+            _ => &mut s.scratch_edit,
         })
         .on_submit(|s: &mut AppState, _tx: &mut Tx| s.confirm_text_prompt())
         .on_key_preview(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
@@ -1587,7 +1591,8 @@ fn build_rating_note(
         .color(t.text)
         .on_edit(|s: &mut AppState| match s.dialog.as_mut() {
             Some(DialogState::RatingNote(state)) => &mut state.edit,
-            _ => unreachable!(),
+            // 对话框可能已被后台任务替换：此时按键不应让应用崩溃。
+            _ => &mut s.scratch_edit,
         })
         .on_key_preview(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
             if ev.key == rune::Key::Escape {

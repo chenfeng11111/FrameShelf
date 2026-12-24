@@ -48,20 +48,30 @@ struct AppPlaybackBackend {
 
 struct AppMpvController {
     // Drop order: mpv core/child HWND must be released before the host slot.
-    player: Mutex<Option<MpvPlayer>>,
+    player: Mutex<Option<Arc<MpvPlayer>>>,
     host: Mutex<Option<ChildHostWindow>>,
 }
 
 impl AppMpvController {
+    /// Clone the player handle under the lock, then call it without the lock:
+    /// a screenshot in progress must not block the UI thread's `snapshot()` /
+    /// `set_paused()` for seconds.
     fn with_player<T>(&self, f: impl FnOnce(&MpvPlayer) -> Result<T, String>) -> Result<T, String> {
-        let guard = self
-            .player
-            .lock()
-            .map_err(|_| "播放器句柄锁异常".to_string())?;
-        let Some(player) = guard.as_ref() else {
+        let player = {
+            let guard = self
+                .player
+                .lock()
+                .map_err(|_| "播放器句柄锁异常".to_string())?;
+            guard.clone()
+        };
+        let Some(player) = player else {
             return Err("播放器已销毁".to_string());
         };
-        f(player)
+        f(player.as_ref())
+    }
+
+    fn take_player(&self) -> Option<Arc<MpvPlayer>> {
+        self.player.lock().ok().and_then(|mut guard| guard.take())
     }
 }
 
@@ -121,10 +131,12 @@ impl PlaybackController for AppMpvController {
         events
             .into_iter()
             .map(|event| match event {
-                MediaPlayerEvent::FileLoaded => PlayerEvent::FileLoaded,
-                MediaPlayerEvent::EndFile { reason, eof, error } => {
-                    PlayerEvent::EndFile { reason, eof, error }
-                }
+                // Stale events of a superseded load were already filtered out by
+                // `MpvPlayer::take_events`.
+                MediaPlayerEvent::FileLoaded { .. } => PlayerEvent::FileLoaded,
+                MediaPlayerEvent::EndFile {
+                    reason, eof, error, ..
+                } => PlayerEvent::EndFile { reason, eof, error },
                 MediaPlayerEvent::Shutdown => PlayerEvent::Shutdown,
             })
             .collect()
@@ -132,14 +144,54 @@ impl PlaybackController for AppMpvController {
 
     fn destroy(&self) {
         // Destroy mpv (blocking terminate_destroy) first, then the child HWND.
-        if let Ok(mut guard) = self.player.lock()
-            && let Some(player) = guard.take()
-        {
+        if let Some(player) = self.take_player() {
             player.destroy();
             drop(player);
         }
         if let Ok(mut guard) = self.host.lock() {
             guard.take();
+        }
+    }
+
+    fn destroy_in_background(&self, after: Box<dyn FnOnce() + Send + 'static>) {
+        let Some(player) = self.take_player() else {
+            after();
+            return;
+        };
+
+        // `terminate_destroy` can block for seconds; keep it off the UI thread.
+        // The child HWND stays alive until `after` posts the controller's drop
+        // back to the UI thread. The slots let the calling thread finish the
+        // work itself when the background thread cannot be started.
+        let player_slot = Arc::new(Mutex::new(Some(player)));
+        let after_slot = Arc::new(Mutex::new(Some(after)));
+        let thread_player = Arc::clone(&player_slot);
+        let thread_after = Arc::clone(&after_slot);
+
+        let spawned = std::thread::Builder::new()
+            .name("frameshelf-mpv-destroy".to_string())
+            .spawn(move || {
+                let player = thread_player.lock().ok().and_then(|mut guard| guard.take());
+                if let Some(player) = player {
+                    player.destroy();
+                    drop(player);
+                }
+                let after = thread_after.lock().ok().and_then(|mut guard| guard.take());
+                if let Some(after) = after {
+                    after();
+                }
+            });
+
+        if spawned.is_err() {
+            let player = player_slot.lock().ok().and_then(|mut guard| guard.take());
+            if let Some(player) = player {
+                player.destroy();
+                drop(player);
+            }
+            let after = after_slot.lock().ok().and_then(|mut guard| guard.take());
+            if let Some(after) = after {
+                after();
+            }
         }
     }
 }
@@ -169,7 +221,7 @@ impl PlaybackBackend for AppPlaybackBackend {
         let host = ChildHostWindow::new(parent)?;
         let player = MpvPlayer::new(api.clone(), host.hwnd())?;
         Ok(Arc::new(AppMpvController {
-            player: Mutex::new(Some(player)),
+            player: Mutex::new(Some(Arc::new(player))),
             host: Mutex::new(Some(host)),
         }))
     }

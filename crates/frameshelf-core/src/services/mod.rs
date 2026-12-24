@@ -5,6 +5,7 @@
 
 pub mod covers;
 pub mod duplicate_scan;
+pub(crate) mod file_ops;
 pub mod import;
 pub mod library;
 pub mod metadata;

@@ -4,6 +4,7 @@
 //! 不必再次读取任何文件。
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use crate::models::{
     DuplicateCandidate, DuplicateGroup, DuplicateGroupVisualKind, DuplicateScanOptions,
@@ -220,16 +221,14 @@ pub fn pictures_that_could_be_comparable(
 
     let mut needed = vec![false; entries.len()];
 
-    for index in 0..ordered.len() {
-        for next in (index + 1)..ordered.len() {
-            if entries[ordered[next]].duration_ms - entries[ordered[index]].duration_ms
-                > max_tolerance_ms
-            {
-                break;
-            }
-
-            needed[ordered[index]] = true;
-            needed[ordered[next]] = true;
+    // 已按时长升序排序：某个视频与“时长差在容差内”的另一个视频相邻，当且仅当它与紧邻的
+    // 前一项或后一项的时长差不超过容差。只需比较相邻两项；两两比较在时长全部相同的
+    // 资源库里是 O(n²)（一万个视频约五千万次比较）。
+    for pair in ordered.windows(2) {
+        let (current, next) = (pair[0], pair[1]);
+        if entries[next].duration_ms - entries[current].duration_ms <= max_tolerance_ms {
+            needed[current] = true;
+            needed[next] = true;
         }
     }
 
@@ -551,22 +550,51 @@ fn cluster_hashed_indices(
     let mut clusters: Vec<Vec<usize>> = Vec::new();
     let mut unknown = Vec::new();
 
+    // 每个簇的锚点（首个成员）哈希，以及按“位段”建立的桶：把 64 位切成
+    // `最大汉明距离 + 1` 段，汉明距离不超过该值的两个哈希至少有一段完全相同（抽屉原理），
+    // 因此只需比较同桶里的锚点，而不是线性扫描全部簇。成员按创建顺序追加，所以桶内
+    // 的簇下标升序；取“相似且下标最小”的簇与线性扫描 `position` 的结果完全一致。
+    let block_count = max_hamming_distance(picture_tolerance_percent) + 1;
+    let mut anchors: Vec<u64> = Vec::new();
+    let mut buckets: HashMap<(usize, u64), Vec<usize>> = HashMap::new();
+
     for &item in indices {
         let Some(hash) = hash_of(item) else {
             unknown.push(item);
             continue;
         };
 
-        let matching_cluster = clusters.iter().position(|cluster| {
-            hash_of(cluster[0]).is_some_and(|anchor_hash| {
-                visual_hashes_are_similar(anchor_hash, hash, picture_tolerance_percent)
-            })
-        });
+        let mut matching_cluster: Option<usize> = None;
+
+        for key in block_keys(hash, block_count) {
+            let Some(candidates) = buckets.get(&key) else {
+                continue;
+            };
+
+            for &cluster_index in candidates {
+                if matching_cluster.is_some_and(|best| cluster_index >= best) {
+                    break;
+                }
+                if visual_hashes_are_similar(
+                    anchors[cluster_index],
+                    hash,
+                    picture_tolerance_percent,
+                ) {
+                    matching_cluster = Some(cluster_index);
+                    break;
+                }
+            }
+        }
 
         if let Some(cluster_index) = matching_cluster {
             clusters[cluster_index].push(item);
         } else {
+            let cluster_index = clusters.len();
             clusters.push(vec![item]);
+            anchors.push(hash);
+            for key in block_keys(hash, block_count) {
+                buckets.entry(key).or_default().push(cluster_index);
+            }
         }
     }
 
@@ -574,6 +602,36 @@ fn cluster_hashed_indices(
     clusters.sort_by_key(|cluster| std::cmp::Reverse(cluster.len()));
 
     (clusters, unknown)
+}
+
+/// 在给定相似度阈值下仍算相似的最大汉明距离（0–64）。
+fn max_hamming_distance(threshold_percent: i32) -> usize {
+    (0..=64usize)
+        .take_while(|&distance| {
+            let right = if distance == 0 {
+                0
+            } else {
+                u64::MAX >> (64 - distance)
+            };
+            visual_hashes_are_similar(0, right, threshold_percent)
+        })
+        .last()
+        .unwrap_or(0)
+}
+
+/// 把哈希切成 `block_count` 个互不重叠的位段，返回 `(段序号, 段值)`。
+fn block_keys(hash: u64, block_count: usize) -> impl Iterator<Item = (usize, u64)> {
+    (0..block_count).map(move |block| {
+        let start = block * 64 / block_count;
+        let end = (block + 1) * 64 / block_count;
+        let width = end - start;
+        let value = if width >= 64 {
+            hash
+        } else {
+            (hash >> start) & ((1u64 << width) - 1)
+        };
+        (block, value)
+    })
 }
 
 /// 按与 `thumbnail_fingerprint::similarity_percent` 相同的四舍五入规则把汉明距离换算为
@@ -779,11 +837,11 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        PICTURE_TOLERANCE_OPTIONS, TOLERANCE_OPTIONS, default_picture_tolerance,
-        default_picture_tolerance_percent, default_tolerance, group, group_by_duration,
-        group_with_picture_tolerance, max_tolerance_ms, pick_suggested_keep,
+        PICTURE_TOLERANCE_OPTIONS, TOLERANCE_OPTIONS, cluster_hashed_indices,
+        default_picture_tolerance, default_picture_tolerance_percent, default_tolerance, group,
+        group_by_duration, group_with_picture_tolerance, max_tolerance_ms, pick_suggested_keep,
         pictures_that_could_be_comparable, regroup, regroup_with_picture_tolerance,
-        resolve_picture_tolerance, resolve_tolerance, split_by_picture,
+        resolve_picture_tolerance, resolve_tolerance, split_by_picture, visual_hashes_are_similar,
     };
     use crate::models::{
         DuplicateCandidate, DuplicateGroup, DuplicateGroupVisualKind, DuplicateScanOptions,
@@ -1132,6 +1190,136 @@ mod tests {
                 .max(),
             Some(max_tolerance_ms())
         );
+    }
+
+    /// 线性扫描全部簇的参考实现（优化前的算法）。
+    fn naive_cluster_hashed_indices(
+        indices: &[usize],
+        hash_of: impl Fn(usize) -> Option<u64>,
+        picture_tolerance_percent: i32,
+    ) -> (Vec<Vec<usize>>, Vec<usize>) {
+        let mut clusters: Vec<Vec<usize>> = Vec::new();
+        let mut unknown = Vec::new();
+
+        for &item in indices {
+            let Some(hash) = hash_of(item) else {
+                unknown.push(item);
+                continue;
+            };
+
+            let matching_cluster = clusters.iter().position(|cluster| {
+                hash_of(cluster[0]).is_some_and(|anchor_hash| {
+                    visual_hashes_are_similar(anchor_hash, hash, picture_tolerance_percent)
+                })
+            });
+
+            match matching_cluster {
+                Some(cluster_index) => clusters[cluster_index].push(item),
+                None => clusters.push(vec![item]),
+            }
+        }
+
+        clusters.sort_by_key(|cluster| std::cmp::Reverse(cluster.len()));
+        (clusters, unknown)
+    }
+
+    /// 两两比较的参考实现（优化前的算法）。
+    fn naive_comparable(entries: &[VideoDurationEntry], max_tolerance_ms: i64) -> Vec<bool> {
+        let mut needed = vec![false; entries.len()];
+        for left in 0..entries.len() {
+            for right in (left + 1)..entries.len() {
+                if entries[left].duration_ms > 0
+                    && entries[right].duration_ms > 0
+                    && (entries[left].duration_ms - entries[right].duration_ms).abs()
+                        <= max_tolerance_ms
+                {
+                    needed[left] = true;
+                    needed[right] = true;
+                }
+            }
+        }
+        needed
+    }
+
+    fn next_random(state: &mut u64) -> u64 {
+        let mut value = *state;
+        value ^= value >> 12;
+        value ^= value << 25;
+        value ^= value >> 27;
+        *state = value;
+        value.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    #[test]
+    fn bucketed_clustering_matches_the_linear_scan() {
+        for seed in 1..=300u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let count = (next_random(&mut state) % 48) as usize;
+            // 少量“基准画面”加 0–8 个随机位翻转：既有近似重复，也有完全不同的画面。
+            let bases: Vec<u64> = (0..4).map(|_| next_random(&mut state)).collect();
+            let hashes: Vec<Option<u64>> = (0..count)
+                .map(|_| {
+                    if next_random(&mut state).is_multiple_of(6) {
+                        return None;
+                    }
+                    let mut hash = bases[(next_random(&mut state) % 4) as usize];
+                    for _ in 0..(next_random(&mut state) % 9) {
+                        hash ^= 1u64 << (next_random(&mut state) % 64);
+                    }
+                    Some(hash)
+                })
+                .collect();
+            let indices: Vec<usize> = (0..count).collect();
+
+            for tolerance in [100, 95, 90] {
+                let expected =
+                    naive_cluster_hashed_indices(&indices, |index| hashes[index], tolerance);
+                let actual = cluster_hashed_indices(&indices, |index| hashes[index], tolerance);
+                assert_eq!(actual, expected, "seed {seed}, tolerance {tolerance}");
+            }
+        }
+    }
+
+    #[test]
+    fn neighbour_scan_matches_the_pairwise_comparison() {
+        for seed in 1..=200u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let count = (next_random(&mut state) % 40) as usize;
+            let durations: Vec<i64> = (0..count)
+                .map(|_| {
+                    let roll = next_random(&mut state);
+                    if roll.is_multiple_of(9) {
+                        0
+                    } else if roll.is_multiple_of(3) {
+                        10_000
+                    } else {
+                        9_000 + (roll % 2_000) as i64
+                    }
+                })
+                .collect();
+
+            for tolerance in [0, 50, 1_000, -1] {
+                let entries: Vec<VideoDurationEntry> = durations
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &duration_ms)| entry(&format!("v{index}.mp4"), duration_ms, 100))
+                    .collect();
+                let expected = naive_comparable(&entries, tolerance);
+
+                let mut actual_entries = entries.clone();
+                let needed_names: Vec<String> =
+                    pictures_that_could_be_comparable(&mut actual_entries, tolerance)
+                        .iter()
+                        .map(|item| item.record.file_name.clone())
+                        .collect();
+                let needed: Vec<bool> = actual_entries
+                    .iter()
+                    .map(|candidate| needed_names.contains(&candidate.record.file_name))
+                    .collect();
+
+                assert_eq!(needed, expected, "seed {seed}, tolerance {tolerance}");
+            }
+        }
     }
 
     #[test]

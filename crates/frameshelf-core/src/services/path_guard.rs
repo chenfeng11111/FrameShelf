@@ -77,6 +77,28 @@ fn component_eq(left: &Component<'_>, right: &Component<'_>) -> bool {
         == right.as_os_str().to_string_lossy().to_lowercase()
 }
 
+/// 路径是否是重解析点（符号链接、目录联接等）。
+///
+/// `DirEntry::file_type().is_symlink()` 只识别符号链接，目录联接会被报告为普通目录；
+/// 因此这里读取文件属性中的 `FILE_ATTRIBUTE_REPARSE_POINT`。无法读取元数据时按重解析点
+/// 处理：宁可不进入，也不跟随到未知位置。
+pub fn is_reparse_point(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+        fs::symlink_metadata(path).map_or(true, |metadata| {
+            metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        fs::symlink_metadata(path).map_or(true, |metadata| metadata.file_type().is_symlink())
+    }
+}
+
 fn starts_with_ignore_case(path: &Path, prefix: &Path) -> bool {
     let mut components = path.components();
     for expected in prefix.components() {
@@ -216,11 +238,21 @@ mod tests {
             return;
         }
 
+        assert!(is_reparse_point(&link));
+        assert!(!is_reparse_point(root));
+        assert!(!is_reparse_point(&outside));
+
         assert!(!is_within_library(&library, &link.join("secret.jpg")));
         assert!(!is_within_library(&library, &link));
         assert_eq!(
             resolve_library_record_path(&library, r"escape\secret.jpg"),
             None
         );
+    }
+
+    #[test]
+    fn unreadable_paths_are_treated_as_reparse_points() {
+        let workspace = tempfile::tempdir().unwrap();
+        assert!(is_reparse_point(&workspace.path().join("missing")));
     }
 }

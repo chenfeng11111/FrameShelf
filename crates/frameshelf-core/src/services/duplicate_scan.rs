@@ -1637,7 +1637,7 @@ mod tests {
     }
 
     #[test]
-    fn damaged_video_reader_failure_does_not_interrupt_the_scan() {
+    fn reader_failure_does_not_interrupt_the_scan_and_leaves_the_file_pending() {
         let workspace = tempfile::tempdir().unwrap();
         let library = create_test_library(&workspace);
         let store = open_store(&library).unwrap();
@@ -1692,8 +1692,8 @@ mod tests {
         assert_eq!(result.unreadable_count, 1);
         assert_eq!(result.missing_count, 0);
         assert_eq!(metadata.requested(), ["broken.mp4"]);
-        // 读取失败会记录一条空元数据行，与旧版一致。
-        assert!(store.get_metadata(ids["broken.mp4"]).unwrap().is_some());
+        // 读取器失败属于基础设施故障：不写空行，文件保持待处理，下次扫描会重试。
+        assert!(store.get_metadata(ids["broken.mp4"]).unwrap().is_none());
     }
 
     #[test]
