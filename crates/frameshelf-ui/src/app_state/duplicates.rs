@@ -15,8 +15,8 @@ use rune::{Key, KeyEvent, SharedWindowSpec, Tx};
 
 use super::preview_detail::{ensure_preview_player, poll_preview_player, start_preview_file};
 use super::{
-    AppState, DuplicateGroupState, DuplicateRow, DuplicateWindowState, FolderKey, MessageAction,
-    PreviewState, UiMessage,
+    AppState, DuplicateGroupState, DuplicateRow, DuplicateWindowState, MessageAction, PreviewState,
+    UiMessage,
 };
 use crate::thumbs::ThumbStore;
 
@@ -598,13 +598,12 @@ impl AppState {
 
         let library = services.library.clone();
         let backend = services.backend.clone();
-        let thumbnails = services.thumbnails.clone();
-        let fingerprinter = services.fingerprinter.clone();
-        let reader = services.metadata_reader.clone();
-        let playback = services.playback.clone();
-        self.duplicate_counters.scans_started += 1;
-        if thumbnails.is_none() || fingerprinter.is_none() || reader.is_none() {
-            let error = if reader.is_none() {
+        let (Some(thumbnails), Some(fingerprinter), Some(reader)) = (
+            services.thumbnails.clone(),
+            services.fingerprinter.clone(),
+            services.metadata_reader.clone(),
+        ) else {
+            let error = if services.metadata_reader.is_none() {
                 "未找到 MediaInfo（libmediainfo.dll），无法读取视频时长".to_string()
             } else {
                 "媒体缩略图服务不可用，无法查重".to_string()
@@ -618,7 +617,9 @@ impl AppState {
             }
             self.set_status(format!("查重失败：{error}"));
             return;
-        }
+        };
+        let playback = services.playback.clone();
+        self.duplicate_counters.scans_started += 1;
         let tx = self.make_poster();
         let tx_progress = Arc::new(Mutex::new(tx.clone()));
         self.spawn_task("frameshelf-duplicate-scan", move || {
@@ -637,7 +638,10 @@ impl AppState {
             let progress = {
                 let tx_progress = tx_progress.clone();
                 move |progress: DuplicateScanProgress| {
-                    let tx = tx_progress.lock().unwrap().clone();
+                    let tx = tx_progress
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone();
                     let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                         let Some(duplicate) = s.duplicate.as_mut() else {
                             return;
@@ -666,9 +670,9 @@ impl AppState {
             let options_clone = options.clone();
             let result = {
                 let backend = backend.clone();
-                let thumbnails = thumbnails.clone().unwrap();
-                let fingerprinter = fingerprinter.clone().unwrap();
-                let reader = reader.clone().unwrap();
+                let thumbnails = thumbnails.clone();
+                let fingerprinter = fingerprinter.clone();
+                let reader = reader.clone();
                 let cancel = cancel.clone();
                 let library = library.clone();
                 let progress = Arc::new(progress);
@@ -1346,7 +1350,7 @@ impl AppState {
         };
         let path = dup.current_item.and_then(|id| {
             dup.candidate(id)
-                .and_then(|candidate| candidate.record.resolve_path_checked(&root))
+                .and_then(|candidate| candidate.record.resolve_path(&root))
         });
         poll_preview_player(&mut dup.preview, &backend, now, path.as_deref(), wake)
     }
@@ -1380,11 +1384,11 @@ impl AppState {
                 tx.close_window();
                 true
             }
-            Key::Up | Key::Down | Key::Left | Key::Right => {
+            Key::Left | Key::Right => {
                 let Some(duplicate) = self.duplicate.as_mut() else {
                     return false;
                 };
-                if duplicate.current_item.is_none() && !matches!(ev.key, Key::Left | Key::Right) {
+                if duplicate.current_item.is_none() {
                     let first = duplicate.flattened_ids().first().copied();
                     if let Some(id) = first {
                         duplicate.selected_ids.clear();
@@ -1417,14 +1421,8 @@ impl AppState {
                             duplicate.sync_preview();
                         }
                     }
-                    Key::Left => {
-                        let _ = duplicate;
-                        self.duplicate_preview_seek_relative(-5000);
-                    }
-                    Key::Right => {
-                        let _ = duplicate;
-                        self.duplicate_preview_seek_relative(5000);
-                    }
+                    Key::Left => self.duplicate_preview_seek_relative(-5000),
+                    Key::Right => self.duplicate_preview_seek_relative(5000),
                     _ => {}
                 }
                 true
@@ -1460,6 +1458,3 @@ impl DuplicateWindowState {
         self.rebuild_groups(tolerance_ms, compare_thumbnails);
     }
 }
-
-#[allow(dead_code)]
-pub(crate) fn _keep_duplicate_types(_: PreviewState, _: FolderKey) {}

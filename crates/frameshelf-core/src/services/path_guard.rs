@@ -10,47 +10,16 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
+use crate::models::library::component_eq;
 use crate::models::{Library, MediaLocationKind, MediaRecord};
+
+pub use crate::models::media_record::is_safe_stored_path;
 
 /// 路径中是否有任意一段名为 `.frameshelf`（不区分大小写）。
 pub fn has_data_directory_component(path: &Path) -> bool {
-    path.components().any(|component| match component {
-        Component::Normal(name) => name
-            .to_string_lossy()
-            .eq_ignore_ascii_case(Library::DATA_DIRECTORY_NAME),
-        _ => false,
-    })
-}
-
-/// 库内记录的存储路径是否安全：非空、相对路径、只含普通组件、不含 `.frameshelf` 段。
-pub fn is_safe_stored_path(stored_path: &str) -> bool {
-    if stored_path.trim().is_empty() {
-        return false;
-    }
-    let path = Path::new(stored_path);
-    if path.is_absolute() {
-        return false;
-    }
-
-    let mut saw_component = false;
-    for component in path.components() {
-        match component {
-            Component::Normal(name) => {
-                if name
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(Library::DATA_DIRECTORY_NAME)
-                {
-                    return false;
-                }
-                saw_component = true;
-            }
-            // `..`、盘符前缀、根目录等一律拒绝。
-            _ => return false,
-        }
-    }
-    saw_component
+    crate::models::library::is_data_path(path)
 }
 
 /// 解析路径的真实位置：向上找到第一个存在的祖先并解析它（跟随目录联接与符号链接），
@@ -70,11 +39,6 @@ fn real_path(path: &Path) -> Option<PathBuf> {
         tail.push(name);
         current = current.parent()?;
     }
-}
-
-fn component_eq(left: &Component<'_>, right: &Component<'_>) -> bool {
-    left.as_os_str().to_string_lossy().to_lowercase()
-        == right.as_os_str().to_string_lossy().to_lowercase()
 }
 
 /// 路径是否是重解析点（符号链接、目录联接等）。
@@ -143,7 +107,7 @@ pub fn resolve_record_path(library: &Library, record: &MediaRecord) -> Option<Pa
     if record.location_kind == MediaLocationKind::Library {
         resolve_library_record_path(library, &record.stored_path)
     } else {
-        record.resolve_path_checked(library.root_path())
+        record.resolve_path(library.root_path())
     }
 }
 

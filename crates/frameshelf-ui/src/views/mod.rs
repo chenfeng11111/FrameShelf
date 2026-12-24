@@ -9,7 +9,7 @@ pub mod toolbar;
 
 use std::rc::Rc;
 
-use rune::tok::{self, radius};
+use rune::tok;
 use rune::{Color, Cursor, Cx, Drag, El, Phase, Tx, col, el, row};
 
 use crate::app_state::{AppState, LayoutProbe};
@@ -229,9 +229,4 @@ fn horizontal_splitter(
                 }
             },
         )
-}
-
-#[allow(dead_code)]
-fn _keep_radius(_: f32, _: Color) -> f32 {
-    radius::SM
 }

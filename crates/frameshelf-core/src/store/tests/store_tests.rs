@@ -598,10 +598,6 @@ fn single_row_media_updates_report_missing_ids() {
     let store = test.open_store();
 
     let expected = "媒体记录不存在（id=9999）。";
-    expect_not_found(
-        store.update_file_state(9_999, 1, &utc_timestamp(2025, 1, 1, 0, 0, 0)),
-        expected,
-    );
     expect_not_found(store.move_media(9_999, "a.jpg", ""), expected);
     expect_not_found(store.rename_media(9_999, "a.jpg", "a.jpg"), expected);
 }
@@ -1189,26 +1185,6 @@ fn folder_listing_counts_media_per_folder() {
         })
         .unwrap();
     assert_eq!(external.count, 1);
-}
-
-#[test]
-fn update_file_state_changes_size_and_timestamp() {
-    let test = TestLibrary::new();
-    let store = test.open_store();
-
-    let mut record = library_record("a.jpg", "a.jpg");
-    record.size_bytes = 10;
-    let inserted = store.add_media(&[record]).unwrap();
-    let new_timestamp = utc_timestamp(2025, 2, 3, 4, 5, 6);
-
-    store
-        .update_file_state(inserted[0].id, 999, &new_timestamp)
-        .unwrap();
-
-    let records = store.query_media(&MediaQuery::default()).unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].size_bytes, 999);
-    assert_eq!(records[0].last_write_time, new_timestamp);
 }
 
 #[test]

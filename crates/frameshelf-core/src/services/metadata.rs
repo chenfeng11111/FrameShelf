@@ -156,7 +156,7 @@ mod tests {
     fn missing_file_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let (library, store, record) = setup(dir.path(), "clip.mp4");
-        std::fs::remove_file(record.resolve_path(library.root_path())).unwrap();
+        std::fs::remove_file(record.resolve_path(library.root_path()).unwrap()).unwrap();
 
         let cancel = CancelToken::new();
         let found = ensure_video_metadata(
@@ -352,7 +352,7 @@ mod tests {
     fn waits_for_playback_to_release_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let (library, store, record) = setup(dir.path(), "clip.mp4");
-        let path: PathBuf = record.resolve_path(library.root_path());
+        let path: PathBuf = record.resolve_path(library.root_path()).unwrap();
 
         let coordinator = Arc::new(MediaPlaybackCoordinator::new());
         let lease = coordinator
@@ -396,7 +396,7 @@ mod tests {
     fn cancelled_while_waiting_for_playback() {
         let dir = tempfile::tempdir().unwrap();
         let (library, store, record) = setup(dir.path(), "clip.mp4");
-        let path = record.resolve_path(library.root_path());
+        let path = record.resolve_path(library.root_path()).unwrap();
 
         let coordinator = Arc::new(MediaPlaybackCoordinator::new());
         let _lease = coordinator

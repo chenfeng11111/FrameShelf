@@ -183,16 +183,18 @@ pub fn duplicates_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let total = (win_w - 40.0 - separator).max(0.0);
     let min_left = 560.0_f32.min(total * 0.5);
     let min_right = 340.0_f32.min(total * 0.5);
-    let mut left_w = (total as f64 * (1.0 - dup.preview_ratio)) as f32;
-    let mut right_w = total - left_w;
-    if left_w < min_left {
-        left_w = min_left;
-        right_w = (total - left_w).max(0.0);
-    }
-    if right_w < min_right {
-        right_w = min_right;
-        left_w = (total - right_w).max(0.0);
-    }
+    let left = (total as f64 * (1.0 - dup.preview_ratio)) as f32;
+    let right = total - left;
+    let (left_w, right_w) = if left < min_left {
+        (min_left, (total - min_left).max(0.0))
+    } else {
+        (left, right)
+    };
+    let (left_w, right_w) = if right_w < min_right {
+        ((total - min_right).max(0.0), min_right)
+    } else {
+        (left_w, right_w)
+    };
 
     let header = col()
         .w_full()
@@ -831,7 +833,6 @@ fn build_candidate_row(
     let is_current = dup.current_item == Some(id);
     let is_selected = dup.selected_ids.contains(&id);
     let is_manual = group.visual_kind == DuplicateGroupVisualKind::Manual;
-    let alone = group.visual_kind == DuplicateGroupVisualKind::SinglePicture;
     let visually_different = duplicate_service::shows_visually_different_badge_with_tolerance(
         group,
         candidate,
@@ -984,8 +985,6 @@ fn build_candidate_row(
                 .help("与“建议保留”的缩略图画面比对结果；时长相同但画面不同时，默认不会勾选"),
         );
     }
-    let _ = alone;
-
     row()
         .key(format!("dup-row-{id}"))
         .role("option")
@@ -1011,15 +1010,11 @@ fn build_candidate_row(
         .child(row().gap(9.0).items_center().mr(9.0).child(checkbox))
         .child(thumb.mr(12.0))
         .child(info)
-        .children(if badges_has_children(is_keep, visually_different) {
+        .children(if is_keep || visually_different {
             Some(badges.ml(8.0))
         } else {
             None
         })
-}
-
-fn badges_has_children(is_keep: bool, visually_different: bool) -> bool {
-    is_keep || visually_different
 }
 
 #[allow(clippy::too_many_arguments)]

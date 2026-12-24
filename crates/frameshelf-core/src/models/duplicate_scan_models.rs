@@ -26,9 +26,9 @@ pub struct VideoDurationEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DuplicateScanOptions {
-    /// 同一分组中最短与最长视频之间允许的差值（毫秒）；默认 1000（±1 秒）。
+    /// 同一分组中最短与最长视频之间允许的差值（毫秒）。
     pub tolerance_ms: i64,
-    /// 画面比对时仍算作相似的最低相似度百分比；默认 90。
+    /// 画面比对时仍算作相似的最低相似度百分比。
     ///
     /// 可选值为 100（完全相同）、95、90；更低的值会被吸附到 90。
     pub picture_tolerance_percent: i32,
@@ -43,7 +43,8 @@ impl DuplicateScanOptions {
     pub const DEFAULT_TOLERANCE_MS: i64 = 1000;
 
     /// 画面比对的默认相似度容差（百分比）。
-    pub const DEFAULT_PICTURE_TOLERANCE_PERCENT: i32 = 90;
+    pub const DEFAULT_PICTURE_TOLERANCE_PERCENT: i32 =
+        crate::rules::thumbnail_fingerprint::DEFAULT_SIMILARITY_THRESHOLD_PERCENT;
 }
 
 impl Default for DuplicateScanOptions {

@@ -43,15 +43,10 @@ impl MediaRecord {
     /// - `Library`：`Path.Combine(libraryRoot, StoredPath)`（资源库整体移动后仍有效）；
     /// - `Referenced`：直接返回绝对路径 `StoredPath`；
     /// - `Library` 记录的 `StoredPath` 是绝对路径、含 `..`/盘符/根前缀或 `.frameshelf`
-    ///   段时视为畸形，返回空路径（任何文件操作都不会落到资源库之外）。
-    pub fn resolve_path(&self, library_root: impl AsRef<Path>) -> PathBuf {
-        self.resolve_path_checked(library_root).unwrap_or_default()
-    }
-
-    /// 同 [`MediaRecord::resolve_path`]，但能区分畸形库内路径（返回 `None`）。
-    pub fn resolve_path_checked(&self, library_root: impl AsRef<Path>) -> Option<PathBuf> {
+    ///   段时视为畸形，返回 `None`。
+    pub fn resolve_path(&self, library_root: impl AsRef<Path>) -> Option<PathBuf> {
         if self.location_kind == MediaLocationKind::Library {
-            if !is_safe_library_relative_path(&self.stored_path) {
+            if !is_safe_stored_path(&self.stored_path) {
                 return None;
             }
             Some(library_root.as_ref().join(&self.stored_path))
@@ -66,7 +61,8 @@ impl MediaRecord {
     }
 }
 
-fn is_safe_library_relative_path(stored_path: &str) -> bool {
+/// 库内记录的存储路径是否安全：非空、相对路径、只含普通组件、不含 `.frameshelf` 段。
+pub fn is_safe_stored_path(stored_path: &str) -> bool {
     if stored_path.trim().is_empty() {
         return false;
     }
@@ -139,15 +135,18 @@ mod tests {
     fn resolve_path_joins_library_relative_path() {
         let record = sample_record();
         let root = Path::new(r"D:\Media\Library");
-        assert_eq!(record.resolve_path(root), root.join(r"旅行\2024\a.jpg"));
+        assert_eq!(
+            record.resolve_path(root),
+            Some(root.join(r"旅行\2024\a.jpg"))
+        );
         assert_eq!(
             record.resolve_path(r"D:\Media\Library"),
-            PathBuf::from(r"D:\Media\Library\旅行\2024\a.jpg")
+            Some(PathBuf::from(r"D:\Media\Library\旅行\2024\a.jpg"))
         );
     }
 
     #[test]
-    fn resolve_path_returns_empty_for_malformed_library_stored_paths() {
+    fn resolve_path_returns_none_for_malformed_library_stored_paths() {
         let root = Path::new(r"D:\Media\Library");
         for stored in [
             r"C:\Windows\system32\cmd.exe",
@@ -158,8 +157,7 @@ mod tests {
         ] {
             let mut record = sample_record();
             record.stored_path = stored.to_string();
-            assert_eq!(record.resolve_path(root), PathBuf::new(), "{stored}");
-            assert_eq!(record.resolve_path_checked(root), None, "{stored}");
+            assert_eq!(record.resolve_path(root), None, "{stored}");
         }
     }
 
@@ -174,7 +172,7 @@ mod tests {
 
         assert_eq!(
             record.resolve_path(r"D:\Media\Library"),
-            PathBuf::from(r"D:\外部素材\clip.mp4")
+            Some(PathBuf::from(r"D:\外部素材\clip.mp4"))
         );
     }
 }

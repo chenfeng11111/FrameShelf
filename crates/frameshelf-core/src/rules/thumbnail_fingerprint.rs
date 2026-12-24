@@ -16,16 +16,16 @@
 /// 指纹的位数；相似度以它为基准计算。
 pub const HASH_BITS: u32 = 64;
 
-/// 画面比对的默认相似度容差（百分比）：90%。
+/// 画面比对的默认相似度容差（百分比）。
 pub const DEFAULT_SIMILARITY_THRESHOLD_PERCENT: i32 = 90;
 
-/// 默认 90% 容差下仍可算作「同一张图」的最大汉明距离：64 位中的 6 位。
+/// 默认容差下仍可算作「同一张图」的最大汉明距离。
 ///
-/// 相差 6 位时 58/64 ≈ 91%（四舍五入），仍不低于 90%；相差 7 位时 57/64 ≈ 89%，
-/// 已低于阈值。副本通常相差 0 到 4 位，无关帧则相差 20 位以上。
+/// 由 [`DEFAULT_SIMILARITY_THRESHOLD_PERCENT`] 与 [`HASH_BITS`] 推导；
+/// 副本通常相差 0 到 4 位，无关帧则相差更多。
 pub const MAX_SIMILAR_DISTANCE_BITS: u32 = 6;
 
-/// 默认画面相似度阈值百分比；由 [`DEFAULT_SIMILARITY_THRESHOLD_PERCENT`] 决定（90）。
+/// 默认画面相似度阈值百分比；由 [`DEFAULT_SIMILARITY_THRESHOLD_PERCENT`] 决定。
 pub const SIMILARITY_THRESHOLD_PERCENT: i32 = DEFAULT_SIMILARITY_THRESHOLD_PERCENT;
 
 /// 缩放后的目标网格宽度（比较 `x` 与 `x + 1`，每行得到 8 位）。

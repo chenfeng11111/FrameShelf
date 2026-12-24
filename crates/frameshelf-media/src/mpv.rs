@@ -489,7 +489,7 @@ impl MpvPlayer {
             return Err(error);
         }
 
-        // Defaults matching the legacy preview (volume 80, unmuted, speed 1.0).
+        // Defaults: volume 80, unmuted, speed 1.0.
         let _ = set_property_double(api.as_ref(), handle, "volume", 80.0);
         let _ = set_property_double(api.as_ref(), handle, "speed", 1.0);
         let _ = set_property_flag(api.as_ref(), handle, "mute", false);

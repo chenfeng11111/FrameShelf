@@ -85,7 +85,10 @@ impl AppMpvController {
     }
 
     fn take_player(&self) -> Option<Arc<MpvPlayer>> {
-        self.player.lock().ok().and_then(|mut guard| guard.take())
+        self.player
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
     }
 }
 
@@ -162,9 +165,10 @@ impl PlaybackController for AppMpvController {
             player.destroy();
             drop(player);
         }
-        if let Ok(mut guard) = self.host.lock() {
-            guard.take();
-        }
+        self.host
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
     }
 
     fn destroy_in_background(&self, after: Box<dyn FnOnce() + Send + 'static>) {
@@ -185,24 +189,37 @@ impl PlaybackController for AppMpvController {
         let spawned = std::thread::Builder::new()
             .name("frameshelf-mpv-destroy".to_string())
             .spawn(move || {
-                let player = thread_player.lock().ok().and_then(|mut guard| guard.take());
+                let player = thread_player
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
                 if let Some(player) = player {
                     player.destroy();
                     drop(player);
                 }
-                let after = thread_after.lock().ok().and_then(|mut guard| guard.take());
+                let after = thread_after
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
                 if let Some(after) = after {
                     after();
                 }
             });
 
-        if spawned.is_err() {
-            let player = player_slot.lock().ok().and_then(|mut guard| guard.take());
+        if let Err(error) = spawned {
+            eprintln!("FrameShelf: failed to spawn mpv destroy thread: {error}");
+            let player = player_slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
             if let Some(player) = player {
                 player.destroy();
                 drop(player);
             }
-            let after = after_slot.lock().ok().and_then(|mut guard| guard.take());
+            let after = after_slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
             if let Some(after) = after {
                 after();
             }
@@ -347,9 +364,12 @@ impl AppLibraryFactory {
             .as_ref()
             .err()
             .map(|error| error.to_string());
-        let metadata_reader = metadata_reader_result
-            .ok()
-            .map(|reader| Arc::new(reader) as Arc<dyn frameshelf_core::traits::MetadataReader>);
+        let metadata_reader = match metadata_reader_result {
+            Ok(reader) => {
+                Some(Arc::new(reader) as Arc<dyn frameshelf_core::traits::MetadataReader>)
+            }
+            Err(_) => None,
+        };
         let fingerprinter: Arc<dyn frameshelf_core::traits::ThumbnailFingerprinter> =
             Arc::new(SkiaThumbnailFingerprinter::new());
         let recycle_bin: Arc<dyn frameshelf_core::traits::RecycleBin> =
@@ -635,14 +655,20 @@ fn main() {
     if let Ok(exe) = std::env::current_exe()
         && let Some(install_dir) = exe.parent()
     {
-        frameshelf_update::apply::cleanup_stale_artifacts(
-            install_dir,
-            &frameshelf_update::current_version_text(),
-        );
+        frameshelf_update::apply::cleanup_stale_artifacts(install_dir);
     }
-    let settings_service = AppSettingsService::default_path()
-        .and_then(|path| AppSettingsService::new(path).ok())
-        .map(Arc::new);
+    let mut settings_init_error = None;
+    let settings_service = match AppSettingsService::default_path() {
+        Some(path) => match AppSettingsService::new(path) {
+            Ok(service) => Some(Arc::new(service)),
+            Err(error) => {
+                settings_init_error =
+                    Some(format!("设置文件路径无效（{error}），本次使用默认设置。"));
+                None
+            }
+        },
+        None => None,
+    };
     // 暂时无法读取设置文件时（权限、占用等）不注入设置存储：本次会话绝不覆盖原文件。
     let (settings, settings_store, settings_notice) = match &settings_service {
         Some(service) => match service.load_checked() {
@@ -660,14 +686,17 @@ fn main() {
                 )),
             ),
         },
-        None => (AppSettings::default(), None, None),
+        None => (AppSettings::default(), None, settings_init_error),
     };
 
     let mpv_api = MpvApi::load_default().map(Arc::new);
     if let Err(error) = &mpv_api {
         eprintln!("FrameShelf: libmpv unavailable: {error}");
     }
-    let factory_mpv_api = mpv_api.as_ref().ok().cloned();
+    let factory_mpv_api = match &mpv_api {
+        Ok(api) => Some(Arc::clone(api)),
+        Err(_) => None,
+    };
     let main_hwnd = Arc::new(Mutex::new(None::<isize>));
     let update_config =
         frameshelf_update::UpdateConfig::from_environment(update_manifest_override.clone());

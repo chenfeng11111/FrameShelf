@@ -4,8 +4,7 @@
 //! - 源媒体直接复用仓库内夹具：两个内容完全相同的短视频（复制 `clip.mp4`）、
 //!   一个画面不同的视频（`media/smptebars.mp4`）、一张 JPEG（`IMG_0003.jpg`）。
 //! - `MediaInfoReader` 的动态库路径取环境变量 `FRAMESHELF_MEDIAINFO_DLL`，没有时尝试本机
-//!   NuGet 缓存（`%USERPROFILE%\.nuget\packages\mediainfo.core.native\**\runtimes\win-x64\native\libmediainfo.dll`）；
-//!   找不到时打印中文说明并跳过。
+//!   NuGet 缓存（用户目录下的 `mediainfo.core.native` 包）；找不到时打印中文说明并跳过。
 //! - 缩略图生成器按旧版顺序接线：Shell → 视频 libmpv / 图片 Skia。
 //! - `delete_media_files` 使用真实 `WindowsRecycleBin`：只把临时目录中的文件送入本机回收站，
 //!   绝不触碰仓库文件或用户数据。
@@ -246,7 +245,7 @@ fn real_implementations_smoke_the_phase2_flow() {
     for record in &imported {
         assert_eq!(record.location_kind, MediaLocationKind::Library);
         assert!(
-            record.resolve_path(library.root_path()).is_file(),
+            record.resolve_path(library.root_path()).unwrap().is_file(),
             "导入后磁盘上应存在 {}",
             record.stored_path
         );
@@ -428,7 +427,7 @@ fn real_implementations_smoke_the_phase2_flow() {
         .find(|record| record.file_name == "identical-copy.mp4")
         .expect("应存在 identical-copy.mp4")
         .clone();
-    let original_path = remove_record.resolve_path(library.root_path());
+    let original_path = remove_record.resolve_path(library.root_path()).unwrap();
     assert!(original_path.is_file());
     let recycle_bin = WindowsRecycleBin::new();
     let removal = organizer::delete_media_files(

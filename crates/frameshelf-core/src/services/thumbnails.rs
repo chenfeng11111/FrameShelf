@@ -944,7 +944,15 @@ impl ThumbnailProvider for ThumbnailService {
         record: &MediaRecord,
         cancel: &CancelToken,
     ) -> Option<PathBuf> {
-        self.get_thumbnail(library, record, cancel).ok().flatten()
+        match self.get_thumbnail(library, record, cancel) {
+            Ok(path) => path,
+            Err(error) => {
+                if !matches!(error, Error::Cancelled) {
+                    eprintln!("FrameShelf: thumbnail lookup failed: {error}");
+                }
+                None
+            }
+        }
     }
 
     fn capture_cover_frame(
@@ -1338,7 +1346,7 @@ mod tests {
     }
 
     fn create_media_file(library: &Library, record: &MediaRecord) -> PathBuf {
-        let path = library.resolve_path(record);
+        let path = library.resolve_path(record).unwrap();
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }

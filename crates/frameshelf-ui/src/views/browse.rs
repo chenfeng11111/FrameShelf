@@ -16,9 +16,9 @@ use crate::layout;
 
 pub fn build_center(s: &AppState, width: f32, t: Theme, accent: Color, dark: bool) -> El {
     let body = if !s.has_library() {
-        build_empty_state(s, t, accent, dark)
+        build_empty_state(t, accent)
     } else {
-        build_browse_body(s, width, t, accent, dark)
+        build_browse_body(s, t, accent, dark)
     };
 
     col()
@@ -39,8 +39,8 @@ pub fn build_center(s: &AppState, width: f32, t: Theme, accent: Color, dark: boo
         .child(body)
 }
 
-fn build_empty_state(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
-    let col_el = col()
+fn build_empty_state(t: Theme, accent: Color) -> El {
+    col()
         .key("browse-empty")
         .w_full()
         .grow(1.0)
@@ -92,13 +92,10 @@ fn build_empty_state(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                         );
                     }),
                 ),
-        );
-    let _ = (s, dark);
-    col_el
+        )
 }
 
-fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bool) -> El {
-    let _ = width;
+fn build_browse_body(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
     let mut body = col()
         .key("browse-body")
         .w_full()
@@ -116,7 +113,7 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
                 .color(t.text_secondary),
         )
     } else if s.browse.items.is_empty() {
-        build_empty_result(s, t, accent, dark)
+        build_empty_result(s, t, dark)
     } else {
         build_grid(s, t, accent, dark)
     };
@@ -181,7 +178,6 @@ fn build_browse_body(s: &AppState, width: f32, t: Theme, accent: Color, dark: bo
 }
 
 fn build_toolbar(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
-    let _ = dark;
     let search = text_input(&s.browse.search_edit, type_::BODY)
         .key("search-input")
         .role("searchbox")
@@ -675,8 +671,8 @@ pub fn build_tag_filter_popup(
     )
 }
 
-fn build_empty_result(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
-    let empty = col()
+fn build_empty_result(s: &AppState, t: Theme, dark: bool) -> El {
+    col()
         .key("browse-empty-result")
         .w_full()
         .grow(1.0)
@@ -693,9 +689,7 @@ fn build_empty_result(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
                 .key("browse-empty-hint")
                 .font(type_::LABEL)
                 .color(crate::theme::muted(dark)),
-        );
-    let _ = accent;
-    empty
+        )
 }
 
 fn build_grid(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
@@ -922,7 +916,7 @@ fn build_card(
         String::new()
     };
 
-    let card = col()
+    col()
         .key(format!("card-{id}"))
         .role("option")
         .label(name.clone())
@@ -992,12 +986,5 @@ fn build_card(
                 s.select_single(id);
             }
             s.open_card_menu(id, press, tx);
-        });
-
-    let _ = colors_marker(t, accent, dark);
-    card
-}
-
-fn colors_marker(t: Theme, accent: Color, dark: bool) -> (Theme, Color, bool) {
-    (t, accent, dark)
+        })
 }

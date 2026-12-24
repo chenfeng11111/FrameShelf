@@ -1657,7 +1657,6 @@ mod tests {
             add_media(records: &[MediaRecord]) -> Result<Vec<MediaRecord>>;
             remove_media(media_ids: &[i64]) -> Result<()>;
             remove_media_in_folder(folder: &str) -> Result<Vec<i64>>;
-            update_file_state(media_id: i64, size_bytes: i64, last_write_time: &str) -> Result<()>;
             move_media(media_id: i64, stored_path: &str, folder: &str) -> Result<()>;
             rename_media(media_id: i64, stored_path: &str, file_name: &str) -> Result<()>;
             rename_folder(old_folder: &str, new_folder: &str) -> Result<usize>;

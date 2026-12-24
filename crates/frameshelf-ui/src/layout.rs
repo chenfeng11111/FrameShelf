@@ -1,13 +1,8 @@
 //! Pure layout math shared by the main window, splitters, grid and dialogs.
-//!
-//! Mirrors the legacy `ColumnRatios`, `MainWindow.ApplyRatio/GetRatio`,
-//! `WindowSizeRules.TryClamp` and card-metric calculations.
 
-pub const DEFAULT_LEFT: f64 = 260.0 / 1296.0;
-pub const DEFAULT_RIGHT: f64 = 380.0 / 1296.0;
-pub const MIN_SIDE: f64 = 0.02;
-pub const MAX_SIDE: f64 = 0.85;
-pub const MIN_MIDDLE: f64 = 0.10;
+pub use frameshelf_core::rules::column_ratios::{
+    DEFAULT_LEFT, DEFAULT_RIGHT, MAX_SIDE, MIN_MIDDLE, MIN_SIDE,
+};
 
 pub const DEFAULT_TOP: f64 = 0.6;
 pub const MIN_TOP: f64 = 0.15;
@@ -44,24 +39,8 @@ pub const CARD_TEXT_H: f32 = 52.0;
 /// width at 16:9; the text area below it stays a fixed height.
 pub const CARD_THUMB_RATIO: f32 = 9.0 / 16.0;
 
-fn normalize_side(value: f64, fallback: f64) -> f64 {
-    if value.is_finite() && value > 0.0 {
-        value.clamp(MIN_SIDE, MAX_SIDE)
-    } else {
-        fallback
-    }
-}
-
 pub fn normalize_columns(left: f64, right: f64) -> (f64, f64) {
-    let mut left = normalize_side(left, DEFAULT_LEFT);
-    let mut right = normalize_side(right, DEFAULT_RIGHT);
-    let maximum = 1.0 - MIN_MIDDLE;
-    if left + right > maximum {
-        let scale = maximum / (left + right);
-        left *= scale;
-        right *= scale;
-    }
-    (left, right)
+    frameshelf_core::rules::column_ratios::normalize(left, right)
 }
 
 pub fn normalize_top(ratio: f64) -> f64 {

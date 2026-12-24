@@ -1,12 +1,11 @@
 //! Modal dialogs: shell, routing and individual dialog views.
 
 use frameshelf_core::models::{AppSettings, ImportMode};
-use frameshelf_core::rules::folder_tree::{self, FolderNode};
-use frameshelf_core::rules::tag_group::{self, TagGroupSection};
+use frameshelf_core::rules::folder_tree::FolderNode;
 use rune::tok::{Theme, radius, type_};
 use rune::{
-    Align, Color, Cursor, Drag, El, FileDialogOptions, KeyEvent, Phase, PopupMenu, TextEdit, Tx,
-    col, el, row, text, text_input,
+    Align, Color, Cursor, Drag, El, FileDialogOptions, KeyEvent, Phase, Tx, col, el, row, text,
+    text_input,
 };
 
 use crate::app_state::{
@@ -17,7 +16,7 @@ use crate::components;
 use crate::layout;
 use crate::services::UpdatePhase;
 use crate::theme;
-use crate::views::left::{encode_key_part, folder_node_key};
+use crate::views::left::encode_key_part;
 
 fn modal_backdrop(dialog: El) -> El {
     el().key("modal-backdrop")
@@ -157,7 +156,9 @@ fn message_layer_child(
     _win_h: f32,
 ) -> El {
     // Rebuild the message dialog without an extra backdrop for stacking.
-    let message = s.message.as_ref().expect("message present");
+    let Some(message) = s.message.as_ref() else {
+        return el();
+    };
     let focus_return = if s.dialog.is_some() {
         s.dialog.as_ref().map(|d| d.key()).unwrap_or("pane-center")
     } else {
@@ -275,7 +276,7 @@ fn build_dialog(
     win_h: f32,
 ) -> El {
     match dialog {
-        DialogState::NewLibrary(state) => build_new_library(s, state, t, accent, dark),
+        DialogState::NewLibrary(state) => build_new_library(state, t, accent, dark),
         DialogState::Import(state) => build_import(s, state, t, accent, dark, win_w, win_h),
         DialogState::MoveTo(state) => build_move_to(s, state, t, accent, dark, win_w, win_h),
         DialogState::TagPicker(state) => build_tag_picker(s, state, t, accent, dark, win_w, win_h),
@@ -329,8 +330,7 @@ fn shell(
         .child(footer)
 }
 
-fn footer(row_buttons: El, t: Theme) -> El {
-    let _ = t;
+fn footer(row_buttons: El) -> El {
     row()
         .w_full()
         .justify_end()
@@ -379,9 +379,7 @@ fn dialog_grip(key: &'static str, t: Theme, _accent: Color) -> El {
                     );
                     s.persist_settings();
                 }
-                Phase::Up => {
-                    let _ = t;
-                }
+                Phase::Up => {}
             },
         )
 }
@@ -417,13 +415,11 @@ fn key_default_height(key: &str) -> f32 {
 }
 
 fn build_new_library(
-    s: &AppState,
     state: &crate::app_state::NewLibraryDialogState,
     t: Theme,
     accent: Color,
     dark: bool,
 ) -> El {
-    let _ = (s, dark);
     let body = col()
         .w_full()
         .gap(5.0)
@@ -550,7 +546,7 @@ fn build_new_library(
         "toolbar-new-library",
         t,
         body,
-        footer(buttons, t),
+        footer(buttons),
     )
 }
 
@@ -991,7 +987,7 @@ fn build_import(
         "toolbar-import",
         t,
         body,
-        footer(buttons, t),
+        footer(buttons),
     );
     dialog = dialog.child(dialog_grip(
         AppSettings::DIALOG_SIZE_IMPORT_MEDIA,
@@ -1069,7 +1065,6 @@ fn build_move_to(
     win_w: f32,
     win_h: f32,
 ) -> El {
-    let _ = s;
     let key = AppSettings::DIALOG_SIZE_MOVE_TO;
     let (dw, dh) = dialog_size_for(s, key, (380.0, 360.0), (460.0, 480.0), win_w, win_h);
     let mut list = col().key("move-to-tree").w_full().gap(1.0);
@@ -1136,7 +1131,7 @@ fn build_move_to(
         "toolbar-move",
         t,
         body,
-        footer(buttons, t),
+        footer(buttons),
     );
     dialog = dialog.child(dialog_grip(AppSettings::DIALOG_SIZE_MOVE_TO, t, accent));
     dialog
@@ -1478,7 +1473,7 @@ fn build_tag_picker(
         "add-tags-button",
         t,
         body,
-        footer(buttons, t),
+        footer(buttons),
     );
     dialog = dialog.child(dialog_grip(AppSettings::DIALOG_SIZE_TAG_PICKER, t, accent));
     dialog
@@ -1561,7 +1556,7 @@ fn build_text_prompt(
         "pane-center",
         t,
         body,
-        footer(buttons, t),
+        footer(buttons),
     )
 }
 
@@ -1649,7 +1644,7 @@ fn build_rating_note(
         "rating-note-button",
         t,
         body,
-        footer(buttons, t),
+        footer(buttons),
     )
 }
 
@@ -2048,20 +2043,6 @@ fn build_update(
         "toolbar-about",
         t,
         body,
-        footer(buttons, t),
+        footer(buttons),
     )
-}
-
-#[allow(dead_code)]
-fn _keep_dialog_helpers(
-    _: &TagGroupSection,
-    _: &FolderNode,
-    _: &TextEdit,
-    _: FolderKey,
-    _: &PopupMenu,
-    _: folder_tree::FolderTreeError,
-    _: tag_group::TagGroupOption,
-) {
-    let _ = folder_node_key;
-    let _ = encode_key_part;
 }

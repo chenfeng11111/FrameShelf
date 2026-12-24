@@ -88,7 +88,7 @@ impl Library {
     }
 
     /// 解析媒体记录对应的实际文件路径。
-    pub fn resolve_path(&self, record: &MediaRecord) -> PathBuf {
+    pub fn resolve_path(&self, record: &MediaRecord) -> Option<PathBuf> {
         record.resolve_path(&self.root_path)
     }
 
@@ -97,7 +97,7 @@ impl Library {
     /// 数据目录指任意层级中名为 `.frameshelf` 的目录（不区分大小写）。
     pub fn contains_file(&self, full_path: &str) -> bool {
         self.try_get_relative_path(full_path)
-            .is_some_and(|relative| relative != "." && !is_data_path(&relative))
+            .is_some_and(|relative| relative != "." && !is_data_path(Path::new(&relative)))
     }
 
     /// 当路径为资源库文件夹本身或其内部的某个文件夹（不含数据目录）时返回 `true`。
@@ -105,7 +105,7 @@ impl Library {
     /// 数据目录指任意层级中名为 `.frameshelf` 的目录（不区分大小写）。
     pub fn contains_folder(&self, full_path: &str) -> bool {
         self.try_get_relative_path(full_path)
-            .is_some_and(|relative| !is_data_path(&relative))
+            .is_some_and(|relative| !is_data_path(Path::new(&relative)))
     }
 
     /// 获取资源库文件夹内某个文件相对资源库的路径（例如 `旅行\2024\a.jpg`）。
@@ -147,8 +147,8 @@ impl Library {
 }
 
 /// 判断相对路径是否位于 `.frameshelf` 数据目录中（任意层级，不区分大小写）。
-fn is_data_path(relative_path: &str) -> bool {
-    Path::new(relative_path).components().any(|component| {
+pub(crate) fn is_data_path(relative_path: &Path) -> bool {
+    relative_path.components().any(|component| {
         matches!(
             component,
             Component::Normal(name)
@@ -185,7 +185,7 @@ fn absolute_path(path: &str) -> Option<PathBuf> {
 }
 
 /// 比较路径组件；Windows 路径名为大小写不敏感，这里统一按 Unicode 小写比较。
-fn component_eq(left: &Component<'_>, right: &Component<'_>) -> bool {
+pub(crate) fn component_eq(left: &Component<'_>, right: &Component<'_>) -> bool {
     left.as_os_str().to_string_lossy().to_lowercase()
         == right.as_os_str().to_string_lossy().to_lowercase()
 }
@@ -283,17 +283,23 @@ mod tests {
         let owned = sample_record(MediaLocationKind::Library, "旅行\\2024\\a.jpg");
         assert_eq!(
             library.resolve_path(&owned),
-            Path::new(&root).join("旅行\\2024\\a.jpg")
+            Some(Path::new(&root).join("旅行\\2024\\a.jpg"))
         );
         assert_eq!(
             owned.resolve_path(&root),
-            Path::new(&root).join("旅行\\2024\\a.jpg")
+            Some(Path::new(&root).join("旅行\\2024\\a.jpg"))
         );
 
         let external = r"D:\外部素材\clip.mp4";
         let referenced = sample_record(MediaLocationKind::Referenced, external);
-        assert_eq!(library.resolve_path(&referenced), PathBuf::from(external));
-        assert_eq!(referenced.resolve_path(&root), PathBuf::from(external));
+        assert_eq!(
+            library.resolve_path(&referenced),
+            Some(PathBuf::from(external))
+        );
+        assert_eq!(
+            referenced.resolve_path(&root),
+            Some(PathBuf::from(external))
+        );
     }
 
     #[test]

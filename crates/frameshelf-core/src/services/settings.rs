@@ -1,9 +1,8 @@
-//! 应用级设置服务（`settings.json` 读写、旧字段换算、默认值与边界处理）。
+//! 应用级设置服务（`settings.json` 读写、字段清洗、旧字段换算与边界处理）。
 //!
-//! 对应旧版 `Services/AppSettingsService.cs`（以及 `IAppSettingsService.cs` 的职责）。
 //! 设置文件默认位于 `%LOCALAPPDATA%\FrameShelf\settings.json`，字段与
-//! [`AppSettings`] 的顶层字段对应（严格 camelCase；含 Rust 版新增的 `theme`）；
-//! 旧版 `ffmpegPath` 字段已废弃，读取时忽略、保存时不再写出。
+//! [`AppSettings`] 的顶层字段对应（严格 camelCase，含 `theme`）；
+//! 已废弃的 `ffmpegPath` 字段读取时忽略、保存时不写出。
 //!
 //! 本模块把文件 IO 与纯逻辑分开：
 //!
@@ -11,17 +10,13 @@
 //! - [`sanitize`]、[`add_recent_library`]、[`remove_recent_library`] 是不访问文件的纯函数，
 //!   便于调用方在任意时刻复用与单元测试。
 //!
-//! 与旧版一致：
+//! 文件不存在时 [`AppSettingsService::load`] 返回默认值；JSON 反序列化失败（确认损坏）时，
+//! 把原文件改名为 `<文件名>.bad-<唯一标识>`（绝不覆盖已有备份）并返回默认值；
+//! 读取失败（权限、共享冲突等 IO 错误）时文件保持原样，[`AppSettingsService::load_checked`]
+//! 会把这种情况单独报告为 [`SettingsLoad::Unreadable`]，调用方据此避免覆盖原文件。
 //!
-//! - 文件不存在时 [`AppSettingsService::load`] 返回默认值；
-//! - JSON 反序列化失败（确认损坏）时，把原文件改名为 `<文件名>.bad-<唯一标识>`（绝不覆盖
-//!   已有备份）并返回默认值；
-//! - 读取失败（权限、共享冲突等 IO 错误）时文件保持原样；[`AppSettingsService::load_checked`]
-//!   会把这种情况单独报告为 [`SettingsLoad::Unreadable`]，调用方据此避免覆盖原文件；
-//! - 旧版像素字段 `leftColumnWidth` / `rightColumnWidth` 在加载时按
-//!   `max(1, windowWidth - 2 × 5)` 换算为比例并清空，之后不再写回；
-//! - [`AppSettingsService::save`] 先写同目录下的 `.<文件名>.<唯一标识>.tmp`，再原子改名覆盖目标，
-//!   失败时尽量清理临时文件并返回错误。
+//! [`AppSettingsService::save`] 先写同目录下的 `.<文件名>.<唯一标识>.tmp`，再原子改名覆盖目标，
+//! 失败时清理临时文件并返回错误。
 //!
 //! 时间戳（`RecentLibrary.last_opened`）在模型中是 RFC 3339 文本；核心层不依赖时间库，
 //! 所以 [`add_recent_library`] 由调用方通过 `now` 参数提供当前时间文本。
@@ -41,10 +36,10 @@ use crate::error::{Error, Result};
 use crate::models::{AppSettings, Library, RecentLibrary, WindowSize};
 use crate::rules::{browse_zoom, column_ratios, duplicate_scan, playback_rates, rating_note};
 
-/// 最近打开的资源库最多保留的条数（对应旧版 `MaxRecentLibraries = 10`）。
+/// 最近打开的资源库最多保留的条数。
 pub const MAX_RECENT_LIBRARIES: usize = 10;
 
-/// 存储的弹窗尺寸上限：超过该值即视为损坏的值（对应旧版 `MaxStoredWindowSize`）。
+/// 存储的弹窗尺寸上限：超过该值即视为损坏的值。
 pub const MAX_STORED_WINDOW_SIZE: f64 = 100_000.0;
 
 /// 默认路径中的目录名。
@@ -53,22 +48,22 @@ const SETTINGS_DIRECTORY_NAME: &str = "FrameShelf";
 /// 默认路径中的文件名。
 const SETTINGS_FILE_NAME: &str = "settings.json";
 
-/// 主窗口单个分隔条的宽度，单位为设备无关像素（旧版 `SplitterWidth`）。
+/// 主窗口单个分隔条的宽度，单位为设备无关像素。
 const SPLITTER_WIDTH: f64 = 5.0;
 
-/// 默认主窗口宽度（旧版 `WindowWidth = 1320`）。
+/// 默认主窗口宽度。
 const DEFAULT_WINDOW_WIDTH: f64 = 1320.0;
 
-/// 默认主窗口高度（旧版 `WindowHeight = 840`）。
+/// 默认主窗口高度。
 const DEFAULT_WINDOW_HEIGHT: f64 = 840.0;
 
-/// 主窗口最小宽度（旧版 `SanitizeSize(..., 1320, 800)`）。
+/// 主窗口最小宽度。
 const MIN_WINDOW_WIDTH: f64 = 800.0;
 
-/// 主窗口最小高度（旧版 `SanitizeSize(..., 840, 500)`）。
+/// 主窗口最小高度。
 const MIN_WINDOW_HEIGHT: f64 = 500.0;
 
-/// 上下比例的默认值（旧版 `LeftTopRatio` / `RightTopRatio` 的默认 0.6）。
+/// 上下比例的默认值。
 const DEFAULT_TOP_RATIO: f64 = 0.6;
 
 /// 上下比例允许的最小值。
@@ -92,8 +87,7 @@ pub struct AppSettingsService {
 impl AppSettingsService {
     /// 创建一个将设置存储到指定路径的服务。
     ///
-    /// 路径不能为空或仅空白（对应旧版 `ArgumentException.ThrowIfNullOrWhiteSpace`），
-    /// 相对路径会基于当前工作目录规范化为绝对路径（对应旧版 `Path.GetFullPath`）。
+    /// 路径不能为空或仅空白；相对路径会基于当前工作目录规范化为绝对路径。
     pub fn new(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
 
@@ -183,8 +177,8 @@ impl AppSettingsService {
     /// 将设置以 camelCase、2 空格缩进的 JSON 原子写入磁盘。
     ///
     /// 会创建缺失的父目录；先写入同目录临时文件 `.<文件名>.<标识>.tmp` 并落盘，再替换目标文件。
-    /// 任一步骤失败（包括无法写入或改名）都会尽量删除临时文件并返回错误。
-    /// 与旧版一致，本方法不会在写入前清洗传入的设置。
+    /// 任一步骤失败（包括无法写入或改名）都会清理临时文件并返回错误。
+    /// 本方法不会在写入前清洗传入的设置。
     pub fn save(&self, settings: &AppSettings) -> Result<()> {
         let directory = self
             .settings_path
@@ -212,13 +206,20 @@ impl AppSettingsService {
             Err(error) => Err(Error::from(error)),
         };
 
-        // 对应旧版 finally：改名成功后临时文件已不存在，失败时尽力清理。
-        let _ = std::fs::remove_file(&temp_path);
+        // 改名成功后临时文件已不存在，失败时尽力清理。
+        if let Err(error) = std::fs::remove_file(&temp_path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "FrameShelf: failed to remove temp settings file {}: {error}",
+                temp_path.display()
+            );
+        }
         result
     }
 
     fn read_settings(&self) -> Result<AppSettings> {
-        // 旧版 File.Exists 对目录返回 false；这里同样把目录等非普通文件视为“不存在”。
+        // 目录等非普通文件视为“不存在”。
         if !self.settings_path.is_file() {
             return Ok(AppSettings::default());
         }
@@ -280,15 +281,14 @@ pub enum SettingsLoad {
 /// 先解析为 [`serde_json::Value`]，把旧版 `System.Text.Json` 容忍的引用类型 `null`
 /// 归一化后再反序列化为 [`AppSettings`]：
 ///
-/// - `ratingNote: null` → `""`（旧版 `RatingNoteRules.Normalize(null)`）；
+/// - `ratingNote: null` → `""`；
 /// - `recentLibraries: null` → `[]`，数组中的 `null` 项跳过，条目 `path` / `name` 为
 ///   `null` 时分别按 `""` 处理（随后空 `path` 条目在清洗时被丢弃）；
 /// - `dialogSizes: null` → `{}`，值为 `null` 的条目跳过。
 ///
 /// 非可空值类型收到 `null`、顶层不是对象、字段类型错误或整体不是合法 JSON 时仍返回错误，
-/// 由 [`AppSettingsService::load`] 走损坏文件路径（与旧版一致）。
+/// 由 [`AppSettingsService::load`] 走损坏文件路径。
 fn parse_settings(json: &str) -> Result<AppSettings> {
-    // 顶层必须是 JSON 对象（旧版 System.Text.Json 对 `null`、数组等同样视为损坏）。
     let mut object: Map<String, Value> = serde_json::from_str(json)?;
     normalize_legacy_nulls(&mut object);
     Ok(serde_json::from_value(Value::Object(object))?)
@@ -330,23 +330,23 @@ fn normalize_legacy_nulls(object: &mut Map<String, Value>) {
     }
 }
 
-/// 按旧版 `AppSettingsService.Sanitize` 的顺序与边界清洗设置。
+/// 按既定边界清洗设置。
 ///
 /// 逐项对应 `docs/DATA_COMPATIBILITY.md` §4.2：
 ///
-/// 1. 窗口宽高：有限值取最小尺寸，非有限值回退默认值（1320 / 840，最小 800 / 500）；
+/// 1. 窗口宽高：有限值取最小尺寸，非有限值回退默认值；
 /// 2. 窗口位置：非有限值 → `None`；
 /// 3. 旧像素栏宽换算为比例并清空；
 /// 4. 三栏比例经 [`column_ratios::normalize`]；
-/// 5. 查重预览比例夹到 `[0.15, 0.75]`，非有限值回退 `0.3134`；
-/// 6. 查重容差吸附到 `{0, 50, 100, 200, 500, 1000}`，画面相似度容差吸附到 `{90, 95, 100}`；
-/// 7. 上下比例夹到 `[0.15, 0.85]`，非有限值回退 `0.6`；
-/// 8. 每行数量夹到 `[2, 10]`；
+/// 5. 查重预览比例夹到允许范围，非有限值回退默认值；
+/// 6. 查重容差与画面相似度容差吸附到可用选项；
+/// 7. 上下比例夹到允许范围，非有限值回退默认值；
+/// 8. 每行数量夹到可用范围；
 /// 9. 播放速度吸附到可用档位；
-/// 10. 评分备注去首尾空白并截断到 2000 个 UTF-16 码元；
+/// 10. 评分备注去首尾空白并截断到允许长度；
 /// 11. 缩略图缓存上限负值回退默认值，`0` 保留为不限；
-/// 12. 最近资源库跳过空 `path` 条目并最多保留前 10 条；
-/// 13. 弹窗尺寸丢弃空键与不可用尺寸（有限、`> 0`、`≤ 100000`），键去首尾空白，
+/// 12. 最近资源库跳过空 `path` 条目并限制条数；
+/// 13. 弹窗尺寸丢弃空键与不可用尺寸，键去首尾空白，
 ///     大小写不敏感地覆盖重复键并保留原键写法。
 pub fn sanitize(settings: &mut AppSettings) {
     settings.window_width = sanitize_size(

@@ -1,10 +1,8 @@
 //! 媒体技术元数据（对应旧版 `Models/MediaMetadata.cs`）。
 //!
-//! 旧版 `Duration` 为 `TimeSpan?`，数据库 `media_metadata.duration_ms` 存毫秒整数；
-//! Rust 侧使用 `duration_ms: Option<i64>`（序列化名 `durationMs`，同时接受别名 `duration`）。
-//! 旧版 `ExtractedAt` 默认 `DateTimeOffset.UtcNow`，Rust 侧保存 RFC 3339 文本；
-//! [`Default`] 无法取得当前时间，因此默认空字符串，由服务层在提取时填充（对应旧版
-//! `SqliteLibraryStore.SaveMetadataAsync` 在缺省时写入 `UtcNow` 的行为）。
+//! 数据库 `media_metadata.duration_ms` 存毫秒整数，序列化名为 `durationMs`。
+//! `extracted_at` 保存 RFC 3339 文本；[`Default`] 无法取得当前时间，
+//! 因此默认空字符串，由服务层在提取时填充。
 
 use serde::{Deserialize, Serialize};
 
@@ -16,8 +14,7 @@ pub struct MediaMetadata {
     pub width: Option<i32>,
     /// 高度（像素）。
     pub height: Option<i32>,
-    /// 时长（毫秒）；旧版类型为 `TimeSpan?`，写入数据库时取 `(long)duration.TotalMilliseconds`。
-    #[serde(alias = "duration")]
+    /// 时长（毫秒）。
     pub duration_ms: Option<i64>,
     /// 视频编码名。
     pub video_codec: Option<String>,
@@ -99,9 +96,9 @@ mod tests {
     }
 
     #[test]
-    fn missing_fields_default_and_duration_alias_is_accepted() {
-        let metadata: MediaMetadata = serde_json::from_str(r#"{ "duration": 2000 }"#).unwrap();
-        assert_eq!(metadata.duration_ms, Some(2000));
+    fn missing_fields_default_to_none_and_empty_string() {
+        let metadata: MediaMetadata = serde_json::from_str("{}").unwrap();
+        assert_eq!(metadata.duration_ms, None);
         assert_eq!(metadata.width, None);
         assert_eq!(metadata.extracted_at, "");
     }

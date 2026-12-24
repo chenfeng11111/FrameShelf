@@ -60,11 +60,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::PCWSTR;
 
-/// 请求的缩略图包围盒（像素），与旧版 `ThumbnailSize` 一致。
+/// 请求的缩略图包围盒（像素）。
 const THUMBNAIL_SIZE: u32 = 480;
-/// 输出 JPEG 质量，与旧版 `JpegQuality = 85` 一致。
+/// 输出 JPEG 质量。
 const JPEG_QUALITY: u8 = 85;
-/// 单个请求的最长等待时间，与旧版 `Timeout = 30s` 一致。
+/// 单个请求的最长等待时间。
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// 等待结果时轮询取消令牌与超时的间隔。
 const POLL_INTERVAL: Duration = Duration::from_millis(25);

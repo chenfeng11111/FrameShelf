@@ -48,11 +48,11 @@ pub(super) fn start_preview_file(preview: &mut PreviewState, path: &Path) -> Res
         preview.playback_started = false;
         return Ok(());
     };
-    let _ = player.stop();
-    let _ = player.set_speed(preview.playback_rate);
-    let _ = player.set_volume(preview.volume);
-    let _ = player.set_mute(preview.is_muted);
-    let _ = player.set_paused(!preview.is_playing);
+    player.stop()?;
+    player.set_speed(preview.playback_rate)?;
+    player.set_volume(preview.volume)?;
+    player.set_mute(preview.is_muted)?;
+    player.set_paused(!preview.is_playing)?;
     preview.playback_started = true;
     preview.file_loaded = false;
     preview.applied_playback_rate = Some(preview.playback_rate);
@@ -60,19 +60,20 @@ pub(super) fn start_preview_file(preview: &mut PreviewState, path: &Path) -> Res
     Ok(())
 }
 
-fn apply_loaded_player_state(preview: &mut PreviewState) {
+fn apply_loaded_player_state(preview: &mut PreviewState) -> Result<(), String> {
     let Some(player) = preview.player.clone() else {
-        return;
+        return Ok(());
     };
-    let _ = player.set_speed(preview.playback_rate);
-    let _ = player.set_volume(preview.volume);
-    let _ = player.set_mute(preview.is_muted);
-    let _ = player.set_paused(!preview.is_playing);
+    player.set_speed(preview.playback_rate)?;
+    player.set_volume(preview.volume)?;
+    player.set_mute(preview.is_muted)?;
+    player.set_paused(!preview.is_playing)?;
     preview.applied_playback_rate = Some(preview.playback_rate);
     if let Some(pending) = preview.pending_seek_ms.take() {
         let seconds = (pending.max(0) as f64) / 1000.0;
-        let _ = player.seek_exact(seconds);
+        player.seek_exact(seconds)?;
     }
+    Ok(())
 }
 
 /// Drain libmpv events and observed properties for one preview. Returns true
@@ -132,16 +133,17 @@ pub(super) fn poll_preview_player(
         match event {
             PlayerEvent::FileLoaded => {
                 preview.file_loaded = true;
-                apply_loaded_player_state(preview);
+                if let Err(error) = apply_loaded_player_state(preview) {
+                    preview.message = Some(format!("无法应用播放设置：{error}"));
+                }
                 changed = true;
             }
             PlayerEvent::EndFile { eof, error, .. } => {
                 if preview.show_video {
                     preview.playback_lease = None;
-                    if let Some(error) = error {
+                    if error.is_some() {
                         preview.reset_playback_visuals();
                         preview.message = Some("播放出错，无法显示此视频。".to_string());
-                        let _ = error;
                     } else if eof {
                         preview.reset_playback_visuals();
                     }
@@ -1456,11 +1458,6 @@ impl AppState {
             MediaKind::Image => "图片",
             MediaKind::Video => "视频",
         }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn _preview_marker_state_marker(&self) -> Option<&PreviewState> {
-        Some(&self.preview)
     }
 }
 

@@ -37,6 +37,7 @@ pub fn is_window(hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
     }
+    // SAFETY: 非零句柄直接交给 Win32 查询，`IsWindow` 对任意值都安全。
     unsafe { IsWindow(Some(hwnd_from_isize(hwnd))).as_bool() }
 }
 
@@ -54,6 +55,7 @@ impl ChildHostWindow {
         ensure_class()?;
         let class = wide(HOST_CLASS.trim_end_matches('\0'));
         let title = wide("FrameShelf mpv host");
+        // SAFETY: 无参数查询当前模块句柄，始终安全。
         let instance = unsafe { GetModuleHandleW(None) }
             .map_err(|error| format!("GetModuleHandleW failed: {error}"))?;
         let hinstance = HINSTANCE(instance.0);
@@ -94,14 +96,16 @@ impl ChildHostWindow {
             return;
         }
         let mut rect = RECT::default();
+        // SAFETY: `parent` 已通过 `is_window` 校验，`rect` 是有效的可写结构。
         let ok = unsafe { GetClientRect(hwnd_from_isize(parent), &mut rect) }.is_ok();
         if !ok {
             return;
         }
         let width = (rect.right - rect.left).max(1);
         let height = (rect.bottom - rect.top).max(1);
-        unsafe {
-            let _ = SetWindowPos(
+        // SAFETY: 两个 HWND 均已校验有效，尺寸来自父窗口客户区。
+        if let Err(error) = unsafe {
+            SetWindowPos(
                 hwnd_from_isize(self.hwnd),
                 None,
                 0,
@@ -109,7 +113,9 @@ impl ChildHostWindow {
                 width,
                 height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            )
+        } {
+            eprintln!("FrameShelf: failed to resize mpv host window: {error}");
         }
     }
 }
@@ -117,8 +123,9 @@ impl ChildHostWindow {
 impl Drop for ChildHostWindow {
     fn drop(&mut self) {
         if is_window(self.hwnd) {
-            unsafe {
-                let _ = DestroyWindow(hwnd_from_isize(self.hwnd));
+            // SAFETY: 句柄由本结构拥有且已确认有效，销毁后不再使用。
+            if let Err(error) = unsafe { DestroyWindow(hwnd_from_isize(self.hwnd)) } {
+                eprintln!("FrameShelf: failed to destroy mpv host window: {error}");
             }
         }
     }
@@ -128,8 +135,10 @@ fn ensure_class() -> Result<(), String> {
     CLASS_REGISTERED
         .get_or_init(|| {
             let class = wide(HOST_CLASS.trim_end_matches('\0'));
+            // SAFETY: 无参数查询当前模块句柄，始终安全。
             let instance = unsafe { GetModuleHandleW(None) }
                 .map_err(|error| format!("GetModuleHandleW failed: {error}"))?;
+            // SAFETY: 创建 GDI 画刷只分配系统资源，失败时返回空句柄。
             let brush = unsafe { CreateSolidBrush(COLORREF(0x001c_1818)) };
             let wc = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -165,6 +174,9 @@ fn ensure_class() -> Result<(), String> {
         .clone()
 }
 
+/// # Safety
+///
+/// `hwnd` 必须是窗口过程收到的有效窗口句柄。
 unsafe extern "system" fn host_wndproc(
     hwnd: HWND,
     msg: u32,
@@ -197,6 +209,7 @@ pub fn window_rect(hwnd: isize) -> Option<WinRect> {
         return None;
     }
     let mut rc = RECT::default();
+    // SAFETY: `hwnd` 已校验有效，`rc` 是有效的可写结构。
     let ok = unsafe {
         windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd_from_isize(hwnd), &mut rc)
     }
@@ -214,6 +227,7 @@ pub fn client_size(hwnd: isize) -> Option<(i32, i32)> {
         return None;
     }
     let mut rc = RECT::default();
+    // SAFETY: `hwnd` 已校验有效，`rc` 是有效的可写结构。
     unsafe { GetClientRect(hwnd_from_isize(hwnd), &mut rc) }
         .ok()
         .map(|_| (rc.right - rc.left, rc.bottom - rc.top))
@@ -223,6 +237,7 @@ pub fn parent_window(hwnd: isize) -> isize {
     if !is_window(hwnd) {
         return 0;
     }
+    // SAFETY: `hwnd` 已校验有效。
     unsafe { GetParent(hwnd_from_isize(hwnd)) }
         .map(isize_from_hwnd)
         .unwrap_or(0)
@@ -235,9 +250,11 @@ pub fn bring_to_front(hwnd: isize) {
         return;
     }
     let target = hwnd_from_isize(hwnd);
+    // SAFETY: `target` 已校验为有效窗口句柄；操作只是显示并提升窗口。
     unsafe {
-        let _ = ShowWindow(target, SW_SHOW);
-        let _ = SetWindowPos(
+        // 返回值表示调用前的可见状态，不是错误。
+        let _was_visible = ShowWindow(target, SW_SHOW);
+        if let Err(error) = SetWindowPos(
             target,
             Some(HWND(-1isize as *mut c_void)),
             0,
@@ -247,8 +264,10 @@ pub fn bring_to_front(hwnd: isize) {
             SWP_NOACTIVATE
                 | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
                 | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
-        );
-        let _ = SetWindowPos(
+        ) {
+            eprintln!("FrameShelf: SetWindowPos(topmost) failed: {error}");
+        }
+        if let Err(error) = SetWindowPos(
             target,
             Some(HWND(-2isize as *mut c_void)),
             0,
@@ -258,7 +277,11 @@ pub fn bring_to_front(hwnd: isize) {
             SWP_NOACTIVATE
                 | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
                 | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
-        );
-        let _ = SetForegroundWindow(target);
+        ) {
+            eprintln!("FrameShelf: SetWindowPos(notopmost) failed: {error}");
+        }
+        if !SetForegroundWindow(target).as_bool() {
+            eprintln!("FrameShelf: SetForegroundWindow did not bring the window to front");
+        }
     }
 }

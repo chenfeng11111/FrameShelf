@@ -164,13 +164,19 @@ fn read_entries_safely(directory: &Path) -> Option<Vec<fs::DirEntry>> {
 /// 读取文件信息并构造 [`MediaItem`]（对应旧版 `MediaItem.FromFile`）。
 fn build_media_item(path: &Path, kind: MediaKind) -> Result<MediaItem> {
     let metadata = fs::metadata(path)?;
-    let file_path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let file_path = std::path::absolute(path)?;
     let file_name = path
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .ok_or_else(|| Error::Other(format!("无效的文件路径：{}", path.display())))?
+        .to_string_lossy()
+        .into_owned();
     let modified = metadata.modified()?;
-    let size_bytes = i64::try_from(metadata.len()).unwrap_or(i64::MAX);
+    let size_bytes = i64::try_from(metadata.len()).map_err(|_| {
+        Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "文件大小超出范围。",
+        ))
+    })?;
 
     Ok(MediaItem {
         file_path: file_path.to_string_lossy().into_owned(),

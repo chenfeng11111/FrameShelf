@@ -9,9 +9,8 @@ use std::time::{Duration, Instant};
 
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{
-    AppSettings, DuplicateCandidate, DuplicateGroupVisualKind, DuplicateScanResult, MediaKind,
-    MediaLocationKind, MediaMarker, MediaMetadata, MediaQuery, MediaRecord, Tag, TagGroup,
-    TagMatchMode,
+    DuplicateCandidate, DuplicateGroupVisualKind, DuplicateScanResult, MediaKind,
+    MediaLocationKind, MediaMetadata, MediaQuery, MediaRecord, TagMatchMode,
 };
 use frameshelf_core::rules::natural_sort::PortableNaturalComparer;
 use frameshelf_core::services::playback::MediaPlaybackCoordinator;
@@ -856,9 +855,9 @@ fn rename_dialog_and_remove_confirmation_work() {
 #[test]
 fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
     let mut fx = Fixture::new("批量重命名库");
-    let a_id = fx.add_file("a.jpg", MediaKind::Image, b"aaa");
-    let b_id = fx.add_file("b.jpg", MediaKind::Image, b"bbb");
-    let c_id = fx.add_file("c.jpg", MediaKind::Image, b"ccc");
+    fx.add_file("a.jpg", MediaKind::Image, b"aaa");
+    fx.add_file("b.jpg", MediaKind::Image, b"bbb");
+    fx.add_file("c.jpg", MediaKind::Image, b"ccc");
     let clip_id = fx.add_file("clip.mp4", MediaKind::Video, b"video");
     let mut rt = runtime_with(fx.state());
     wait_until(&mut rt, "all media", |s| s.browse.items.len() == 4);
@@ -887,7 +886,6 @@ fn batch_rename_display_order_random_sort_and_focus_ownership_work() {
     assert_eq!(fs::read(fx.root.join("合集 (3).jpg")).unwrap(), b"ccc");
     assert!(fx.root.join("合集 (4).mp4").is_file());
     assert!(!fx.root.join("a.jpg").exists());
-    let _ = (a_id, b_id, c_id, clip_id);
 
     // 随机排序：排序弹出框中选择随机（升序/降序不生效），再次选择会切换种子。
     rt.click("browse-sort");
@@ -1808,9 +1806,6 @@ fn video_preview_state_machine_speed_volume_and_markers() {
             .is_empty()
     );
 }
-
-#[allow(dead_code)]
-fn _unused_marker(_: &Tag, _: &TagGroup, _: MediaMarker, _: &AppSettings) {}
 
 #[test]
 fn detail_panel_scrolls_when_height_is_limited() {

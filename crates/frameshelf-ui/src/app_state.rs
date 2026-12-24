@@ -8,7 +8,6 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc::{Receiver, SendError, Sender, channel};
@@ -18,8 +17,8 @@ use std::time::Duration;
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{
     AppSettings, AppTheme, DuplicateGroup, DuplicateScanResult, FolderSortMode, ImportMode,
-    Library, MediaKind, MediaLocationKind, MediaMarker, MediaMetadata, MediaQuery, MediaRecord,
-    MediaSortField, Tag, TagGroup, TagMatchMode,
+    Library, MediaLocationKind, MediaMarker, MediaMetadata, MediaRecord, MediaSortField, Tag,
+    TagGroup, TagMatchMode,
 };
 use frameshelf_core::rules::folder_tree::FolderNode;
 use rune::{Live, LiveText, TextEdit, Tx};
@@ -500,8 +499,13 @@ impl AnimationPlayback {
 ///
 /// `rune::NativeView` 不是 `Send`；这里只做所有权转移（创建与释放都在 UI 线程），
 /// 用来在 mpv 销毁期间保住容器槽位。
-#[allow(dead_code)]
 struct SendNativeView(rune::NativeView);
+
+impl SendNativeView {
+    fn into_inner(self) -> rune::NativeView {
+        self.0
+    }
+}
 
 // SAFETY: 值只在 UI 线程上创建与释放；跨线程期间只被移动，从不被访问或丢弃
 // （收件端关闭时由调用方显式泄漏，见 `PreviewState::shutdown_player`）。
@@ -672,7 +676,7 @@ impl PreviewState {
                     let message = UiMessage::Apply(Box::new(move |_s: &mut AppState| {
                         // 子窗口句柄与容器槽位都必须在 UI 线程上释放，且在 mpv 销毁之后。
                         drop(held);
-                        drop(native_view);
+                        drop(native_view.map(SendNativeView::into_inner));
                     }));
                     if let Err(error) = poster.send(message) {
                         // 收件端已关闭（应用正在退出）：NativeView 只能在 UI 线程上释放，这里不释放。
@@ -685,7 +689,7 @@ impl PreviewState {
                 if let Some(player) = player {
                     player.destroy();
                 }
-                drop(native_view);
+                drop(native_view.map(SendNativeView::into_inner));
             }
         }
     }
@@ -1495,10 +1499,8 @@ impl AppState {
         } else {
             1.0
         };
-        if let Some(((ox, oy), (ow, oh))) = placement.work_area {
+        if let Some((_, (ow, oh))) = placement.work_area {
             self.layout.work_area = ((ow as f64 / scale) as f32, (oh as f64 / scale) as f32);
-            let _ = ox;
-            let _ = oy;
         }
         let ((ax, ay), (aw, ah)) = (placement.position, placement.content_size);
         if aw > 0 && ah > 0 && aw <= 100_000 && ah <= 100_000 {
@@ -1755,12 +1757,3 @@ impl Drop for AppState {
         self.persist_settings();
     }
 }
-
-/// Keep `PathBuf` import used by helper modules under `cfg(test)` etc.
-#[allow(dead_code)]
-pub(crate) fn _path_buf_marker() -> PathBuf {
-    PathBuf::new()
-}
-
-#[allow(dead_code)]
-pub(crate) fn _keep_types(_: MediaKind, _: MediaQuery, _: TagGroup, _: Tag) {}

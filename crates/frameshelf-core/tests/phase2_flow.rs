@@ -377,7 +377,7 @@ fn core_services_complete_the_phase2_flow_without_ui() {
         assert_eq!(record.location_kind, MediaLocationKind::Library);
         assert_eq!(record.size_bytes, content.len() as i64);
         assert_eq!(
-            record.resolve_path(library.root_path()),
+            record.resolve_path(library.root_path()).unwrap(),
             library_root.join(relative)
         );
     }
@@ -395,7 +395,7 @@ fn core_services_complete_the_phase2_flow_without_ui() {
         path_text(referenced_source.parent().unwrap())
     );
     assert_eq!(
-        referenced_record.resolve_path(library.root_path()),
+        referenced_record.resolve_path(library.root_path()).unwrap(),
         referenced_source
     );
 
@@ -1210,7 +1210,7 @@ fn core_services_complete_the_phase2_flow_without_ui() {
     );
     assert!(removal.failures.is_empty());
 
-    let recycled_image_path = recycle_image.resolve_path(library.root_path());
+    let recycled_image_path = recycle_image.resolve_path(library.root_path()).unwrap();
     assert_eq!(recycle_bin.calls(), vec![recycled_image_path.clone()]);
     assert!(
         !recycled_image_path.exists(),
@@ -1224,7 +1224,7 @@ fn core_services_complete_the_phase2_flow_without_ui() {
 
     // 磁盘上已消失的库内文件仍可移出记录，且不会再调用回收站。
     let missing_on_disk = record_by_name(&all_records(store.as_ref()), "nested.png").clone();
-    let missing_on_disk_path = missing_on_disk.resolve_path(library.root_path());
+    let missing_on_disk_path = missing_on_disk.resolve_path(library.root_path()).unwrap();
     fs::remove_file(&missing_on_disk_path).unwrap();
     assert!(!missing_on_disk_path.exists());
     let removal_missing = organizer::delete_media_files(
@@ -1249,7 +1249,7 @@ fn core_services_complete_the_phase2_flow_without_ui() {
     // ===== 阶段 9：丢失文件检查 =====
     let after_removal = all_records(store.as_ref());
     let will_be_missing = record_by_name(&after_removal, "单张重命名.jpg").clone();
-    let will_be_missing_path = will_be_missing.resolve_path(library.root_path());
+    let will_be_missing_path = will_be_missing.resolve_path(library.root_path()).unwrap();
     assert!(will_be_missing_path.is_file());
     fs::remove_file(&will_be_missing_path).unwrap();
     let missing_records =
@@ -1337,7 +1337,7 @@ fn core_services_complete_the_phase2_flow_without_ui() {
     );
     for record in &cancel_records {
         assert!(
-            record.resolve_path(library.root_path()).is_file(),
+            record.resolve_path(library.root_path()).unwrap().is_file(),
             "取消不应改动媒体文件"
         );
     }

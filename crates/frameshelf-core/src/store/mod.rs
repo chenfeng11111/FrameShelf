@@ -247,18 +247,6 @@ impl LibraryBackend for SqliteLibraryStore {
             .run(move |connection| media::remove_media_in_folder(connection, &folder))
     }
 
-    fn update_file_state(
-        &self,
-        media_id: i64,
-        size_bytes: i64,
-        last_write_time: &str,
-    ) -> Result<()> {
-        let last_write_time = last_write_time.to_string();
-        self.worker.run(move |connection| {
-            media::update_file_state(connection, media_id, size_bytes, &last_write_time)
-        })
-    }
-
     fn move_media(&self, media_id: i64, stored_path: &str, folder: &str) -> Result<()> {
         let stored_path = stored_path.to_string();
         let folder = folder.to_string();

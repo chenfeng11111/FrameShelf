@@ -116,6 +116,7 @@ fn read_reg_dword(value_name: &str) -> Option<u32> {
     let name = wide(value_name);
     let mut data: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: ?? DWORD ????????????????????
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -134,6 +135,7 @@ fn read_reg_string(value_name: &str) -> Option<String> {
     let subkey = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
     let name = wide(value_name);
     let mut size: u32 = 0;
+    // SAFETY: ????????????????????????
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -150,6 +152,7 @@ fn read_reg_string(value_name: &str) -> Option<String> {
     }
     let mut buffer = vec![0u16; (size as usize).div_ceil(2) + 1];
     let mut size = (buffer.len() * 2) as u32;
+    // SAFETY: ?? DWORD ????????????????????
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -180,6 +183,7 @@ struct Handle(*mut c_void);
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() {
+            // SAFETY: ????????????????????
             unsafe {
                 WinHttpCloseHandle(self.0);
             }
@@ -244,6 +248,7 @@ fn parse_http_url(url: &str) -> Result<Url, String> {
 }
 
 fn last_error(context: &str) -> String {
+    // SAFETY: ??????????????????
     let code = unsafe { GetLastError() };
     let hint = match code {
         12002 => "请求超时",
@@ -290,14 +295,16 @@ fn winhttp_get_impl(
         "{AGENT}/{}",
         frameshelf_core::version::current_version_text()
     ));
-    let session = open_session(&agent, url)?;
+    let session = open_session(&agent)?;
 
     let session_handle = Handle(session);
+    // SAFETY: session ?????????????
     unsafe {
         WinHttpSetTimeouts(session_handle.0, 10_000, 15_000, 30_000, RECEIVE_TIMEOUT_MS);
     }
 
     let host = wide(&url.host);
+    // SAFETY: session ?????????????
     let connect = unsafe { WinHttpConnect(session_handle.0, host.as_ptr(), url.port, 0) };
     if connect.is_null() {
         return Err(last_error("无法连接更新服务器"));
@@ -307,6 +314,7 @@ fn winhttp_get_impl(
     let verb = wide("GET");
     let path = wide(&url.path);
     let flags = if url.secure { WINHTTP_FLAG_SECURE } else { 0 };
+    // SAFETY: ??????????????????????????
     let request = unsafe {
         WinHttpOpenRequest(
             connect_handle.0,
@@ -323,6 +331,7 @@ fn winhttp_get_impl(
     }
     let request_handle = Handle(request);
 
+    // SAFETY: ??????????????????????
     unsafe {
         let policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
         WinHttpSetOption(
@@ -354,6 +363,7 @@ fn winhttp_get_impl(
     }
     let headers = wide(&header_text);
     let headers_len = (headers.len() - 1) as u32;
+    // SAFETY: ???????headers ???????????
     let sent = unsafe {
         WinHttpSendRequest(
             request_handle.0,
@@ -371,6 +381,7 @@ fn winhttp_get_impl(
     if cancel.load(Ordering::Relaxed) {
         return Err(crate::cancelled_error());
     }
+    // SAFETY: ?????????????????????
     let received = unsafe { WinHttpReceiveResponse(request_handle.0, std::ptr::null_mut()) };
     if received == 0 {
         if cancel.load(Ordering::Relaxed) {
@@ -399,6 +410,7 @@ fn winhttp_get_impl(
             return Err(crate::cancelled_error());
         }
         let mut available: u32 = 0;
+        // SAFETY: ????????????????
         let ok = unsafe { WinHttpQueryDataAvailable(request_handle.0, &mut available) };
         if ok == 0 {
             return Err(last_error("读取更新数据失败"));
@@ -412,6 +424,7 @@ fn winhttp_get_impl(
             }
             let want = available.min(buffer.len() as u32);
             let mut read: u32 = 0;
+            // SAFETY: ???????????????????
             let ok = unsafe {
                 WinHttpReadData(
                     request_handle.0,
@@ -435,7 +448,7 @@ fn winhttp_get_impl(
     Ok(total)
 }
 
-fn open_session(agent: &[u16], url: &Url) -> Result<*mut c_void, String> {
+fn open_session(agent: &[u16]) -> Result<*mut c_void, String> {
     if let Some(proxy) = proxy_env_override() {
         return open_named_proxy_session(agent, &proxy, None);
     }
@@ -444,6 +457,7 @@ fn open_session(agent: &[u16], url: &Url) -> Result<*mut c_void, String> {
         return open_named_proxy_session(agent, &proxy, system.bypass.as_deref());
     }
     // No explicit proxy: let WinHTTP use system automatic proxy (PAC / WPAD) configuration.
+    // SAFETY: ??? agent ?????????????????????
     let session = unsafe {
         WinHttpOpen(
             agent.as_ptr(),
@@ -456,7 +470,7 @@ fn open_session(agent: &[u16], url: &Url) -> Result<*mut c_void, String> {
     if !session.is_null() {
         return Ok(session);
     }
-    let _ = url;
+    // SAFETY: ??? agent ?????????????????????
     let session = unsafe {
         WinHttpOpen(
             agent.as_ptr(),
@@ -484,6 +498,7 @@ fn open_named_proxy_session(
         .as_ref()
         .map(|value| value.as_ptr())
         .unwrap_or(std::ptr::null());
+    // SAFETY: ??? agent ?????????????????????
     let session = unsafe {
         WinHttpOpen(
             agent.as_ptr(),
@@ -502,6 +517,7 @@ fn open_named_proxy_session(
 fn query_status(request: *mut c_void) -> Result<u32, String> {
     let mut status: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: ???????????????? API ?????
     let ok = unsafe {
         WinHttpQueryHeaders(
             request,
@@ -521,6 +537,7 @@ fn query_status(request: *mut c_void) -> Result<u32, String> {
 fn query_content_length(request: *mut c_void) -> Option<u64> {
     let mut length: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: ???????????????? API ?????
     let ok = unsafe {
         WinHttpQueryHeaders(
             request,

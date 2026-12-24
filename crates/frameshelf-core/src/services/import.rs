@@ -53,10 +53,10 @@ use super::file_ops::{self, COPY_BUFFER_SIZE};
 use super::library::{format_utc_now, format_utc_time};
 use super::scanner;
 
-/// 每批写入存储层的媒体记录数量（旧版 `BatchSize = 100`）。
+/// 每批写入存储层的媒体记录数量。
 const BATCH_SIZE: usize = 100;
 
-/// 导入服务的无状态包装类型（对应旧版 `ImportService`）。
+/// 导入服务的无状态包装类型。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ImportService;
 
@@ -341,8 +341,9 @@ fn process_plan(
             folder: folder_of(&plan.stored_path),
             file_name: Path::new(&plan.stored_path)
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+                .ok_or_else(|| Error::Other(format!("无效的目标路径：{}", plan.stored_path)))?
+                .to_string_lossy()
+                .into_owned(),
             kind: plan.item.kind,
             size_bytes,
             last_write_time,
@@ -508,9 +509,15 @@ fn build_media_item(path: &Path, full_path: &str, kind: MediaKind) -> Result<Med
     let metadata = fs::metadata(path)?;
     let file_name = path
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let size_bytes = i64::try_from(metadata.len()).unwrap_or(i64::MAX);
+        .ok_or_else(|| Error::Other(format!("无效的文件路径：{}", path.display())))?
+        .to_string_lossy()
+        .into_owned();
+    let size_bytes = i64::try_from(metadata.len()).map_err(|_| {
+        Error::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "文件大小超出范围。",
+        ))
+    })?;
 
     Ok(MediaItem {
         file_path: full_path.to_string(),
@@ -577,19 +584,22 @@ fn build_plans(
         }
 
         let relative_target = build_target_relative_path(candidate, &target_folder);
-        let mut target_path = join_root(library.root_path(), &relative_target);
-        let target_is_file = Path::new(&target_path).is_file();
-        let mut needs_transfer = true;
-        let mut source_left_in_place = false;
-
-        if target_is_file && is_same_file(Path::new(&target_path), item) {
-            // 相同的文件已在资源库中。移动模式下会保留原文件：
-            // 源文件只会通过移动其本身来移除。
-            needs_transfer = false;
-            source_left_in_place = request.mode == ImportMode::Move;
-        } else if target_is_file || claimed_targets.contains(&path_key(&target_path)) {
-            target_path = find_free_target_path(&target_path, &claimed_targets);
-        }
+        let desired_path = join_root(library.root_path(), &relative_target);
+        let target_is_file = Path::new(&desired_path).is_file();
+        let (target_path, needs_transfer, source_left_in_place) =
+            if target_is_file && is_same_file(Path::new(&desired_path), item) {
+                // 相同的文件已在资源库中。移动模式下会保留原文件：
+                // 源文件只会通过移动其本身来移除。
+                (desired_path, false, request.mode == ImportMode::Move)
+            } else if target_is_file || claimed_targets.contains(&path_key(&desired_path)) {
+                (
+                    find_free_target_path(&desired_path, &claimed_targets)?,
+                    true,
+                    false,
+                )
+            } else {
+                (desired_path, true, false)
+            };
 
         claimed_targets.insert(path_key(&target_path));
 
@@ -746,26 +756,26 @@ fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
 }
 
 /// 在目标目录中寻找空闲文件名：`名称 (1).扩展名`、`名称 (2).扩展名`……
-fn find_free_target_path(desired_path: &str, claimed_targets: &HashSet<String>) -> String {
+fn find_free_target_path(desired_path: &str, claimed_targets: &HashSet<String>) -> Result<String> {
     let desired = Path::new(desired_path);
-    let directory = desired.parent().map(Path::to_path_buf).unwrap_or_default();
     let stem = desired
         .file_stem()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .ok_or_else(|| Error::Invalid(format!("无效的目标路径：{desired_path}")))?
+        .to_string_lossy()
+        .into_owned();
     let extension = desired
         .extension()
         .map(|extension| format!(".{}", extension.to_string_lossy()))
         .unwrap_or_default();
 
     for index in 1u64.. {
-        let candidate = directory.join(format!("{stem} ({index}){extension}"));
+        let candidate = desired.with_file_name(format!("{stem} ({index}){extension}"));
         let candidate_text = candidate.to_string_lossy().into_owned();
 
         if !Path::new(&candidate_text).is_file()
             && !claimed_targets.contains(&path_key(&candidate_text))
         {
-            return candidate_text;
+            return Ok(candidate_text);
         }
     }
 
@@ -1101,28 +1111,20 @@ static IMPORT_JOURNAL_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// 合法文件误当成未登记副本删除或移走。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ImportJournalEntry {
-    mode: String,
+    mode: ImportMode,
     source: String,
     stored_path: String,
-    #[serde(default)]
-    size: Option<u64>,
-    #[serde(default)]
-    modified_secs: Option<u64>,
-    #[serde(default)]
-    modified_nanos: Option<u32>,
+    size: u64,
+    modified_secs: u64,
+    modified_nanos: u32,
 }
 
 impl ImportJournalEntry {
     fn matches_target(&self, target: &Path) -> bool {
-        let (Some(size), Some(secs), Some(nanos)) =
-            (self.size, self.modified_secs, self.modified_nanos)
-        else {
-            return false;
-        };
         let Ok(metadata) = fs::metadata(target) else {
             return false;
         };
-        if metadata.len() != size {
+        if metadata.len() != self.size {
             return false;
         }
         let Ok(modified) = metadata.modified() else {
@@ -1131,13 +1133,13 @@ impl ImportJournalEntry {
         let Ok(actual) = modified.duration_since(UNIX_EPOCH) else {
             return false;
         };
-        let recorded_secs = secs as i128;
-        let actual_secs = actual.as_secs() as i128;
+        let recorded_secs = i128::from(self.modified_secs);
+        let actual_secs = i128::from(actual.as_secs());
         if actual_secs == recorded_secs {
-            return actual.subsec_nanos().abs_diff(nanos) <= 2_000;
+            return actual.subsec_nanos().abs_diff(self.modified_nanos) <= 2_000;
         }
         // 文件系统时间戳精度差异（最多 2 秒）内也视为同一次传输。
-        let recorded = recorded_secs * 1_000_000_000 + i128::from(nanos);
+        let recorded = recorded_secs * 1_000_000_000 + i128::from(self.modified_nanos);
         let actual = actual_secs * 1_000_000_000 + i128::from(actual.subsec_nanos());
         (actual - recorded).abs() <= 2_000_000_000
     }
@@ -1183,27 +1185,23 @@ impl ImportJournal {
         if !matches!(mode, ImportMode::Copy | ImportMode::Move) {
             return Ok(());
         }
-        let (size, modified_secs, modified_nanos) = fs::metadata(source)
-            .ok()
-            .and_then(|metadata| {
-                metadata.modified().ok().map(|modified| {
-                    let duration = modified.duration_since(UNIX_EPOCH).ok()?;
-                    Some((
-                        Some(metadata.len()),
-                        Some(duration.as_secs()),
-                        Some(duration.subsec_nanos()),
-                    ))
-                })
-            })
-            .flatten()
-            .unwrap_or((None, None, None));
+        let metadata = fs::metadata(source)?;
+        let modified = metadata
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("源文件修改时间无效：{}", source.display()),
+                )
+            })?;
         let entry = ImportJournalEntry {
-            mode: mode.as_str().to_string(),
+            mode,
             source: source.to_string_lossy().into_owned(),
             stored_path: stored_path.to_string(),
-            size,
-            modified_secs,
-            modified_nanos,
+            size: metadata.len(),
+            modified_secs: modified.as_secs(),
+            modified_nanos: modified.subsec_nanos(),
         };
         let mut line =
             serde_json::to_string(&entry).map_err(|error| io::Error::other(error.to_string()))?;
@@ -1226,8 +1224,13 @@ impl ImportJournal {
 impl Drop for ImportJournal {
     fn drop(&mut self) {
         self.file.take();
-        if !self.preserve {
-            let _ = fs::remove_file(&self.path);
+        if !self.preserve
+            && let Err(error) = fs::remove_file(&self.path)
+        {
+            eprintln!(
+                "FrameShelf: failed to remove import journal {}: {error}",
+                self.path.display()
+            );
         }
     }
 }
@@ -1239,8 +1242,15 @@ impl Drop for ImportJournal {
 /// 存在错误的日志文件会保留以便下次打开继续重试。
 pub fn recover_pending_imports(library: &Library, store: &dyn LibraryBackend) -> Vec<String> {
     let directory = library.data_directory();
-    let Ok(entries) = fs::read_dir(&directory) else {
-        return Vec::new();
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            return vec![format!(
+                "无法读取导入恢复日志目录 {}：{error}",
+                directory.display()
+            )];
+        }
     };
     let mut journals: Vec<PathBuf> = entries
         .flatten()
@@ -1281,8 +1291,11 @@ pub fn recover_pending_imports(library: &Library, store: &dyn LibraryBackend) ->
     let mut results = Vec::new();
     for journal in journals {
         let had_errors = recover_import_journal(library, &committed, &journal, &mut results);
-        if !had_errors {
-            let _ = fs::remove_file(&journal);
+        if !had_errors && let Err(error) = fs::remove_file(&journal) {
+            results.push(format!(
+                "无法删除已处理的导入恢复日志 {}：{error}",
+                journal.display()
+            ));
         }
     }
     results
@@ -1359,10 +1372,10 @@ fn recover_import_entry(
         ));
     }
 
-    match entry.mode.as_str() {
-        "copy" => fs::remove_file(&target)
+    match entry.mode {
+        ImportMode::Copy => fs::remove_file(&target)
             .map_err(|error| format!("无法回滚未登记的副本 {}：{error}", target.display())),
-        "move" => {
+        ImportMode::Move => {
             if fs::symlink_metadata(&source).is_ok() {
                 // 原位置仍在（硬链接/复制后尚未删除源文件，或回滚完成了一半）：只清理库内副本。
                 return fs::remove_file(&target).map_err(|error| {
@@ -1376,7 +1389,7 @@ fn recover_import_entry(
             file_ops::move_file_no_replace(&target, &source, &CancelToken::new())
                 .map_err(|error| format!("无法把未登记文件移回 {}：{error}", source.display()))
         }
-        other => Err(format!("导入恢复日志包含未知模式：{other}")),
+        ImportMode::Reference => Err(format!("导入恢复日志包含未知模式：{}", entry.mode.as_str())),
     }
 }
 
@@ -1615,8 +1628,8 @@ mod tests {
         );
         assert_eq!(second.kind, MediaKind::Video);
 
-        let first_target = first.resolve_path(library.root_path());
-        let second_target = second.resolve_path(library.root_path());
+        let first_target = first.resolve_path(library.root_path()).unwrap();
+        let second_target = second.resolve_path(library.root_path()).unwrap();
 
         assert!(first_target.is_file());
         assert!(second_target.is_file());
@@ -1679,7 +1692,7 @@ mod tests {
             record.folder,
             path_text(Path::new(&source_text).parent().unwrap())
         );
-        assert_eq!(record.resolve_path(library.root_path()), source);
+        assert_eq!(record.resolve_path(library.root_path()).unwrap(), source);
         assert!(!Path::new(library.root_path()).join("ref.jpg").exists());
         assert!(media_files(&library).is_empty());
     }
@@ -2114,15 +2127,15 @@ mod tests {
                 .to_string_lossy()
         );
         assert_eq!(
-            read_string(&first.resolve_path(library.root_path())),
+            read_string(&first.resolve_path(library.root_path()).unwrap()),
             "image-a"
         );
         assert_eq!(
-            fs::read(second.resolve_path(library.root_path())).unwrap(),
+            fs::read(second.resolve_path(library.root_path()).unwrap()).unwrap(),
             vec![1, 2, 3, 4, 5]
         );
         assert_eq!(
-            modified_second(&first.resolve_path(library.root_path())),
+            modified_second(&first.resolve_path(library.root_path()).unwrap()),
             epoch_second_floor(timestamp)
         );
     }
@@ -2353,7 +2366,7 @@ mod tests {
         assert_eq!(records.len(), 1);
         let record = &records[0];
         assert_eq!(record.file_name, "a.jpg");
-        assert!(record.resolve_path(library.root_path()).is_file());
+        assert!(record.resolve_path(library.root_path()).unwrap().is_file());
         assert_eq!(reports.borrow().len(), 1);
         assert!(
             !Path::new(library.root_path())
@@ -2733,7 +2746,6 @@ mod tests {
             query_video_durations(scope: &MediaQuery) -> Result<Vec<VideoDurationEntry>>;
             remove_media(media_ids: &[i64]) -> Result<()>;
             remove_media_in_folder(folder: &str) -> Result<Vec<i64>>;
-            update_file_state(media_id: i64, size_bytes: i64, last_write_time: &str) -> Result<()>;
             move_media(media_id: i64, stored_path: &str, folder: &str) -> Result<()>;
             rename_media(media_id: i64, stored_path: &str, file_name: &str) -> Result<()>;
             rename_folder(old_folder: &str, new_folder: &str) -> Result<usize>;
@@ -2888,7 +2900,7 @@ mod tests {
         .unwrap();
         assert_eq!(result.imported_count, 1);
         let committed = single_record(store.as_ref());
-        let committed_target = committed.resolve_path(library.root_path());
+        let committed_target = committed.resolve_path(library.root_path()).unwrap();
         assert!(committed_target.is_file());
 
         // 未登记且留在库内的副本。
@@ -2907,7 +2919,7 @@ mod tests {
         fs::write(&moved_target, b"moved-bytes").unwrap();
 
         let journal_path = library.data_directory().join("import-test-recovery.jsonl");
-        let entry_for = |mode: &str, source: &str, stored: &str, target: &Path| {
+        let entry_for = |mode: ImportMode, source: &str, stored: &str, target: &Path| {
             let metadata = fs::metadata(target).unwrap();
             let modified = metadata
                 .modified()
@@ -2915,29 +2927,29 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap();
             ImportJournalEntry {
-                mode: mode.to_string(),
+                mode,
                 source: source.to_string(),
                 stored_path: stored.to_string(),
-                size: Some(metadata.len()),
-                modified_secs: Some(modified.as_secs()),
-                modified_nanos: Some(modified.subsec_nanos()),
+                size: metadata.len(),
+                modified_secs: modified.as_secs(),
+                modified_nanos: modified.subsec_nanos(),
             }
         };
         let entries = [
             entry_for(
-                "copy",
+                ImportMode::Copy,
                 &path_text(&committed_source),
                 &committed.stored_path,
                 &committed_target,
             ),
             entry_for(
-                "copy",
+                ImportMode::Copy,
                 &path_text(&copy_source),
                 &Path::new("rollback").join("copy.jpg").to_string_lossy(),
                 &copy_target,
             ),
             entry_for(
-                "move",
+                ImportMode::Move,
                 &path_text(&moved_source),
                 &Path::new("rollback").join("moved.jpg").to_string_lossy(),
                 &moved_target,
@@ -2975,15 +2987,15 @@ mod tests {
 
         let journal_path = library.data_directory().join("import-test-race.jsonl");
         let entry = ImportJournalEntry {
-            mode: "copy".to_string(),
+            mode: ImportMode::Copy,
             source: path_text(&source),
             stored_path: Path::new("rollback")
                 .join("race.jpg")
                 .to_string_lossy()
                 .into_owned(),
-            size: Some(999),
-            modified_secs: Some(1),
-            modified_nanos: Some(0),
+            size: 999,
+            modified_secs: 1,
+            modified_nanos: 0,
         };
         fs::write(
             &journal_path,

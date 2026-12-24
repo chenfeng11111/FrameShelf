@@ -48,14 +48,10 @@ const PENDING_DELETE_SUFFIX: &str = ".jsonl";
 static DELETE_JOURNAL_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct PendingDeleteEntry {
-    kind: String,
-    #[serde(default)]
-    id: Option<i64>,
-    #[serde(default)]
-    folder: Option<String>,
-    #[serde(default)]
-    stored_path: Option<String>,
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum PendingDeleteEntry {
+    Folder { folder: String },
+    Media { id: i64, stored_path: String },
 }
 
 /// 删除操作的事前日志：先落盘“将删除哪些路径”，回收站成功后再删记录并移除日志。
@@ -114,20 +110,15 @@ impl PendingDeleteJournal {
     }
 
     fn record_folder(&mut self, folder: &str) -> Result<()> {
-        self.record(PendingDeleteEntry {
-            kind: "folder".to_string(),
-            id: None,
-            folder: Some(folder.to_string()),
-            stored_path: None,
+        self.record(PendingDeleteEntry::Folder {
+            folder: folder.to_string(),
         })
     }
 
     fn record_media(&mut self, id: i64, stored_path: &str) -> Result<()> {
-        self.record(PendingDeleteEntry {
-            kind: "media".to_string(),
-            id: Some(id),
-            folder: None,
-            stored_path: Some(stored_path.to_string()),
+        self.record(PendingDeleteEntry::Media {
+            id,
+            stored_path: stored_path.to_string(),
         })
     }
 }
@@ -135,8 +126,14 @@ impl PendingDeleteJournal {
 impl Drop for PendingDeleteJournal {
     fn drop(&mut self) {
         self.file.take();
-        if !self.preserve {
-            let _ = fs::remove_file(&self.path);
+        if !self.preserve
+            && let Err(error) = fs::remove_file(&self.path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "FrameShelf: failed to remove delete journal {}: {error}",
+                self.path.display()
+            );
         }
     }
 }
@@ -146,8 +143,15 @@ impl Drop for PendingDeleteJournal {
 /// 只处理磁盘上已不存在对应路径的条目；仍在磁盘上的条目保留记录。返回遇到的错误说明。
 pub fn recover_pending_deletes(library: &Library, store: &dyn LibraryBackend) -> Vec<String> {
     let directory = library.data_directory();
-    let Ok(entries) = fs::read_dir(&directory) else {
-        return Vec::new();
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            return vec![format!(
+                "无法读取删除恢复日志目录 {}：{error}",
+                directory.display()
+            )];
+        }
     };
     let mut journals: Vec<PathBuf> = entries
         .flatten()
@@ -168,8 +172,11 @@ pub fn recover_pending_deletes(library: &Library, store: &dyn LibraryBackend) ->
     let mut errors = Vec::new();
     for journal in journals {
         let had_errors = recover_pending_delete_journal(library, store, &journal, &mut errors);
-        if !had_errors {
-            let _ = fs::remove_file(&journal);
+        if !had_errors && let Err(error) = fs::remove_file(&journal) {
+            errors.push(format!(
+                "无法删除已处理的删除恢复日志 {}：{error}",
+                journal.display()
+            ));
         }
     }
     errors
@@ -205,9 +212,13 @@ fn recover_pending_delete_journal(
                 continue;
             }
         };
-        let result: Result<()> = (|| match entry.kind.as_str() {
-            "folder" => match entry.folder.as_deref() {
-                Some(folder) if path_guard::is_safe_stored_path(folder) => {
+        let result: Result<()> = (|| match &entry {
+            PendingDeleteEntry::Folder { folder } => {
+                if !path_guard::is_safe_stored_path(folder) {
+                    Err(Error::Other(format!(
+                        "删除恢复日志包含不安全文件夹：{folder}"
+                    )))
+                } else {
                     let path = Path::new(library.root_path()).join(folder);
                     if path.exists() {
                         Ok(())
@@ -217,23 +228,13 @@ fn recover_pending_delete_journal(
                         Ok(())
                     }
                 }
-                _ => Err(Error::Other(format!(
-                    "删除恢复日志包含不安全文件夹：{:?}",
-                    entry.folder
-                ))),
-            },
-            "media" => {
-                let Some(id) = entry.id else {
-                    return Err(Error::Other("删除恢复日志缺少媒体 id".to_string()));
-                };
-                let Some(stored_path) = entry.stored_path.as_deref() else {
-                    return Err(Error::Other("删除恢复日志缺少存储路径".to_string()));
-                };
+            }
+            PendingDeleteEntry::Media { id, stored_path } => {
                 match path_guard::resolve_library_record_path(library, stored_path) {
                     Some(path) if path.exists() => Ok(()),
                     Some(_) => {
-                        store.remove_media(&[id])?;
-                        delete_thumbnails(library, &[id]);
+                        store.remove_media(&[*id])?;
+                        delete_thumbnails(library, &[*id]);
                         Ok(())
                     }
                     None => Err(Error::Other(format!(
@@ -241,7 +242,6 @@ fn recover_pending_delete_journal(
                     ))),
                 }
             }
-            other => Err(Error::Other(format!("删除恢复日志包含未知类型：{other}"))),
         })();
         if let Err(error) = result {
             errors.push(format!("补齐删除记录失败：{error}"));
@@ -450,7 +450,11 @@ pub fn rename_folder(
     match move_directory(&source_path, &target_path) {
         Ok(()) => {
             pending.phase = FolderRenamePhase::Renamed;
-            let _ = write_pending_rename(library, &pending);
+            if let Err(error) = write_pending_rename(library, &pending) {
+                return Err(Error::Other(format!(
+                    "无法把重命名日志标记为已改名：{error}"
+                )));
+            }
         }
         Err(Error::Io(error)) => {
             clear_pending_rename(library);
@@ -504,7 +508,7 @@ pub fn recover_pending_folder_renames(
     library: &Library,
     store: &dyn LibraryBackend,
 ) -> Result<bool> {
-    let Some(pending) = read_pending_rename(library) else {
+    let Some(pending) = read_pending_rename(library)? else {
         return Ok(false);
     };
 
@@ -579,20 +583,41 @@ fn write_pending_rename(library: &Library, pending: &PendingFolderRename) -> Res
         Ok(())
     })();
 
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
+    if result.is_err()
+        && let Err(error) = fs::remove_file(&temp_path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "FrameShelf: failed to remove temp folder rename journal {}: {error}",
+            temp_path.display()
+        );
     }
 
     result
 }
 
-fn read_pending_rename(library: &Library) -> Option<PendingFolderRename> {
-    let json = fs::read_to_string(pending_rename_path(library)).ok()?;
-    serde_json::from_str(&json).ok()
+fn read_pending_rename(library: &Library) -> Result<Option<PendingFolderRename>> {
+    let path = pending_rename_path(library);
+    let json = match fs::read_to_string(&path) {
+        Ok(json) => json,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::Io(error)),
+    };
+    serde_json::from_str(&json)
+        .map(Some)
+        .map_err(|error| Error::Corrupt(format!("文件夹重命名日志已损坏：{error}")))
 }
 
 fn clear_pending_rename(library: &Library) {
-    let _ = fs::remove_file(pending_rename_path(library));
+    let path = pending_rename_path(library);
+    if let Err(error) = fs::remove_file(&path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "FrameShelf: failed to remove folder rename journal {}: {error}",
+            path.display()
+        );
+    }
 }
 
 /// 磁盘改名之后、记录改写之前收尾日志：文件夹已恢复原名时清除日志；无法恢复时把日志
@@ -604,7 +629,9 @@ fn settle_pending_rename(library: &Library, pending: &mut PendingFolderRename, r
     }
 
     pending.phase = FolderRenamePhase::Renamed;
-    let _ = write_pending_rename(library, pending);
+    if let Err(error) = write_pending_rename(library, pending) {
+        eprintln!("FrameShelf: failed to mark folder rename journal: {error}");
+    }
 }
 
 /// 目录是否以完全相同的名称存在（区分大小写）。仅改变大小写的重命名在 Windows 上
@@ -4554,17 +4581,12 @@ mod tests {
             .data_directory()
             .join("pending-delete-test.jsonl");
         let entries = [
-            PendingDeleteEntry {
-                kind: "folder".to_string(),
-                id: None,
-                folder: Some("gone".to_string()),
-                stored_path: None,
+            PendingDeleteEntry::Folder {
+                folder: "gone".to_string(),
             },
-            PendingDeleteEntry {
-                kind: "media".to_string(),
-                id: Some(inserted[1].id),
-                folder: None,
-                stored_path: Some(join_path(&["still", "keep.jpg"])),
+            PendingDeleteEntry::Media {
+                id: inserted[1].id,
+                stored_path: join_path(&["still", "keep.jpg"]),
             },
         ];
         let text = entries

@@ -103,19 +103,6 @@ RETURNING id;",
     Ok(removed_ids)
 }
 
-pub(crate) fn update_file_state(
-    connection: &mut Connection,
-    media_id: i64,
-    size_bytes: i64,
-    last_write_time: &str,
-) -> Result<()> {
-    let affected = connection.execute(
-        "UPDATE media SET size_bytes = ?, modified_at = ? WHERE id = ?;",
-        params![size_bytes, last_write_time, media_id],
-    )?;
-    ensure_media_updated(affected, media_id)
-}
-
 pub(crate) fn move_media(
     connection: &mut Connection,
     media_id: i64,

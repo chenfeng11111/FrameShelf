@@ -327,14 +327,10 @@ impl AppState {
         self.library.is_busy = false;
 
         // Folder tree.
-        let preserve_opt = preserve;
-        let preserve = preserve_opt.clone().unwrap_or_default();
+        let preserve = preserve.unwrap_or_default();
         let selected_default = FolderKey::all_media();
         let previous_expanded = preserve.expanded.clone();
         let mut selected = preserve.selected_folder.clone().unwrap_or(selected_default);
-        if selected != FolderKey::all_media() {
-            // Validate later after building.
-        }
         self.folder_tree.sort_mode = snapshot.folder_order.mode;
         self.folder_tree.manual_order = snapshot.folder_order.folders.clone();
         let comparer = services.name_comparer.clone();
@@ -344,7 +340,6 @@ impl AppState {
             &snapshot.folder_order,
             comparer.as_ref(),
             &previous_expanded,
-            &selected,
         );
         if selected != FolderKey::all_media() && !node_exists(&roots, &selected) {
             selected = FolderKey::all_media();
@@ -360,17 +355,15 @@ impl AppState {
 
         // Catalog.
         self.apply_catalog(snapshot.tags, snapshot.tag_groups);
-        if let Some(preserve) = &preserve_opt {
-            if !preserve.collapsed_sections.is_empty() {
-                self.catalog.collapsed_sections = preserve.collapsed_sections.clone();
-                self.catalog.collapsed_sections.retain(|key| {
-                    *key == frameshelf_core::rules::tag_group::UNGROUPED_KEY
-                        || self.catalog.groups.iter().any(|g| g.id == *key)
-                });
-            }
-            if preserve.target_group.is_some() {
-                self.catalog.selected_target_group = preserve.target_group;
-            }
+        if !preserve.collapsed_sections.is_empty() {
+            self.catalog.collapsed_sections = preserve.collapsed_sections.clone();
+            self.catalog.collapsed_sections.retain(|key| {
+                *key == frameshelf_core::rules::tag_group::UNGROUPED_KEY
+                    || self.catalog.groups.iter().any(|g| g.id == *key)
+            });
+        }
+        if preserve.target_group.is_some() {
+            self.catalog.selected_target_group = preserve.target_group;
         }
 
         // Browse items (tags map from snapshot).

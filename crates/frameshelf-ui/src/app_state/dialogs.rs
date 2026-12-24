@@ -7,43 +7,36 @@ use std::sync::{Arc, Mutex};
 
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{
-    FolderEntry, FolderSortMode, ImportMode, ImportProgress, ImportRequest, MediaLocationKind,
-    MediaOperationProgress, MediaRecord,
+    ImportMode, ImportProgress, ImportRequest, MediaLocationKind, MediaOperationProgress,
+    MediaRecord,
 };
-use frameshelf_core::rules::folder_tree::FolderNode;
 use frameshelf_core::rules::format as format_rules;
 use rune::{TextEdit, Tx};
 
 use super::folders_tags::{self, node_key};
 use super::{
     AppState, DialogState, FolderKey, ImportDialogState, MessageAction, MessageKind,
-    MoveToDialogState, NewLibraryDialogState, RatingNoteDialogState, TextPromptDialogState,
-    TextPromptPurpose, UiMessage,
+    MoveToDialogState, NewLibraryDialogState, TextPromptDialogState, TextPromptPurpose, UiMessage,
 };
 
 impl AppState {
     // ── Generic dialog plumbing ─────────────────────────────────────────────
 
-    pub fn close_dialog(&mut self, tx: &mut Tx) {
+    pub fn close_dialog(&mut self, _tx: &mut Tx) {
         if self
             .dialog
             .as_ref()
             .is_some_and(|dialog| dialog.allows_close())
         {
             self.dialog = None;
-            let _ = tx;
         }
     }
 
-    pub fn cancel_dialog(&mut self, tx: &mut Tx) {
-        match &self.dialog {
-            Some(DialogState::Import(state)) if state.is_running => return,
-            Some(DialogState::Import(_)) => {
-                self.dialog = None;
-            }
-            _ => self.dialog = None,
+    pub fn cancel_dialog(&mut self, _tx: &mut Tx) {
+        if matches!(&self.dialog, Some(DialogState::Import(state)) if state.is_running) {
+            return;
         }
-        let _ = tx;
+        self.dialog = None;
     }
 
     pub fn cancel_message(&mut self) {
@@ -423,7 +416,10 @@ impl AppState {
             let progress = {
                 let tx_progress = tx_progress.clone();
                 move |progress: ImportProgress| {
-                    let tx = tx_progress.lock().unwrap().clone();
+                    let tx = tx_progress
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone();
                     let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                         let Some(DialogState::Import(state)) = s.dialog.as_mut() else {
                             return;
@@ -660,7 +656,10 @@ impl AppState {
             let progress = {
                 let tx_progress = tx_progress.clone();
                 move |progress: MediaOperationProgress| {
-                    let tx = tx_progress.lock().unwrap().clone();
+                    let tx = tx_progress
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone();
                     let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                         s.progress.operation = Some(super::StatusProgress::determined(
                             "正在移动",
@@ -742,7 +741,9 @@ impl AppState {
             self.set_status("请选择要重命名的库内文件夹。");
             return;
         }
-        let folder = selected.folder.clone().unwrap();
+        let Some(folder) = selected.folder.clone() else {
+            return;
+        };
         let label = folder
             .rsplit(['\\', '/'])
             .next()
@@ -764,7 +765,9 @@ impl AppState {
             self.set_status("请选择要删除的库内文件夹。");
             return;
         }
-        let folder = selected.folder.clone().unwrap();
+        let Some(folder) = selected.folder.clone() else {
+            return;
+        };
         let count = self
             .find_folder_node(selected)
             .map(|node| self.folder_recursive_count(node))
@@ -1252,7 +1255,10 @@ impl AppState {
             let progress = {
                 let tx_progress = tx_progress.clone();
                 move |progress: MediaOperationProgress| {
-                    let tx = tx_progress.lock().unwrap().clone();
+                    let tx = tx_progress
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone();
                     let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                         s.progress.operation = Some(super::StatusProgress::determined(
                             "正在移出",
@@ -1358,16 +1364,4 @@ fn folder_display_name(path: &str) -> String {
         .next()
         .unwrap_or(trimmed)
         .to_string()
-}
-
-/// Ensure helper types stay used for views.
-#[allow(dead_code)]
-pub(crate) fn _keep_dialog_types(
-    _state: Option<NewLibraryDialogState>,
-    _rating: Option<RatingNoteDialogState>,
-    _folder_entry: Option<FolderEntry>,
-    _node: Option<FolderNode>,
-    _mode: Option<FolderSortMode>,
-    _title: Option<&str>,
-) {
 }

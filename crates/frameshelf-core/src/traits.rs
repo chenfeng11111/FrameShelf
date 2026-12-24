@@ -1,14 +1,11 @@
 //! 平台与外部能力抽象（Shell、播放器、缩略图等），由平台/媒体 crate 实现。
 //!
 //! 其中 [`LibraryBackend`] 抽象资源库数据访问：本地实现是 SQLite + 文件系统
-//! （见 [`crate::store::SqliteLibraryStore`]），后续可替换为局域网远端实现（HTTP 服务端 / Android 客户端）。
-//! 为便于远端协议传输，trait 的参数与返回值只使用 [`crate::models`] 中可序列化的模型与
-//! [`crate::error::Result`]，不暴露任何 SQLite 类型。
+//! （见 [`crate::store::SqliteLibraryStore`]）。trait 的参数与返回值只使用
+//! [`crate::models`] 中可序列化的模型与 [`crate::error::Result`]，不暴露任何 SQLite 类型。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-
-use serde::{Deserialize, Serialize};
 
 use crate::cancel::CancelToken;
 use crate::error::Result;
@@ -17,41 +14,12 @@ use crate::models::{
     MediaRecord, Tag, TagGroup, VideoDurationEntry,
 };
 
-/// 媒体文件的可定位来源（Phase 6 预留）：本地文件路径或后续局域网/远程 URL。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", tag = "kind", content = "value")]
-pub enum MediaLocation {
-    /// 本地文件路径。
-    Local(PathBuf),
-    /// 远程 URL（后续 Android/局域网阶段使用）。
-    Remote(String),
-}
-
-/// 把媒体记录解析为可访问来源的抽象（Phase 6 预留）。
-///
-/// 当前 Windows 本地实现为 [`LocalMediaSource`]；后续远端资源库可实现为返回
-/// `http(s)` URL 的媒体源，浏览、预览与查重代码无需感知本地/远程差异。
-pub trait MediaSource: Send + Sync {
-    fn resolve(&self, library: &Library, record: &MediaRecord) -> MediaLocation;
-}
-
-/// 本地文件系统媒体源：复用 [`MediaRecord::resolve_path`] 语义。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct LocalMediaSource;
-
-impl MediaSource for LocalMediaSource {
-    fn resolve(&self, library: &Library, record: &MediaRecord) -> MediaLocation {
-        MediaLocation::Local(record.resolve_path(library.root_path()))
-    }
-}
-
 /// 一个已打开资源库的数据访问后端。
 ///
 /// 实现必须可从多个线程并发调用（`Send + Sync`），并且保持对象安全，
-/// 以便通过 `Arc<dyn LibraryBackend>` 在本地与远端实现之间切换。
+/// 以便通过 `Arc<dyn LibraryBackend>` 注入测试实现。
 ///
-/// 本地 [`crate::store::SqliteLibraryStore`] 用 SQLite + 文件系统实现；
-/// 后续局域网远端实现只需实现本 trait，上层浏览、预览、查重与标签管理代码无需感知存储位置。
+/// 本地 [`crate::store::SqliteLibraryStore`] 用 SQLite + 文件系统实现。
 /// 所有方法都是阻塞调用；异步调用方应把调用放到自己的后台线程/任务中执行。
 pub trait LibraryBackend: Send + Sync {
     /// 该存储所服务的资源库。
@@ -92,16 +60,6 @@ pub trait LibraryBackend: Send + Sync {
     ///
     /// 外部引用文件永远不会被触碰。
     fn remove_media_in_folder(&self, folder: &str) -> Result<Vec<i64>>;
-
-    /// 更新某个媒体项已记录的文件大小和最后写入时间。
-    ///
-    /// `media_id` 不存在时返回 [`crate::Error::NotFound`]。
-    fn update_file_state(
-        &self,
-        media_id: i64,
-        size_bytes: i64,
-        last_write_time: &str,
-    ) -> Result<()>;
 
     /// 资源库文件在资源库内部被移动后，更新其存储路径和文件夹。
     ///
@@ -215,7 +173,6 @@ pub enum DeleteOutcome {
 
 /// 把文件或目录送入回收站。
 ///
-/// 旧版通过 VB `FileSystem.DeleteFile/DeleteDirectory(..., SendToRecycleBin)` 完成；
 /// Windows 实现由 `frameshelf-platform-win` 用 `IFileOperation` 提供。
 pub trait RecycleBin: Send + Sync {
     /// 把 `path`（文件或目录）送入回收站。调用方保证路径存在。

@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
 
-/// 复制文件时使用的缓冲区大小（旧版 `CopyBufferSize = 1 MiB`）。
+/// 复制文件时使用的缓冲区大小。
 pub(crate) const COPY_BUFFER_SIZE: usize = 1024 * 1024;
 
 /// Windows `ERROR_NOT_SAME_DEVICE`：源与目标不在同一个卷上。

@@ -79,7 +79,6 @@ pub fn build_tree(
     order: &FolderOrderState,
     comparer: &dyn NameComparer,
     expanded: &HashSet<FolderKey>,
-    selected: &FolderKey,
 ) -> (Vec<FolderNode>, HashMap<FolderKey, i32>) {
     let mut counts = HashMap::new();
     let mut library_counts: HashMap<String, i32> = HashMap::new();
@@ -179,34 +178,14 @@ pub fn build_tree(
         referenced_counts.values().sum::<i32>(),
     );
 
-    let has_folders = matching_any(&library_top, selected);
-    let _ = has_folders;
-
     let mut all_root = all_root;
     all_root.children = library_top;
     let mut referenced_root = referenced_root;
     referenced_root.children = referenced_node;
 
-    let roots = vec![all_root, referenced_root];
-    // Selected path ancestors are expanded.
-    if !selected.is_all() && !selected.is_referenced_root() {
-        let mut target = FolderNode::new(
-            selected.folder_label(),
-            selected.folder.as_deref(),
-            selected.location_kind,
-        );
-        target.is_expanded = true;
-        let _ = folder_tree::expand_ancestors(&mut roots.clone(), &target);
-    }
-    // propagate expanded flags into nodes for rule helpers
-    let mut roots = roots;
+    let mut roots = vec![all_root, referenced_root];
     mark_expanded(&mut roots, expanded);
-    let _ = selected;
     (roots, counts)
-}
-
-fn matching_any(nodes: &[FolderNode], _selected: &FolderKey) -> bool {
-    !nodes.is_empty()
 }
 
 fn decorate_library_node(node: &mut FolderNode, comparer: &dyn NameComparer) {
@@ -341,7 +320,9 @@ impl AppState {
             return;
         };
         let mut temp = self.folder_tree.roots.clone();
-        let _ = folder_tree::expand_ancestors(&mut temp, &target);
+        if !folder_tree::expand_ancestors(&mut temp, &target) {
+            return;
+        }
         for node in folder_tree::enumerate(&temp) {
             if node.is_expanded {
                 self.folder_tree.expanded.insert(node_key(node));

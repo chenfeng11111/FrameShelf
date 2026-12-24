@@ -12,7 +12,7 @@
 //!   `sources/`、用户自建文件都不会被删除。
 //! - **先准备、后切换。** 全部复制与校验完成后才做“安装目录 → `.old-<时间戳>`、
 //!   新目录 → 安装目录”两次改名；每次改名与回滚都检查结果，失败时保留旧版本目录。
-//! - **备份不会被立即删除。** 更新成功后 `.old-*` 保留 7 天，便于新版有问题时手动回退；
+//! - **备份不会被立即删除。** 更新成功后 `.old-*` 保留到过期，便于新版有问题时手动回退；
 //!   启动清理只在过期后删除它。
 //! - **中断可恢复。** 启动时若发现安装目录缺失而存在 `.old-*`，自动把旧版本改回原位。
 
@@ -80,10 +80,8 @@ struct ApplyRequest {
     source: String,
     version: String,
     /// 已签名更新清单原文；助手用内置公钥重新验签并核对暂存文件哈希。
-    #[serde(default)]
     manifest: String,
     /// 清单的十六进制 Ed25519 签名。
-    #[serde(default)]
     signature: String,
 }
 
@@ -428,23 +426,11 @@ fn validate_request_with_key(
     }
 
     if !asset.files.is_empty() {
-        let mut expected = BTreeMap::new();
-        for file in &asset.files {
-            let path = crate::package::normalize_relative_path(&file.path)?;
-            if path == FILES_MANIFEST_NAME {
-                return Err(format!("更新清单的文件列表不能包含 {FILES_MANIFEST_NAME}"));
-            }
-            let sha = file.sha256.trim().to_ascii_lowercase();
-            if sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(format!("更新清单中文件 {path} 的 sha256 无效"));
-            }
-            if expected.insert(path.clone(), sha).is_some() {
-                return Err(format!("更新清单的文件列表包含重复路径：{path}"));
-            }
-        }
-        if !expected.contains_key(APP_EXE_NAME) {
-            return Err(format!("更新清单的文件列表缺少 {APP_EXE_NAME}"));
-        }
+        let normalized = crate::normalize_manifest_files(&asset.files)?;
+        let expected: BTreeMap<String, String> = normalized
+            .into_iter()
+            .map(|file| (file.path, file.sha256))
+            .collect();
         verify_staged_against_files(&source, &expected)?;
         return Ok(ValidatedRequest {
             source,
@@ -518,6 +504,7 @@ fn process_is_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
+    // SAFETY: 仅查询进程同步状态；句柄为空时直接返回，关闭前不跨线程共享。
     unsafe {
         let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
         if handle.is_null() {
@@ -534,6 +521,7 @@ fn process_image_path(pid: u32) -> Result<PathBuf, String> {
     if pid == 0 {
         return Err("缺少发起更新的进程号".to_string());
     }
+    // SAFETY: 只请求进程路径查询权限；返回句柄在下方的所有路径中都会关闭。
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
         return Err(format!(
@@ -543,8 +531,10 @@ fn process_image_path(pid: u32) -> Result<PathBuf, String> {
     }
     let mut buffer = vec![0u16; 32_768];
     let mut length = buffer.len() as u32;
+    // SAFETY: `handle` 有效，`buffer` 是可写切片且 `length` 为缓冲区容量。
     let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length) };
     let last_error = std::io::Error::last_os_error();
+    // SAFETY: 句柄不在后续代码中使用，只关闭一次。
     unsafe { CloseHandle(handle) };
     if ok == 0 {
         return Err(format!(
@@ -564,6 +554,7 @@ pub fn wait_for_process_exit(pid: u32, timeout_ms: u32) -> Result<bool, String> 
     if pid == 0 {
         return Ok(true);
     }
+    // SAFETY: 只等待目标进程退出；句柄为空或等待结束后都不再使用。
     unsafe {
         let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
         if handle.is_null() {
@@ -621,9 +612,9 @@ fn rename_with_retry(from: &Path, to: &Path, attempts: u32) -> Result<(), String
 
 fn is_reparse_point(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
-    fs::symlink_metadata(path)
-        .map(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-        .unwrap_or(false)
+    fs::symlink_metadata(path).map_or(true, |metadata| {
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    })
 }
 
 /// 递归复制目录。目录联接与符号链接不会被跟随（其目标可能位于目录之外），
@@ -797,7 +788,12 @@ fn switch_directories_with_preserve(
     } else {
         format!("created={}\n", unique_timestamp())
     };
-    let _ = fs::write(backup.join(BACKUP_MARKER_NAME), marker);
+    if let Err(error) = fs::write(backup.join(BACKUP_MARKER_NAME), marker) {
+        append_log(&format!(
+            "failed to write backup marker in {}: {error}",
+            backup.display()
+        ));
+    }
     Ok(backup)
 }
 
@@ -947,10 +943,17 @@ pub fn recover_interrupted_install(install_dir: &Path) -> bool {
     };
     let prefix = format!("{name}.old-");
 
-    let mut candidates: Vec<PathBuf> = fs::read_dir(parent)
-        .ok()
-        .into_iter()
-        .flatten()
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) => {
+            append_log(&format!(
+                "failed to scan install parent {}: {error}",
+                parent.display()
+            ));
+            return false;
+        }
+    };
+    let mut candidates: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| {
@@ -982,6 +985,15 @@ pub fn recover_interrupted_install(install_dir: &Path) -> bool {
     }
 }
 
+fn remove_stale_dir(path: &Path) {
+    if let Err(error) = fs::remove_dir_all(path) {
+        append_log(&format!(
+            "failed to remove stale update directory {}: {error}",
+            path.display()
+        ));
+    }
+}
+
 /// 备份是否已超过保留期；标记了 `preserve=1`（含链接/同名冲突）的备份永不自动清理。
 fn backup_expired(backup: &Path) -> bool {
     if let Ok(marker) = fs::read_to_string(backup.join(BACKUP_MARKER_NAME))
@@ -1006,8 +1018,7 @@ fn backup_expired(backup: &Path) -> bool {
 /// - 删除残留的 `.new-*` / `.failed-*`（都只是副本）；
 /// - `.old-*` 只在超过保留期、且当前安装目录看起来完好时才删除；
 /// - 更新助手仍在运行时不动受控更新目录。
-pub fn cleanup_stale_artifacts(install_dir: &Path, current_version: &str) {
-    let _ = current_version;
+pub fn cleanup_stale_artifacts(install_dir: &Path) {
     let root = updates_root();
     // 助手正在运行时不触碰任何目录、请求或锁文件，避免与更新过程互相干扰。
     if helper_in_progress(&root) {
@@ -1042,13 +1053,13 @@ pub fn cleanup_stale_artifacts(install_dir: &Path, current_version: &str) {
             let file_name = file_name.to_string_lossy();
             if file_name.starts_with(&new_prefix) {
                 // 上次助手在切换前中断留下的副本；原件仍在安装目录（或已恢复的旧版本）中。
-                let _ = fs::remove_dir_all(&path);
+                remove_stale_dir(&path);
             } else if file_name.starts_with(&failed_prefix) {
                 // 启动失败的新版本副本；旧版本已改回原位，原件都在旧版本里。
-                let _ = fs::remove_dir_all(&path);
+                remove_stale_dir(&path);
             } else if file_name.starts_with(&old_prefix) && install_healthy && backup_expired(&path)
             {
-                let _ = fs::remove_dir_all(&path);
+                remove_stale_dir(&path);
             }
         }
     }
@@ -1441,7 +1452,7 @@ mod tests {
         let staging = dir.path().join("FrameShelf.new-1");
         fs::create_dir_all(&staging).unwrap();
 
-        cleanup_stale_artifacts(&target, "1.0.0");
+        cleanup_stale_artifacts(&target);
 
         assert!(backup.is_dir(), "未过期的备份必须保留");
         assert!(!failed.exists());

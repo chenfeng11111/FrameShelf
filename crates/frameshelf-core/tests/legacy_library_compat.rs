@@ -1112,7 +1112,9 @@ fn verify_backend_api(
     );
     assert_eq!(external[0].stored_path, expected_external.stored_path);
     assert_eq!(
-        external[0].resolve_path(backend.library().root_path()),
+        external[0]
+            .resolve_path(backend.library().root_path())
+            .unwrap(),
         PathBuf::from(&expected_external.stored_path),
         "外部引用解析路径应直接返回绝对 stored_path"
     );
@@ -1912,7 +1914,7 @@ fn verify_legacy_thumbnail_cache_reuse(fixture_name: &str) -> TestResult {
             .find(|record| record.id == thumbnail.media_id)
             .unwrap_or_else(|| panic!("夹具缩略图引用了不存在的媒体 id {}", thumbnail.media_id));
         verified += 1;
-        let media_path = record.resolve_path(library.root_path());
+        let media_path = record.resolve_path(library.root_path()).unwrap();
         let thumbnail_path = library.thumbnail_directory().join(&thumbnail.file_name);
         assert!(
             media_path.is_file(),

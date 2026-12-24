@@ -382,10 +382,9 @@ impl MediaInfoReader {
     }
 }
 
-/// 本机 NuGet 包缓存中的 `libmediainfo.dll` 候选路径（新版本优先）。
+/// 本机 NuGet 包缓存中的 `libmediainfo.dll` 候选路径。
 ///
-/// 旧的开发流程有时只恢复了 NuGet 缓存而没有运行 `scripts/fetch-mediainfo.ps1`，
-/// 直接启动 `target` 下的可执行文件时仍应能找到同版本的本地原生库。
+/// 直接启动 `target` 下的可执行文件时，若未设置环境变量，仍尝试同版本的本地 NuGet 包缓存。
 fn nuget_mediainfo_candidates() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Some(value) = std::env::var_os("NUGET_PACKAGES")

@@ -30,7 +30,7 @@ use skia_safe::{
 /// 缩略图方框边长（像素）。
 const THUMBNAIL_SIZE: i32 = 480;
 
-/// JPEG 编码质量（与旧版一致）。
+/// JPEG 编码质量。
 const JPEG_QUALITY: u32 = 85;
 
 /// 采样尺寸上限（2 的幂）；也能拦住那些从不缩小的编解码器。
@@ -42,11 +42,11 @@ const MAX_SAMPLE_SIZE: u32 = 64;
 // 返回 `usize::MAX`，`vec![0u8; usize::MAX]` 会直接 abort 整个进程。以下上限保证任何
 // 输入在分配内存之前就被拒绝。
 
-/// 源图文件大小上限（256 MiB）。
+/// 源图文件大小上限。
 pub const MAX_SOURCE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// 源图长边上限（像素）。
 pub const MAX_SOURCE_EDGE: i32 = 8192;
-/// 源图像素总数上限（64 MP，对应 256 MiB 的 RGBA 缓冲）。
+/// 源图像素总数上限。
 pub const MAX_SOURCE_PIXELS: u64 = 64 * 1024 * 1024;
 /// 动图源像素总数上限（16 MP）；实际解码时还会按工作缓冲预算
 /// [`ANIMATION_WORKING_BUDGET_BYTES`] 进一步收紧。

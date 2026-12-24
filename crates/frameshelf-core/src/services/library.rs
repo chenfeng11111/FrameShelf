@@ -201,14 +201,14 @@ pub fn open(root_path: &str) -> Result<Library> {
     Ok(library)
 }
 
-/// 打开资源库并初始化存储的结果（兼容旧版数据读取失败后重建）。
+/// 打开资源库并初始化存储的结果。
 ///
-/// `read_failure` 只在 [`recreate_after_corruption`] 重建后保存说明文本；正常打开为 `None`。
+/// `read_failure` 在重建损坏资源库、或上次未完成操作恢复失败时保存说明文本；正常打开为 `None`。
 #[derive(Debug)]
 pub struct OpenedLibrary {
     pub library: Library,
     pub store: Arc<SqliteLibraryStore>,
-    /// 若旧数据读取失败并被丢弃后重建，这里保存失败原因；正常打开为 `None`。
+    /// 重建或恢复过程中产生的说明文本；正常打开为 `None`。
     pub read_failure: Option<String>,
 }
 
@@ -261,21 +261,29 @@ pub fn open_checked(root_path: &str) -> Result<OpenOutcome> {
 
     let opened = open(&full_root_path).and_then(|library| {
         let store = open_store(&library)?;
-        // 上次导入若在“文件已传输、记录未写入”之间中断，按日志回滚未登记的文件。
-        let _ = crate::services::import::recover_pending_imports(&library, &*store);
-        // 上次文件夹重命名若在“磁盘已改名、记录未改写”之间中断，这里补齐记录；
-        // 补齐失败时保留日志，下次打开再试，不影响本次打开。
-        let _ = crate::services::organizer::recover_pending_folder_renames(&library, &*store);
-        // 上次删除若在“文件已进回收站、记录尚未移除”之间中断，这里移除对应记录。
-        let _ = crate::services::organizer::recover_pending_deletes(&library, &*store);
-        Ok((library, store))
+        let mut recovery_errors =
+            crate::services::import::recover_pending_imports(&library, &*store);
+        if let Err(error) =
+            crate::services::organizer::recover_pending_folder_renames(&library, &*store)
+        {
+            recovery_errors.push(format!("补齐文件夹重命名记录失败：{error}"));
+        }
+        recovery_errors.extend(crate::services::organizer::recover_pending_deletes(
+            &library, &*store,
+        ));
+        Ok((library, store, recovery_errors))
     });
 
     match opened {
-        Ok((library, store)) => Ok(OpenOutcome::Opened(OpenedLibrary {
+        Ok((library, store, recovery_errors)) => Ok(OpenOutcome::Opened(OpenedLibrary {
             library,
             store,
-            read_failure: None,
+            read_failure: (!recovery_errors.is_empty()).then(|| {
+                format!(
+                    "恢复上次未完成操作时遇到问题：{}",
+                    recovery_errors.join("；")
+                )
+            }),
         })),
         Err(error) if is_confirmed_corruption(&error) => Ok(OpenOutcome::Corrupt {
             reason: describe_corruption(&error),

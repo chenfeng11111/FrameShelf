@@ -251,7 +251,7 @@ fn validate_asset(asset: &UpdateAsset) -> Result<(), String> {
     Ok(())
 }
 
-fn normalize_manifest_files(files: &[UpdateFile]) -> Result<Vec<UpdateFile>, String> {
+pub(crate) fn normalize_manifest_files(files: &[UpdateFile]) -> Result<Vec<UpdateFile>, String> {
     let mut normalized = Vec::with_capacity(files.len());
     let mut seen = std::collections::BTreeSet::new();
     for file in files {
@@ -303,13 +303,16 @@ pub fn download_and_stage(
     progress: &(dyn Fn(u64, u64) + Send + Sync),
     cancel: &AtomicBool,
 ) -> Result<StagedUpdate, String> {
-    let install_dir = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf));
+    let current_exe =
+        std::env::current_exe().map_err(|error| format!("无法确定当前程序路径：{error}"))?;
+    let install_dir = current_exe
+        .parent()
+        .ok_or_else(|| "无法确定安装目录".to_string())?
+        .to_path_buf();
     download_and_stage_impl(
         info,
         work_root,
-        install_dir.as_deref(),
+        Some(&install_dir),
         &|update: UpdateProgress| progress(update.downloaded, update.total),
         cancel,
     )
@@ -323,10 +326,13 @@ pub fn download_and_stage_with_progress(
     progress: &(dyn Fn(UpdateProgress) + Send + Sync),
     cancel: &AtomicBool,
 ) -> Result<StagedUpdate, String> {
-    let install_dir = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf));
-    download_and_stage_impl(info, work_root, install_dir.as_deref(), progress, cancel)
+    let current_exe =
+        std::env::current_exe().map_err(|error| format!("无法确定当前程序路径：{error}"))?;
+    let install_dir = current_exe
+        .parent()
+        .ok_or_else(|| "无法确定安装目录".to_string())?
+        .to_path_buf();
+    download_and_stage_impl(info, work_root, Some(&install_dir), progress, cancel)
 }
 
 /// Like [`download_and_stage`], but with an explicit install directory.

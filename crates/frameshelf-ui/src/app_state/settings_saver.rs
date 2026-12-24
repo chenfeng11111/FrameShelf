@@ -1,9 +1,8 @@
 //! 串行化的设置保存队列。
 //!
-//! 设置在拖动分隔条、调整音量等操作中会高频变化。旧实现每次都克隆快照并启动一个任务，
-//! 多个保存任务并发时旧快照可能最后生效（布局/主题/音量回退），Windows 上两个保存同时
-//! `rename` 还会失败。这里只保留最新的快照（中间的版本直接被覆盖），由一个专用线程按顺序
-//! 落盘；退出或安装更新前可以 [`SettingsSaver::flush`] 等待队列清空。
+//! 设置变化会提交最新快照，中间版本直接覆盖；唯一的工作线程按顺序落盘，
+//! 避免并发保存导致旧快照最后生效或 Windows 上同时改名失败。
+//! 退出或安装更新前可以 [`SettingsSaver::flush`] 等待队列清空。
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -23,6 +22,7 @@ struct State {
     saved: u64,
     shutdown: bool,
     last_error: Option<String>,
+    spawn_error: Option<String>,
 }
 
 type Shared = Arc<(Mutex<State>, Condvar)>;
@@ -44,10 +44,16 @@ impl SettingsSaver {
     pub fn new(poster: UiPoster) -> Self {
         let shared: Shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let thread_shared = Arc::clone(&shared);
-        let worker = thread::Builder::new()
+        let worker = match thread::Builder::new()
             .name("frameshelf-save-settings".to_string())
             .spawn(move || worker_loop(thread_shared, poster))
-            .ok();
+        {
+            Ok(worker) => Some(worker),
+            Err(error) => {
+                lock(&shared.0).spawn_error = Some(format!("无法启动设置保存线程：{error}"));
+                None
+            }
+        };
 
         Self { shared, worker }
     }
@@ -68,7 +74,9 @@ impl SettingsSaver {
 
     /// 等到已提交的快照全部落盘；返回最近一次保存错误（如果有）。
     pub fn flush(&self) -> Option<String> {
-        self.worker.as_ref()?;
+        if self.worker.is_none() {
+            return lock(&self.shared.0).spawn_error.clone();
+        }
 
         let (state, changed) = &*self.shared;
         let mut guard = lock(state);
@@ -91,7 +99,9 @@ impl Drop for SettingsSaver {
         lock(state).shutdown = true;
         changed.notify_all();
         // 线程退出前会先保存尚未落盘的最新快照。
-        let _ = worker.join();
+        if worker.join().is_err() {
+            eprintln!("FrameShelf: settings saver thread panicked");
+        }
     }
 }
 
@@ -131,11 +141,13 @@ fn worker_loop(shared: Shared, poster: UiPoster) {
             guard.last_error.clone()
         };
 
-        if let Some(error) = error {
-            // 旧实现静默忽略保存错误；这里至少把失败写进状态栏。
-            let _ = poster.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
-                s.set_status(format!("保存设置失败：{error}"));
-            })));
+        if let Some(error) = error
+            && let Err(send_error) =
+                poster.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                    s.set_status(format!("保存设置失败：{error}"));
+                })))
+        {
+            eprintln!("FrameShelf: failed to report settings save error: {send_error}");
         }
     }
 }

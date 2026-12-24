@@ -53,10 +53,7 @@ impl Worker {
 
                 while let Ok(message) = receiver.recv() {
                     match message {
-                        Message::Run(job) => {
-                            // 兜底：即使消息闭包本身 panic 也不让工作线程退出。
-                            let _ = catch_unwind(AssertUnwindSafe(|| job(&mut connection)));
-                        }
+                        Message::Run(job) => job(&mut connection),
                         Message::Shutdown => break,
                     }
                 }

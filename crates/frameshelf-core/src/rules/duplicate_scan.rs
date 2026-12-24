@@ -11,10 +11,6 @@ use crate::models::{
     MediaLocationKind, VideoDurationEntry,
 };
 
-/// 与 `thumbnail_fingerprint::DEFAULT_SIMILARITY_THRESHOLD_PERCENT`（90%）保持一致。
-/// 按约定规则模块之间不互相引用，因此这里保留同一数值。
-const DEFAULT_PICTURE_TOLERANCE_PERCENT: i32 = 90;
-
 /// 画面相似度容差选择框中的一个选项：最低相似度百分比与其显示文字。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PictureToleranceOption {
@@ -42,7 +38,7 @@ pub const PICTURE_TOLERANCE_OPTIONS: [PictureToleranceOption; 3] = [
 
 /// 画面比对中仍算作相似的最低相似度百分比；默认 90%。
 pub fn default_picture_tolerance_percent() -> i32 {
-    DEFAULT_PICTURE_TOLERANCE_PERCENT
+    DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT
 }
 
 /// 弹窗初始使用的画面容差选项：与
@@ -81,7 +77,7 @@ pub fn resolve_picture_tolerance(percent: i32) -> PictureToleranceOption {
             .copied()
             .min_by_key(|option| option.percent)
             .unwrap_or(PictureToleranceOption {
-                percent: DEFAULT_PICTURE_TOLERANCE_PERCENT,
+                percent: DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT,
                 label: "90%",
             })
     })
@@ -256,7 +252,7 @@ pub fn group(
         candidates,
         tolerance_ms,
         compare_pictures,
-        DEFAULT_PICTURE_TOLERANCE_PERCENT,
+        DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT,
     )
 }
 
@@ -345,7 +341,10 @@ pub fn group_with_picture_tolerance(
 /// 成对的分组（真正的副本）排在前面，未能匹配的单张画面排在后面；未知指纹的画面也各自作为
 /// 单张画面排在最后。
 pub fn split_by_picture(group: DuplicateGroup) -> Vec<DuplicateGroup> {
-    split_by_picture_with_tolerance(group, DEFAULT_PICTURE_TOLERANCE_PERCENT)
+    split_by_picture_with_tolerance(
+        group,
+        DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT,
+    )
 }
 
 /// 与 [`split_by_picture`] 相同，但可以指定画面相似度容差百分比。
@@ -422,7 +421,7 @@ pub fn regroup(
         entries,
         tolerance_ms,
         compare_pictures,
-        DEFAULT_PICTURE_TOLERANCE_PERCENT,
+        DuplicateScanOptions::DEFAULT_PICTURE_TOLERANCE_PERCENT,
     )
 }
 

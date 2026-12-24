@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 
 use crate::verify::sha256_file;
@@ -299,15 +298,6 @@ pub fn stage_update_package(zip_path: &Path, work_dir: &Path) -> Result<PathBuf,
             .map_err(|error| format!("无法清理旧的更新暂存目录：{error}"))?;
     }
     verify_and_extract(zip_path, &stage_root)
-}
-
-/// Flush a `BufReader`-based helper used by tests to read first lines.
-#[allow(dead_code)]
-fn _read_lines(reader: impl Read) -> Vec<String> {
-    BufReader::new(reader)
-        .lines()
-        .map_while(Result::ok)
-        .collect()
 }
 
 /// Append all regular files under `root` into a `files.sha256` manifest text.
