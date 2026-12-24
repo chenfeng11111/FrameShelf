@@ -79,7 +79,9 @@ pub fn scan(
     for entry in entries {
         cancel.check()?;
 
-        if !entry.record.resolve_path(library.root_path()).is_file() {
+        if !crate::services::path_guard::resolve_record_path(library, &entry.record)
+            .is_some_and(|path| path.is_file())
+        {
             missing += 1;
             continue;
         }

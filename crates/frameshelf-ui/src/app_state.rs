@@ -1273,7 +1273,8 @@ impl AppState {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.library.is_busy
+        // 任何会改动磁盘文件的后台操作进行中时同样视为忙碌，工具栏/关窗门禁随之生效。
+        self.library.is_busy || self.file_ops_active() > 0
     }
 
     /// 登记一次会改动磁盘文件的后台操作；守卫必须移动到任务闭包中。

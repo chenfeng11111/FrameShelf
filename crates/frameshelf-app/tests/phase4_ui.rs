@@ -131,14 +131,14 @@ impl RecycleBin for FakeRecycleBin {
         &self,
         path: &Path,
         cancel: &CancelToken,
-    ) -> frameshelf_core::Result<()> {
+    ) -> frameshelf_core::Result<frameshelf_core::traits::DeleteOutcome> {
         cancel.check()?;
         if path.is_dir() {
             fs::remove_dir_all(path)?;
         } else if path.is_file() {
             fs::remove_file(path)?;
         }
-        Ok(())
+        Ok(frameshelf_core::traits::DeleteOutcome::Recycled)
     }
 }
 

@@ -45,7 +45,7 @@ use std::thread;
 use std::time::Duration;
 
 use frameshelf_core::cancel::CancelToken;
-use frameshelf_core::traits::RecycleBin;
+use frameshelf_core::traits::{DeleteOutcome, RecycleBin};
 use frameshelf_core::{Error, Result};
 
 use windows::Win32::Foundation::E_ABORT;
@@ -88,7 +88,7 @@ impl WindowsRecycleBin {
 }
 
 impl RecycleBin for WindowsRecycleBin {
-    fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<()> {
+    fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<DeleteOutcome> {
         // 已取消时根本不启动工作线程。
         cancel.check()?;
 
@@ -124,7 +124,7 @@ impl RecycleBin for WindowsRecycleBin {
 }
 
 /// 工作线程体：初始化 STA，执行操作，并确保配对调用 `CoUninitialize`。
-fn recycle_on_sta_thread(path: &Path, cancel: &CancelToken) -> Result<()> {
+fn recycle_on_sta_thread(path: &Path, cancel: &CancelToken) -> Result<DeleteOutcome> {
     // SAFETY: 当前是专用工作线程，尚未初始化 COM；传入空保留参数与 STA 标志是
     // `CoInitializeEx` 的标准用法。
     let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -148,7 +148,7 @@ fn recycle_on_sta_thread(path: &Path, cancel: &CancelToken) -> Result<()> {
 }
 
 /// 在已初始化 STA 的线程上创建并执行 `IFileOperation`。
-fn recycle_on_sta(path: &Path, cancel: &CancelToken) -> Result<()> {
+fn recycle_on_sta(path: &Path, cancel: &CancelToken) -> Result<DeleteOutcome> {
     cancel.check()?;
 
     let wide_path = to_wide_path(path)?;
@@ -169,7 +169,7 @@ fn recycle_on_sta(path: &Path, cancel: &CancelToken) -> Result<()> {
                 .map_err(|error| map_hresult("解析 Shell 项", error.code()))?;
 
         // 确认该位置真的可以把内容放进回收站；否则拒绝，而不是让 Shell 退化为永久删除。
-        ensure_recyclable(path)?;
+        let before_items = ensure_recyclable(path)?;
 
         let sink_state = Arc::new(Mutex::new(SinkState::default()));
         let sink: IFileOperationProgressSink = DeleteSink {
@@ -211,9 +211,17 @@ fn recycle_on_sta(path: &Path, cancel: &CancelToken) -> Result<()> {
             .or(finish_hr.filter(|hr| hr.is_err()));
         let deleted = !path.exists();
 
-        // 文件已不在原位置且 Shell 没有报告逐项错误 → 已成功回收（或已被用户确认永久删除）。
+        // 文件已不在原位置且 Shell 没有报告逐项错误 → 已成功删除。通过回收站项目数
+        // 是否增加区分“送入回收站”与“用户确认后永久删除”，不再静默混为一谈。
         if deleted && item_error.is_none() {
-            return Ok(());
+            let after_items = query_recycle_bin_info(path)
+                .map(|info| info.i64NumItems)
+                .unwrap_or(before_items);
+            return Ok(if after_items > before_items {
+                DeleteOutcome::Recycled
+            } else {
+                DeleteOutcome::PermanentlyDeleted
+            });
         }
 
         if cancel.is_cancelled() || sink_cancelled {
@@ -257,16 +265,19 @@ fn volume_root(path: &Path) -> Result<Vec<u16>> {
     Ok(buffer)
 }
 
-/// 确认目标位置支持回收站。
+/// 确认目标位置支持回收站，并返回操作前回收站中的项目数。
 ///
 /// 网络盘、没有回收站的卷等会让 `SHQueryRecycleBinW` 失败；这类位置上 Shell 会把删除
 /// 退化为永久删除，因此这里直接拒绝并返回明确错误。回收站已满或内容过大无法回收时，
 /// Shell 无法提前查询上限，由 `FOF_WANTNUKEWARNING` 保证用户会看到“永久删除”警告并可以拒绝。
-/// 无法确定所在卷时不做预检（此时仍有 `FOF_WANTNUKEWARNING` 兜底）。
-fn ensure_recyclable(path: &Path) -> Result<()> {
-    let Ok(root) = volume_root(path) else {
-        return Ok(());
-    };
+/// 无法确定所在卷时同样拒绝（不再跳过预检），避免悄悄永久删除。
+fn ensure_recyclable(path: &Path) -> Result<i64> {
+    let info = query_recycle_bin_info(path)?;
+    Ok(info.i64NumItems)
+}
+
+fn query_recycle_bin_info(path: &Path) -> Result<SHQUERYRBINFO> {
+    let root = volume_root(path)?;
     let mut info = SHQUERYRBINFO {
         cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
         i64Size: 0,
@@ -280,7 +291,7 @@ fn ensure_recyclable(path: &Path) -> Result<()> {
             format_hresult(error.code())
         )));
     }
-    Ok(())
+    Ok(info)
 }
 
 /// 进度回调捕获的状态。
@@ -528,7 +539,7 @@ mod tests {
     use super::WindowsRecycleBin;
     use frameshelf_core::Error;
     use frameshelf_core::cancel::CancelToken;
-    use frameshelf_core::traits::RecycleBin;
+    use frameshelf_core::traits::{DeleteOutcome, RecycleBin};
     use std::fs::{self, OpenOptions};
     use std::os::windows::fs::OpenOptionsExt;
 
@@ -540,10 +551,11 @@ mod tests {
 
         let recycle_bin = WindowsRecycleBin::new();
         let cancel = CancelToken::new();
-        recycle_bin
+        let outcome = recycle_bin
             .send_to_recycle_bin(&path, &cancel)
             .expect("recycling a temporary file should succeed");
 
+        assert_eq!(outcome, DeleteOutcome::Recycled);
         assert!(!path.exists(), "file should have been moved to recycle bin");
     }
 

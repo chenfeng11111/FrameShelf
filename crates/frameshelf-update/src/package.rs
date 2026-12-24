@@ -213,6 +213,84 @@ pub fn verify_staged_directory(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Verify a staged directory strictly against the signed manifest file list.
+///
+/// Unlike [`verify_staged_directory`] (which trusts the payload's own
+/// `files.sha256`), every regular file except `files.sha256` must appear in
+/// `expected` with a matching SHA-256 hash and every expected file must exist.
+pub fn verify_staged_against_files(
+    root: &Path,
+    expected: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut actual = BTreeMap::new();
+    collect_actual_files(root, root, &mut actual)?;
+
+    for (relative, hash) in &actual {
+        if relative == FILES_MANIFEST_NAME {
+            continue;
+        }
+        let Some(expected_hash) = expected.get(relative) else {
+            return Err(format!("暂存目录包含未在签名清单中登记的文件：{relative}"));
+        };
+        if hash != expected_hash {
+            return Err(format!("暂存目录中的更新文件校验失败：{relative}"));
+        }
+    }
+    for relative in expected.keys() {
+        if !actual.contains_key(relative) {
+            return Err(format!("暂存目录缺少签名清单登记的文件：{relative}"));
+        }
+    }
+    if !expected.contains_key(APP_EXE_NAME) {
+        return Err(format!("签名清单缺少 {APP_EXE_NAME}"));
+    }
+    if actual.contains_key(FILES_MANIFEST_NAME) {
+        let manifest_path = root.join(FILES_MANIFEST_NAME);
+        let text = std::fs::read_to_string(&manifest_path)
+            .map_err(|error| format!("无法读取 {FILES_MANIFEST_NAME}：{error}"))?;
+        let payload_manifest = parse_files_manifest(&text)?;
+        if payload_manifest.keys().collect::<Vec<_>>() != expected.keys().collect::<Vec<_>>()
+            || payload_manifest
+                .iter()
+                .any(|(path, hash)| expected.get(path) != Some(hash))
+        {
+            return Err(format!(
+                "暂存目录中的 {FILES_MANIFEST_NAME} 与签名清单不一致"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn collect_actual_files(
+    root: &Path,
+    dir: &Path,
+    out: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir)
+        .map_err(|error| format!("无法读取目录 {}：{error}", dir.display()))?
+    {
+        let entry = entry.map_err(|error| format!("读取目录失败：{error}"))?;
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path)
+            .map_err(|error| format!("无法读取 {}：{error}", path.display()))?;
+        if metadata.file_type().is_symlink() {
+            return Err(format!("暂存目录不允许包含符号链接：{}", path.display()));
+        }
+        if metadata.is_dir() {
+            collect_actual_files(root, &path, out)?;
+        } else if metadata.is_file() {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| "路径异常".to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.insert(relative, sha256_file(&path)?);
+        }
+    }
+    Ok(())
+}
+
 /// Extract the update package into `<work_dir>/stage`.
 pub fn stage_update_package(zip_path: &Path, work_dir: &Path) -> Result<PathBuf, String> {
     let stage_root = work_dir.join("stage");

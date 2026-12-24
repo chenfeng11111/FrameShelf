@@ -105,6 +105,10 @@ pub struct UpdateInfo {
     pub sha256: String,
     /// Optional complete target file list for incremental updates.
     pub files: Vec<UpdateFile>,
+    /// Raw signed manifest JSON (kept so the update helper can re-verify it).
+    pub manifest_text: String,
+    /// Hex Ed25519 signature over `manifest_text`.
+    pub manifest_signature: String,
 }
 
 /// High-level stage reported while downloading and preparing an update.
@@ -152,6 +156,10 @@ pub struct StagedUpdate {
     pub work_dir: PathBuf,
     pub root_dir: PathBuf,
     pub zip_path: PathBuf,
+    /// Signed manifest text carried to the update helper for re-verification.
+    pub manifest_text: String,
+    /// Hex Ed25519 signature over `manifest_text`.
+    pub manifest_signature: String,
 }
 
 /// Rewrite GitHub release URLs through an optional mirror prefix, matching
@@ -200,6 +208,8 @@ pub fn check_for_update(config: &UpdateConfig, current: Version) -> Result<Check
     if latest > current {
         validate_asset(&asset)?;
         let files = normalize_manifest_files(&asset.files)?;
+        let manifest_text = String::from_utf8(manifest_bytes)
+            .map_err(|_| "更新清单不是有效的 UTF-8 文本".to_string())?;
         Ok(CheckOutcome::Available(UpdateInfo {
             version: latest,
             notes: manifest.notes,
@@ -208,6 +218,8 @@ pub fn check_for_update(config: &UpdateConfig, current: Version) -> Result<Check
             size: asset.size,
             sha256: asset.sha256.trim().to_ascii_lowercase(),
             files,
+            manifest_text,
+            manifest_signature: signature_text.trim().to_string(),
         }))
     } else {
         Ok(CheckOutcome::UpToDate { latest })
@@ -375,6 +387,8 @@ fn download_and_stage_impl(
                     zip_path: work_dir.join("update.zip"),
                     work_dir,
                     root_dir,
+                    manifest_text: info.manifest_text.clone(),
+                    manifest_signature: info.manifest_signature.clone(),
                 });
             }
             Err(error) if crate::is_cancelled_error(&error) => {
@@ -479,6 +493,8 @@ fn download_and_stage_impl(
         work_dir,
         root_dir,
         zip_path,
+        manifest_text: info.manifest_text.clone(),
+        manifest_signature: info.manifest_signature.clone(),
     })
 }
 
@@ -549,6 +565,8 @@ pub fn launch_apply_helper(staged: &StagedUpdate, restart_args: &[String]) -> Re
         &install_dir,
         &staged.root_dir,
         &staged.version.to_string(),
+        &staged.manifest_text,
+        &staged.manifest_signature,
     )?;
 
     let mut command = std::process::Command::new(&helper_exe);
@@ -1045,6 +1063,8 @@ mod tests {
             size: 1,
             sha256: "0".repeat(64),
             files: Vec::new(),
+            manifest_text: String::new(),
+            manifest_signature: String::new(),
         };
         let dir = tempfile::tempdir().unwrap();
         let result = download_and_stage(&info, dir.path(), &|_, _| {}, &cancel);

@@ -34,7 +34,9 @@ pub fn ensure_video_metadata(
     cancel: &CancelToken,
     playback: Option<&MediaPlaybackCoordinator>,
 ) -> Result<bool> {
-    let path = record.resolve_path(library.root_path());
+    let Some(path) = crate::services::path_guard::resolve_record_path(library, record) else {
+        return Ok(false);
+    };
 
     if let Some(coordinator) = playback {
         // 该文件正在预览播放时，延后读取元数据，避免与播放争抢磁盘。

@@ -41,14 +41,55 @@ impl MediaRecord {
     /// 解析媒体记录对应的实际文件路径。
     ///
     /// - `Library`：`Path.Combine(libraryRoot, StoredPath)`（资源库整体移动后仍有效）；
-    /// - `Referenced`：直接返回绝对路径 `StoredPath`。
+    /// - `Referenced`：直接返回绝对路径 `StoredPath`；
+    /// - `Library` 记录的 `StoredPath` 是绝对路径、含 `..`/盘符/根前缀或 `.frameshelf`
+    ///   段时视为畸形，返回空路径（任何文件操作都不会落到资源库之外）。
     pub fn resolve_path(&self, library_root: impl AsRef<Path>) -> PathBuf {
+        self.resolve_path_checked(library_root).unwrap_or_default()
+    }
+
+    /// 同 [`MediaRecord::resolve_path`]，但能区分畸形库内路径（返回 `None`）。
+    pub fn resolve_path_checked(&self, library_root: impl AsRef<Path>) -> Option<PathBuf> {
         if self.location_kind == MediaLocationKind::Library {
-            library_root.as_ref().join(&self.stored_path)
+            if !is_safe_library_relative_path(&self.stored_path) {
+                return None;
+            }
+            Some(library_root.as_ref().join(&self.stored_path))
         } else {
-            PathBuf::from(&self.stored_path)
+            let path = PathBuf::from(&self.stored_path);
+            if path.as_os_str().is_empty() {
+                None
+            } else {
+                Some(path)
+            }
         }
     }
+}
+
+fn is_safe_library_relative_path(stored_path: &str) -> bool {
+    if stored_path.trim().is_empty() {
+        return false;
+    }
+    let path = Path::new(stored_path);
+    if path.is_absolute() {
+        return false;
+    }
+    let mut saw_component = false;
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(name) => {
+                if name
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(super::library::Library::DATA_DIRECTORY_NAME)
+                {
+                    return false;
+                }
+                saw_component = true;
+            }
+            _ => return false,
+        }
+    }
+    saw_component
 }
 
 #[cfg(test)]
@@ -103,6 +144,23 @@ mod tests {
             record.resolve_path(r"D:\Media\Library"),
             PathBuf::from(r"D:\Media\Library\旅行\2024\a.jpg")
         );
+    }
+
+    #[test]
+    fn resolve_path_returns_empty_for_malformed_library_stored_paths() {
+        let root = Path::new(r"D:\Media\Library");
+        for stored in [
+            r"C:\Windows\system32\cmd.exe",
+            r"..\outside.jpg",
+            r"sub\..\..\outside.jpg",
+            ".frameshelf/library.db",
+            r"sub\.FRAMESHELF\x.jpg",
+        ] {
+            let mut record = sample_record();
+            record.stored_path = stored.to_string();
+            assert_eq!(record.resolve_path(root), PathBuf::new(), "{stored}");
+            assert_eq!(record.resolve_path_checked(root), None, "{stored}");
+        }
     }
 
     #[test]

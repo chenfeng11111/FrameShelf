@@ -12,7 +12,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::models::Library;
+use crate::models::{Library, MediaLocationKind, MediaRecord};
 
 /// 路径中是否有任意一段名为 `.frameshelf`（不区分大小写）。
 pub fn has_data_directory_component(path: &Path) -> bool {
@@ -136,6 +136,15 @@ pub fn resolve_library_record_path(library: &Library, stored_path: &str) -> Opti
     }
     let path = Path::new(library.root_path()).join(stored_path);
     is_within_library(library, &path).then_some(path)
+}
+
+/// 媒体记录的磁盘路径：库内记录必须通过真实路径包含性检查；外部引用使用其绝对路径。
+pub fn resolve_record_path(library: &Library, record: &MediaRecord) -> Option<PathBuf> {
+    if record.location_kind == MediaLocationKind::Library {
+        resolve_library_record_path(library, &record.stored_path)
+    } else {
+        record.resolve_path_checked(library.root_path())
+    }
 }
 
 #[cfg(test)]

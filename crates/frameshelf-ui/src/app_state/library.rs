@@ -49,7 +49,10 @@ pub fn load_snapshot(services: Arc<LibraryServices>) -> Result<LibrarySnapshot, 
         .map_err(|e| e.to_string())?;
     let missing_ids = records
         .iter()
-        .filter(|record| !record.resolve_path(services.library.root_path()).is_file())
+        .filter(|record| {
+            !frameshelf_core::services::path_guard::resolve_record_path(&services.library, record)
+                .is_some_and(|path| path.is_file())
+        })
         .map(|record| record.id)
         .collect();
     Ok(LibrarySnapshot {
@@ -135,6 +138,13 @@ impl AppState {
     }
 
     pub fn open_library_async(&mut self, root_path: impl Into<String>, name: Option<String>) {
+        if self.file_ops_active() > 0 {
+            self.show_error(
+                "无法切换资源库",
+                "有文件操作正在进行（移动、重命名、删除或导入）。请等待它们完成后再切换资源库。",
+            );
+            return;
+        }
         let root_path = root_path.into();
         let name = name.map(|n| n.trim().to_string());
         let Some(factory) = self.app_services.factory.clone() else {
@@ -477,6 +487,13 @@ impl AppState {
     }
 
     pub fn close_library(&mut self) {
+        if self.file_ops_active() > 0 {
+            self.show_error(
+                "无法关闭资源库",
+                "有文件操作正在进行（移动、重命名、删除或导入）。请等待它们完成后再关闭资源库。",
+            );
+            return;
+        }
         self.stop_metadata_indexing();
         self.library.services = None;
         self.library.display_name.clear();
@@ -504,7 +521,7 @@ impl AppState {
 
     pub fn current_record_path(&self, record: &MediaRecord) -> Option<std::path::PathBuf> {
         let library = self.library_object()?;
-        Some(record.resolve_path(library.root_path()))
+        frameshelf_core::services::path_guard::resolve_record_path(library, record)
     }
 
     pub fn add_media_to_catalog_tags(&mut self) {

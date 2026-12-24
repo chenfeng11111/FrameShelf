@@ -587,6 +587,10 @@ fn main() {
         println!("FrameShelf {}", frameshelf_update::current_version_text());
         return;
     }
+    if let Some(install_dir) = frameshelf_update::apply::parse_recovery_args(&args) {
+        frameshelf_update::apply::run_recovery_install(&install_dir);
+        return;
+    }
     if let Some(apply_args) = frameshelf_update::apply::parse_apply_args(&args) {
         let apply_args = match apply_args {
             Ok(apply_args) => apply_args,

@@ -204,6 +204,15 @@ pub trait LibraryBackend: Send + Sync {
     fn remove_marker(&self, marker_id: i64) -> Result<()>;
 }
 
+/// 删除操作的最终结果：进入回收站，或用户明确确认后永久删除。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteOutcome {
+    /// 文件已送入回收站，可恢复。
+    Recycled,
+    /// 系统无法送入回收站，用户明确确认后永久删除（不可恢复）。
+    PermanentlyDeleted,
+}
+
 /// 把文件或目录送入回收站。
 ///
 /// 旧版通过 VB `FileSystem.DeleteFile/DeleteDirectory(..., SendToRecycleBin)` 完成；
@@ -212,8 +221,8 @@ pub trait RecycleBin: Send + Sync {
     /// 把 `path`（文件或目录）送入回收站。调用方保证路径存在。
     ///
     /// 目标被占用、无权限等失败返回 `Err`，由调用方决定记为失败还是中止；取消时返回
-    /// [`crate::Error::Cancelled`]。
-    fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<()>;
+    /// [`crate::Error::Cancelled`]。返回 [`DeleteOutcome`] 区分真正回收与永久删除。
+    fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<DeleteOutcome>;
 }
 
 /// 缩略图生成管线中单个步骤的输入（对应旧版 `ThumbnailRequest`）。

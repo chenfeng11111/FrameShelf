@@ -217,7 +217,11 @@ impl RecordingRecycleBin {
 }
 
 impl RecycleBin for RecordingRecycleBin {
-    fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<()> {
+    fn send_to_recycle_bin(
+        &self,
+        path: &Path,
+        cancel: &CancelToken,
+    ) -> Result<frameshelf_core::traits::DeleteOutcome> {
         cancel.check()?;
         self.calls.lock().unwrap().push(path.to_path_buf());
         if path.is_dir() {
@@ -225,7 +229,7 @@ impl RecycleBin for RecordingRecycleBin {
         } else {
             fs::remove_file(path)?;
         }
-        Ok(())
+        Ok(frameshelf_core::traits::DeleteOutcome::Recycled)
     }
 }
 

@@ -282,7 +282,12 @@ impl AppState {
                 let catalog_groups = backend.get_tag_groups().map_err(|e| e.to_string())?;
                 let missing: HashSet<i64> = records
                     .iter()
-                    .filter(|record| !record.resolve_path(library.root_path()).is_file())
+                    .filter(|record| {
+                        !frameshelf_core::services::path_guard::resolve_record_path(
+                            &library, record,
+                        )
+                        .is_some_and(|path| path.is_file())
+                    })
                     .map(|record| record.id)
                     .collect();
                 Ok((records, tags, catalog_tags, catalog_groups, missing))
@@ -376,7 +381,13 @@ impl AppState {
                 .map_err(|e| e.to_string())?;
             let missing: HashSet<i64> = records
                 .iter()
-                .filter(|record| !record.resolve_path(services.library.root_path()).is_file())
+                .filter(|record| {
+                    !frameshelf_core::services::path_guard::resolve_record_path(
+                        &services.library,
+                        record,
+                    )
+                    .is_some_and(|path| path.is_file())
+                })
                 .map(|record| record.id)
                 .collect();
             Ok((records, tags, catalog_tags, catalog_groups, missing))

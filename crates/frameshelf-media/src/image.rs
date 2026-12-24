@@ -48,9 +48,13 @@ pub const MAX_SOURCE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_SOURCE_EDGE: i32 = 8192;
 /// 源图像素总数上限（64 MP，对应 256 MiB 的 RGBA 缓冲）。
 pub const MAX_SOURCE_PIXELS: u64 = 64 * 1024 * 1024;
-/// 动图源像素总数上限（16 MP）。合成缓冲（canvas / work / restore / 缩放副本）各占一份
-/// 源尺寸 RGBA，合计不超过 256 MiB。
+/// 动图源像素总数上限（16 MP）；实际解码时还会按工作缓冲预算
+/// [`ANIMATION_WORKING_BUDGET_BYTES`] 进一步收紧。
 pub const MAX_ANIMATION_SOURCE_PIXELS: u64 = 16 * 1024 * 1024;
+/// 动图逐帧合成工作缓冲总预算（128 MiB）：canvas、work、restore_previous、缩放副本
+/// 以及缩放时的临时拷贝共按 5 份源尺寸计算，全部分配前校验，保证峰值内存有硬上限。
+const ANIMATION_WORKING_BUDGET_BYTES: usize = 128 * 1024 * 1024;
+const ANIMATION_WORKING_BUFFER_COPIES: usize = 5;
 /// 单个解码缓冲的字节上限（256 MiB）。
 const MAX_DECODE_BUFFER_BYTES: usize = 256 * 1024 * 1024;
 
@@ -128,7 +132,7 @@ pub(crate) fn open_codec_from_path(path: &Path) -> Option<Codec<'static>> {
 ///
 /// MediaInfo 对静态图片不提供 Video 流，旧版元数据服务因此在缺少宽高时回退到
 /// `SKCodec.Create` 读取尺寸；这里优先用流式解码器（只读文件头，不把整文件读入内存），
-/// 失败时再回退到整文件解码器。
+/// 失败时再回退到整文件解码器（同样受文件大小上限约束）。
 pub(crate) fn read_image_dimensions(path: &Path) -> Option<(i32, i32)> {
     let mut file = std::fs::File::open(path).ok()?;
     let decoders = image_decoders();
@@ -532,6 +536,10 @@ pub fn decode_animated_rgba_with_cancel(
     );
     let row_bytes = src_w * 4;
     let buffer_bytes = row_bytes.checked_mul(src_h)?;
+    let working_bytes = buffer_bytes.checked_mul(ANIMATION_WORKING_BUFFER_COPIES)?;
+    if working_bytes > ANIMATION_WORKING_BUDGET_BYTES {
+        return None;
+    }
     let mut canvas = checked_buffer(buffer_bytes)?;
     let mut work = checked_buffer(buffer_bytes)?;
     let mut restore_previous: Option<Vec<u8>> = None;

@@ -266,6 +266,8 @@ pub fn open_checked(root_path: &str) -> Result<OpenOutcome> {
         // 上次文件夹重命名若在“磁盘已改名、记录未改写”之间中断，这里补齐记录；
         // 补齐失败时保留日志，下次打开再试，不影响本次打开。
         let _ = crate::services::organizer::recover_pending_folder_renames(&library, &*store);
+        // 上次删除若在“文件已进回收站、记录尚未移除”之间中断，这里移除对应记录。
+        let _ = crate::services::organizer::recover_pending_deletes(&library, &*store);
         Ok((library, store))
     });
 

@@ -798,7 +798,10 @@ fn remove_empty_source_directories(library: &Library, candidates: &[Candidate]) 
     for root in roots {
         let root_path = Path::new(&root);
 
-        if !root_path.is_dir() || library.contains_folder(&root) {
+        if !root_path.is_dir()
+            || path_guard::is_reparse_point(root_path)
+            || library.contains_folder(&root)
+        {
             continue;
         }
 
@@ -1093,11 +1096,51 @@ const IMPORT_JOURNAL_SUFFIX: &str = ".jsonl";
 static IMPORT_JOURNAL_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// 导入日志中的一条记录：记录传输的源路径、资源库内相对路径与模式，供崩溃后回滚。
+///
+/// 同时记录源文件大小与修改时间，恢复时只处理元数据吻合的文件，避免把外部竞态创建的同名
+/// 合法文件误当成未登记副本删除或移走。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ImportJournalEntry {
     mode: String,
     source: String,
     stored_path: String,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    modified_secs: Option<u64>,
+    #[serde(default)]
+    modified_nanos: Option<u32>,
+}
+
+impl ImportJournalEntry {
+    fn matches_target(&self, target: &Path) -> bool {
+        let (Some(size), Some(secs), Some(nanos)) =
+            (self.size, self.modified_secs, self.modified_nanos)
+        else {
+            return false;
+        };
+        let Ok(metadata) = fs::metadata(target) else {
+            return false;
+        };
+        if metadata.len() != size {
+            return false;
+        }
+        let Ok(modified) = metadata.modified() else {
+            return false;
+        };
+        let Ok(actual) = modified.duration_since(UNIX_EPOCH) else {
+            return false;
+        };
+        let recorded_secs = secs as i128;
+        let actual_secs = actual.as_secs() as i128;
+        if actual_secs == recorded_secs {
+            return actual.subsec_nanos().abs_diff(nanos) <= 2_000;
+        }
+        // 文件系统时间戳精度差异（最多 2 秒）内也视为同一次传输。
+        let recorded = recorded_secs * 1_000_000_000 + i128::from(nanos);
+        let actual = actual_secs * 1_000_000_000 + i128::from(actual.subsec_nanos());
+        (actual - recorded).abs() <= 2_000_000_000
+    }
 }
 
 /// 单次导入的追加日志；正常结束且无遗留错误时删除，进程崩溃时保留供下次打开恢复。
@@ -1140,10 +1183,27 @@ impl ImportJournal {
         if !matches!(mode, ImportMode::Copy | ImportMode::Move) {
             return Ok(());
         }
+        let (size, modified_secs, modified_nanos) = fs::metadata(source)
+            .ok()
+            .and_then(|metadata| {
+                metadata.modified().ok().map(|modified| {
+                    let duration = modified.duration_since(UNIX_EPOCH).ok()?;
+                    Some((
+                        Some(metadata.len()),
+                        Some(duration.as_secs()),
+                        Some(duration.subsec_nanos()),
+                    ))
+                })
+            })
+            .flatten()
+            .unwrap_or((None, None, None));
         let entry = ImportJournalEntry {
             mode: mode.as_str().to_string(),
             source: source.to_string_lossy().into_owned(),
             stored_path: stored_path.to_string(),
+            size,
+            modified_secs,
+            modified_nanos,
         };
         let mut line =
             serde_json::to_string(&entry).map_err(|error| io::Error::other(error.to_string()))?;
@@ -1280,6 +1340,11 @@ fn recover_import_entry(
 
     let target = Path::new(library.root_path()).join(&entry.stored_path);
     if fs::symlink_metadata(&target).is_err() {
+        return Ok(());
+    }
+    if !entry.matches_target(&target) {
+        // 无法确认目标文件由本次导入创建（例如外部进程竞态创建的合法同名文件）：
+        // 宁可保留文件，也绝不误删或误移。
         return Ok(());
     }
 
@@ -2842,28 +2907,41 @@ mod tests {
         fs::write(&moved_target, b"moved-bytes").unwrap();
 
         let journal_path = library.data_directory().join("import-test-recovery.jsonl");
+        let entry_for = |mode: &str, source: &str, stored: &str, target: &Path| {
+            let metadata = fs::metadata(target).unwrap();
+            let modified = metadata
+                .modified()
+                .unwrap()
+                .duration_since(UNIX_EPOCH)
+                .unwrap();
+            ImportJournalEntry {
+                mode: mode.to_string(),
+                source: source.to_string(),
+                stored_path: stored.to_string(),
+                size: Some(metadata.len()),
+                modified_secs: Some(modified.as_secs()),
+                modified_nanos: Some(modified.subsec_nanos()),
+            }
+        };
         let entries = [
-            ImportJournalEntry {
-                mode: "copy".to_string(),
-                source: path_text(&committed_source),
-                stored_path: committed.stored_path.clone(),
-            },
-            ImportJournalEntry {
-                mode: "copy".to_string(),
-                source: path_text(&copy_source),
-                stored_path: Path::new("rollback")
-                    .join("copy.jpg")
-                    .to_string_lossy()
-                    .into_owned(),
-            },
-            ImportJournalEntry {
-                mode: "move".to_string(),
-                source: path_text(&moved_source),
-                stored_path: Path::new("rollback")
-                    .join("moved.jpg")
-                    .to_string_lossy()
-                    .into_owned(),
-            },
+            entry_for(
+                "copy",
+                &path_text(&committed_source),
+                &committed.stored_path,
+                &committed_target,
+            ),
+            entry_for(
+                "copy",
+                &path_text(&copy_source),
+                &Path::new("rollback").join("copy.jpg").to_string_lossy(),
+                &copy_target,
+            ),
+            entry_for(
+                "move",
+                &path_text(&moved_source),
+                &Path::new("rollback").join("moved.jpg").to_string_lossy(),
+                &moved_target,
+            ),
         ];
         let text = entries
             .iter()
@@ -2880,5 +2958,42 @@ mod tests {
         assert_eq!(fs::read(&moved_source).unwrap(), b"moved-bytes");
         assert_eq!(query_all(store.as_ref()).len(), 1);
         assert!(!journal_path.exists(), "恢复成功后应删除日志");
+    }
+
+    #[test]
+    fn recovery_journal_never_deletes_external_file_with_mismatched_metadata() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_test_store(&library);
+        let source = create_file(&workspace, r"来源\race.jpg", b"ours", None);
+
+        let target = Path::new(library.root_path())
+            .join("rollback")
+            .join("race.jpg");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"external-content").unwrap();
+
+        let journal_path = library.data_directory().join("import-test-race.jsonl");
+        let entry = ImportJournalEntry {
+            mode: "copy".to_string(),
+            source: path_text(&source),
+            stored_path: Path::new("rollback")
+                .join("race.jpg")
+                .to_string_lossy()
+                .into_owned(),
+            size: Some(999),
+            modified_secs: Some(1),
+            modified_nanos: Some(0),
+        };
+        fs::write(
+            &journal_path,
+            format!("{}\n", serde_json::to_string(&entry).unwrap()),
+        )
+        .unwrap();
+
+        let errors = recover_pending_imports(&library, store.as_ref());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(fs::read(&target).unwrap(), b"external-content");
+        assert!(!journal_path.exists());
     }
 }

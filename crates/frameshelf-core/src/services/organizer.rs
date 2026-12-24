@@ -42,6 +42,214 @@ const MISSING_CHECK_CHUNK_SIZE: usize = 48;
 
 /// 文件夹重命名的事前日志（位于数据目录）：磁盘改名与记录改写之间崩溃时据此补齐。
 const PENDING_FOLDER_RENAME_FILE: &str = "pending-folder-rename.json";
+/// 删除操作的事前日志前缀/后缀：回收站删除成功但记录移除前崩溃时据此补齐。
+const PENDING_DELETE_PREFIX: &str = "pending-delete-";
+const PENDING_DELETE_SUFFIX: &str = ".jsonl";
+static DELETE_JOURNAL_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingDeleteEntry {
+    kind: String,
+    #[serde(default)]
+    id: Option<i64>,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    stored_path: Option<String>,
+}
+
+/// 删除操作的事前日志：先落盘“将删除哪些路径”，回收站成功后再删记录并移除日志。
+/// 崩溃/记录删除失败时日志保留，下次打开资源库据磁盘是否已消失补齐记录。
+struct PendingDeleteJournal {
+    path: PathBuf,
+    file: Option<fs::File>,
+    preserve: bool,
+}
+
+impl PendingDeleteJournal {
+    fn create(library: &Library) -> Result<Self> {
+        let directory = library.data_directory();
+        fs::create_dir_all(&directory)?;
+        for _ in 0..16 {
+            let sequence = DELETE_JOURNAL_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or(0);
+            let path = directory.join(format!(
+                "{PENDING_DELETE_PREFIX}{}-{millis}-{sequence}{PENDING_DELETE_SUFFIX}",
+                std::process::id()
+            ));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => {
+                    return Ok(Self {
+                        path,
+                        file: Some(file),
+                        preserve: false,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(Error::Io(error)),
+            }
+        }
+        Err(Error::Other("无法创建删除恢复日志".to_string()))
+    }
+
+    fn record(&mut self, entry: PendingDeleteEntry) -> Result<()> {
+        let mut line = serde_json::to_string(&entry)
+            .map_err(|error| Error::Other(format!("无法序列化删除恢复日志：{error}")))?;
+        line.push('\n');
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| Error::Other("删除恢复日志文件不可用".to_string()))?;
+        file.write_all(line.as_bytes())?;
+        file.flush()?;
+        file.sync_data()?;
+        Ok(())
+    }
+
+    fn record_folder(&mut self, folder: &str) -> Result<()> {
+        self.record(PendingDeleteEntry {
+            kind: "folder".to_string(),
+            id: None,
+            folder: Some(folder.to_string()),
+            stored_path: None,
+        })
+    }
+
+    fn record_media(&mut self, id: i64, stored_path: &str) -> Result<()> {
+        self.record(PendingDeleteEntry {
+            kind: "media".to_string(),
+            id: Some(id),
+            folder: None,
+            stored_path: Some(stored_path.to_string()),
+        })
+    }
+}
+
+impl Drop for PendingDeleteJournal {
+    fn drop(&mut self) {
+        self.file.take();
+        if !self.preserve {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// 补齐上次删除操作在“文件已进回收站、记录尚未移除”之间中断留下的记录。
+///
+/// 只处理磁盘上已不存在对应路径的条目；仍在磁盘上的条目保留记录。返回遇到的错误说明。
+pub fn recover_pending_deletes(library: &Library, store: &dyn LibraryBackend) -> Vec<String> {
+    let directory = library.data_directory();
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return Vec::new();
+    };
+    let mut journals: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .map(|name| {
+                        let name = name.to_string_lossy();
+                        name.starts_with(PENDING_DELETE_PREFIX)
+                            && name.ends_with(PENDING_DELETE_SUFFIX)
+                    })
+                    .unwrap_or(false)
+        })
+        .collect();
+    journals.sort();
+    let mut errors = Vec::new();
+    for journal in journals {
+        let had_errors = recover_pending_delete_journal(library, store, &journal, &mut errors);
+        if !had_errors {
+            let _ = fs::remove_file(&journal);
+        }
+    }
+    errors
+}
+
+fn recover_pending_delete_journal(
+    library: &Library,
+    store: &dyn LibraryBackend,
+    journal: &Path,
+    errors: &mut Vec<String>,
+) -> bool {
+    let text = match fs::read_to_string(journal) {
+        Ok(text) => text,
+        Err(error) => {
+            errors.push(format!(
+                "无法读取删除恢复日志 {}：{error}",
+                journal.display()
+            ));
+            return true;
+        }
+    };
+    let mut had_errors = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let entry: PendingDeleteEntry = match serde_json::from_str(line) {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(format!("删除恢复日志包含无法解析的记录：{error}"));
+                had_errors = true;
+                continue;
+            }
+        };
+        let result: Result<()> = (|| match entry.kind.as_str() {
+            "folder" => match entry.folder.as_deref() {
+                Some(folder) if path_guard::is_safe_stored_path(folder) => {
+                    let path = Path::new(library.root_path()).join(folder);
+                    if path.exists() {
+                        Ok(())
+                    } else {
+                        let removed = store.remove_media_in_folder(folder)?;
+                        delete_thumbnails(library, &removed);
+                        Ok(())
+                    }
+                }
+                _ => Err(Error::Other(format!(
+                    "删除恢复日志包含不安全文件夹：{:?}",
+                    entry.folder
+                ))),
+            },
+            "media" => {
+                let Some(id) = entry.id else {
+                    return Err(Error::Other("删除恢复日志缺少媒体 id".to_string()));
+                };
+                let Some(stored_path) = entry.stored_path.as_deref() else {
+                    return Err(Error::Other("删除恢复日志缺少存储路径".to_string()));
+                };
+                match path_guard::resolve_library_record_path(library, stored_path) {
+                    Some(path) if path.exists() => Ok(()),
+                    Some(_) => {
+                        store.remove_media(&[id])?;
+                        delete_thumbnails(library, &[id]);
+                        Ok(())
+                    }
+                    None => Err(Error::Other(format!(
+                        "删除恢复日志包含不安全路径：{stored_path}"
+                    ))),
+                }
+            }
+            other => Err(Error::Other(format!("删除恢复日志包含未知类型：{other}"))),
+        })();
+        if let Err(error) = result {
+            errors.push(format!("补齐删除记录失败：{error}"));
+            had_errors = true;
+        }
+    }
+    had_errors
+}
 
 const RESERVED_FILE_NAMES: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "CLOCK$", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
@@ -94,10 +302,16 @@ pub fn get_folders(library: &Library) -> Result<Vec<String>> {
                 continue;
             }
 
+            let reparse = path_guard::is_reparse_point(&path);
+            // 指向资源库外部的目录联接/符号链接不列出，避免 UI 显示不可操作的越界文件夹。
+            if reparse && !path_guard::is_within_library(library, &path) {
+                continue;
+            }
+
             folders.push(relative);
 
             // 目录联接和符号链接可能指回目录树自身；它们会被列出，但不会进入其中。
-            if !path_guard::is_reparse_point(&path) {
+            if !reparse {
                 pending.push(path);
             }
         }
@@ -234,7 +448,10 @@ pub fn rename_folder(
     }
 
     match move_directory(&source_path, &target_path) {
-        Ok(()) => {}
+        Ok(()) => {
+            pending.phase = FolderRenamePhase::Renamed;
+            let _ = write_pending_rename(library, &pending);
+        }
         Err(Error::Io(error)) => {
             clear_pending_rename(library);
             return Err(Error::Other(format!(
@@ -752,9 +969,11 @@ pub fn delete_folder(
 
     // 在应用之外被移动或删除的文件夹在磁盘上已经不存在，只剩记录，
     // 因此从资源库中移除该文件夹时不再触碰磁盘。
+    let mut journal = PendingDeleteJournal::create(library)?;
     if full_path.is_dir() {
         cancel.check()?;
 
+        journal.record_folder(&relative)?;
         if let Err(error) = recycle_bin.send_to_recycle_bin(&full_path, cancel) {
             if matches!(error, Error::Cancelled) {
                 return Err(Error::Cancelled);
@@ -776,7 +995,13 @@ pub fn delete_folder(
     // 形式继续显示；而如果先移除记录，磁盘上会留下
     // 已不属于资源库的文件。
     cancel.check()?;
-    let removed_ids = store.remove_media_in_folder(&relative)?;
+    let removed_ids = match store.remove_media_in_folder(&relative) {
+        Ok(ids) => ids,
+        Err(error) => {
+            journal.preserve = true;
+            return Err(error);
+        }
+    };
     delete_thumbnails(library, &removed_ids);
 
     Ok(removed_ids.len())
@@ -810,6 +1035,7 @@ pub fn delete_media_files(
 
     report_progress(progress, total, 0);
 
+    let mut journal = PendingDeleteJournal::create(library)?;
     let outcome = (|| -> Result<()> {
         for record in records {
             cancel.check()?;
@@ -821,8 +1047,9 @@ pub fn delete_media_files(
                     // 已不在磁盘上的资源库文件是在应用之外被移动或删除的；
                     // 它只剩记录，因此可以和已删除的文件一样被移除。
                     Some(path) if path.is_file() => {
+                        journal.record_media(record.id, &record.stored_path)?;
                         match recycle_bin.send_to_recycle_bin(&path, cancel) {
-                            Ok(()) => {}
+                            Ok(_) => {}
                             // 文件在存在性检查与删除之间消失了。
                             Err(Error::NotFound(_)) => {}
                             Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
@@ -864,7 +1091,11 @@ pub fn delete_media_files(
 
     // 无论正常结束、取消还是中止：已经删除的文件对应的记录必须先落库。
     if !removable_ids.is_empty() {
-        store.remove_media(&removable_ids)?;
+        let removed = store.remove_media(&removable_ids);
+        if let Err(error) = removed {
+            journal.preserve = true;
+            return Err(error);
+        }
         delete_thumbnails(library, &removable_ids);
     }
 
@@ -908,7 +1139,10 @@ pub fn find_missing_media(
         let end = (offset + MISSING_CHECK_CHUNK_SIZE).min(records.len());
 
         for record in &records[offset..end] {
-            let path = record.resolve_path(library.root_path());
+            let Some(path) = path_guard::resolve_record_path(library, record) else {
+                missing.push(record.clone());
+                continue;
+            };
 
             if !path.is_file() {
                 missing.push(record.clone());
@@ -1464,6 +1698,7 @@ mod tests {
     use crate::rules::folder_tree::{pin_first, remove_from_order, rename_in_order};
     use crate::services::library;
     use crate::store::SqliteLibraryStore;
+    use crate::traits::DeleteOutcome;
     use std::cell::RefCell;
     use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
@@ -1666,7 +1901,7 @@ mod tests {
     }
 
     impl RecycleBin for RecordingRecycleBin {
-        fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<()> {
+        fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<DeleteOutcome> {
             cancel.check()?;
 
             match self.failure {
@@ -1692,7 +1927,7 @@ mod tests {
                 fs::remove_file(path)?;
             }
 
-            Ok(())
+            Ok(DeleteOutcome::Recycled)
         }
     }
 
@@ -4296,5 +4531,54 @@ mod tests {
         let after = store.get_folder_order().unwrap();
         assert_eq!(after.mode, FolderSortMode::Manual);
         assert_eq!(after.folders, vec!["照片".to_string()]);
+    }
+
+    #[test]
+    fn pending_delete_recovery_removes_only_records_whose_files_are_gone() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library_model = create_test_library(&workspace);
+        let store = open_test_store(&library_model);
+
+        create_file(&workspace, "Library/gone/a.jpg", "a");
+        create_file(&workspace, "Library/still/keep.jpg", "keep");
+        let inserted = store
+            .add_media(&[
+                library_record(&join_path(&["gone", "a.jpg"]), "a.jpg"),
+                library_record(&join_path(&["still", "keep.jpg"]), "keep.jpg"),
+            ])
+            .unwrap();
+
+        // gone 目录已进回收站（磁盘消失），still 仍在磁盘上。
+        fs::remove_dir_all(Path::new(library_model.root_path()).join("gone")).unwrap();
+        let journal_path = library_model
+            .data_directory()
+            .join("pending-delete-test.jsonl");
+        let entries = [
+            PendingDeleteEntry {
+                kind: "folder".to_string(),
+                id: None,
+                folder: Some("gone".to_string()),
+                stored_path: None,
+            },
+            PendingDeleteEntry {
+                kind: "media".to_string(),
+                id: Some(inserted[1].id),
+                folder: None,
+                stored_path: Some(join_path(&["still", "keep.jpg"])),
+            },
+        ];
+        let text = entries
+            .iter()
+            .map(|entry| serde_json::to_string(entry).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&journal_path, format!("{text}\n")).unwrap();
+
+        let errors = recover_pending_deletes(&library_model, store.as_ref());
+        assert!(errors.is_empty(), "{errors:?}");
+        let remaining = store.query_media(&MediaQuery::default()).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].stored_path, join_path(&["still", "keep.jpg"]));
+        assert!(!journal_path.exists());
     }
 }

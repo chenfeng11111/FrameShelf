@@ -606,7 +606,10 @@ impl ThumbnailService {
             return Ok(Some(custom_cover));
         }
 
-        let media_path = record.resolve_path(library.root_path());
+        let Some(media_path) = crate::services::path_guard::resolve_record_path(library, record)
+        else {
+            return Ok(None);
+        };
         let thumbnail_path = thumbnail_path(library, record);
 
         // 三次文件系统查询决定能否复用已缓存的缩略图；它们构成一次缓存命中的全部开销。
@@ -956,7 +959,10 @@ impl ThumbnailProvider for ThumbnailService {
         if record.kind != MediaKind::Video {
             return Ok(false);
         }
-        let media_path = record.resolve_path(library.root_path());
+        let Some(media_path) = crate::services::path_guard::resolve_record_path(library, record)
+        else {
+            return Ok(false);
+        };
         if !media_path.is_file() {
             return Ok(false);
         }

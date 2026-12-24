@@ -41,8 +41,8 @@ crates/
 
 - `services::library`：创建、打开与校验资源库。
 - `services::settings`：`%LOCALAPPDATA%\FrameShelf\settings.json` 读写、字段清洗、旧字段换算与原子保存。
-- `services::scanner` / `services::import`：按受支持扩展名枚举媒体，支持复制、剪切、仅引用三种导入方式，处理重名冲突、取消与空目录清理；传输前写入并落盘导入恢复日志（`.frameshelf/import-*.jsonl`），异常退出后打开资源库时自动回滚未登记文件。
-- `services::organizer`：文件夹新建/重命名/删除、单文件与批量重命名、移动、移出（经平台回收站 trait）。
+- `services::scanner` / `services::import`：按受支持扩展名枚举媒体，支持复制、剪切、仅引用三种导入方式，处理重名冲突、取消与空目录清理；传输前写入并落盘导入恢复日志（`.frameshelf/import-*.jsonl`，含源文件大小与修改时间），异常退出后打开资源库时只回滚元数据吻合的未登记文件，绝不误删外部竞态创建的同名文件。
+- `services::organizer`：文件夹新建/重命名/删除、单文件与批量重命名、移动、移出（经平台回收站 trait，返回 `DeleteOutcome` 区分回收与永久删除）；删除前写入恢复日志（`.frameshelf/pending-delete-*.jsonl`），回收站成功后记录删除失败或崩溃时在下次打开补齐；所有库内记录路径经 `path_guard` 校验真实路径包含性。
 - `services::thumbnails`：缩略图生成、资源库内 `<id>.jpg` 缓存、单飞去重、LRU 容量清理与播放占用协调。
 - `services::metadata` / `services::metadata_indexer`：视频时长/编码等元数据读取与后台补齐。
 - `services::duplicate_scan`：按时长容差聚类、dHash 画面二级分组（画面内容相似度容差可选完全相同 / 95% / 90%）、建议保留与手动合并。
@@ -55,13 +55,13 @@ crates/
 - `mpv`：动态加载 `libmpv-2.dll`，事件线程与属性观察，支持播放/暂停/停止/精确 seek/倍速/音量/静音。
 - `mpv_thumbnail`：视频缩略图兜底截帧，复用随包 libmpv，不依赖外部 ffmpeg。
 - `mediainfo`：通过 `libloading` 调用 MediaInfo C API。
-- `image`：基于 `skia-safe` 的静态图/动图解码与缩放，含 EXIF 方向校正与帧数/内存上限。
+- `image`：基于 `skia-safe` 的静态图/动图解码与缩放，含 EXIF 方向校正与帧数/文件大小/源尺寸/合成工作缓冲内存上限。
 - `fingerprint`：缩略图 9×8 灰度 dHash。
 
 ### 3.2 frameshelf-platform-win
 
 - Windows Shell 缩略图（`IShellItemImageFactory`，每个请求独立 STA 线程并带超时，避免阻塞后续请求）。
-- 回收站（`IFileOperation`，按 Shell 真实结果返回，取消时等待工作线程收尾）。
+- 回收站（`IFileOperation`，按 Shell 真实结果返回，取消时等待工作线程收尾；执行前强制检查卷支持回收站，返回回收/永久删除结果）。
 - 自然排序、默认程序打开与资源管理器定位（由组合根作为平台 Shell 动作注入 UI）。
 - 单实例互斥与已有窗口激活、窗口位置/尺寸辅助。
 
@@ -70,7 +70,7 @@ crates/
 - `AppState` 持有资源库会话、文件夹树、标签字典、浏览查询/选择/排序/筛选、详情/评分/备注、预览播放状态、弹窗与查重窗口状态。
 - 视图基于 Rune：工具栏、状态栏、可拖拽三栏布局、文件夹树、标签管理与选择器、虚拟化缩略图网格、预览/播放区、详情面板、查重窗口及各类弹窗。
 - 高频数据（播放进度、音量、滚动等）与后台任务回写通过 Rune 运行时机制节流处理，长任务与文件系统检查在后台执行并回报进度；仅保留少量交互触发的轻量同步判断。
-- 会修改文件的操作通过进行中的文件操作计数门禁关闭窗口与安装更新；平台 Shell 打开/定位通过 `ShellActions` 在后台执行。
+- 会修改文件的操作通过进行中的文件操作计数门禁关闭窗口、安装更新以及切换/关闭资源库，忙碌状态同时禁用工具栏相关按钮；平台 Shell 打开/定位通过 `ShellActions` 在后台执行。
 - 支持亮色/暗色主题切换并持久化；窗口与分栏比例、弹窗尺寸等保存在应用设置中。
 - `crates/frameshelf-app/tests/` 包含 Rune headless 界面测试与真实平台流程测试。
 

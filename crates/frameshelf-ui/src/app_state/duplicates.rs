@@ -1077,7 +1077,12 @@ impl AppState {
         if candidate.record.kind != MediaKind::Video {
             return;
         }
-        let path = candidate.record.resolve_path(services.library.root_path());
+        let Some(path) = frameshelf_core::services::path_guard::resolve_record_path(
+            &services.library,
+            &candidate.record,
+        ) else {
+            return;
+        };
         // 不在 UI 线程上检查文件是否存在（网络盘会卡住数秒）；文件若已消失，
         // mpv 会在加载时报告错误并显示在预览区。
         if !dup.preview.show_video {
@@ -1341,7 +1346,7 @@ impl AppState {
         };
         let path = dup.current_item.and_then(|id| {
             dup.candidate(id)
-                .map(|candidate| candidate.record.resolve_path(&root))
+                .and_then(|candidate| candidate.record.resolve_path_checked(&root))
         });
         poll_preview_player(&mut dup.preview, &backend, now, path.as_deref(), wake)
     }
@@ -1358,7 +1363,11 @@ impl AppState {
         else {
             return;
         };
-        let path = record.resolve_path(services.library.root_path());
+        let Some(path) =
+            frameshelf_core::services::path_guard::resolve_record_path(&services.library, &record)
+        else {
+            return;
+        };
         self.open_path_with_shell(path, tx);
     }
 
