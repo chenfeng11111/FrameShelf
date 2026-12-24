@@ -86,15 +86,40 @@ pub fn verify_ed25519_hex(
         .map_err(|_| "更新清单签名校验失败".to_string())
 }
 
+/// Atomically replace `path` with `bytes`.
+///
+/// The temporary file name is unique per process and call (two concurrent
+/// writers must not truncate each other's temp file), the content is flushed
+/// to disk before the rename, and the temp file is removed on failure.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
-    {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let tmp = path.with_file_name(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    let result = (|| -> Result<(), String> {
         let mut file =
             File::create(&tmp).map_err(|error| format!("无法写入 {}：{error}", tmp.display()))?;
         file.write_all(bytes)
             .map_err(|error| format!("写入失败 {}：{error}", tmp.display()))?;
+        file.sync_all()
+            .map_err(|error| format!("保存失败 {}：{error}", tmp.display()))?;
+        drop(file);
+        std::fs::rename(&tmp, path).map_err(|error| format!("替换失败 {}：{error}", path.display()))
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, path).map_err(|error| format!("替换失败 {}：{error}", path.display()))
+    result
 }
 
 #[cfg(test)]

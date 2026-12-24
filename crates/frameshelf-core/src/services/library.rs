@@ -50,9 +50,14 @@ impl LibraryService {
         open(root_path)
     }
 
-    /// 尝试读取资源库；读取失败时丢弃旧数据并按新版格式重新创建。
-    pub fn open_or_recreate(&self, root_path: &str) -> Result<OpenedLibrary> {
-        open_or_recreate(root_path)
+    /// 打开资源库；数据确认损坏时返回 [`OpenOutcome::Corrupt`]，由调用方决定是否重建。
+    pub fn open_checked(&self, root_path: &str) -> Result<OpenOutcome> {
+        open_checked(root_path)
+    }
+
+    /// 在用户确认后丢弃损坏的数据目录（改名为带时间戳的备份）并重建资源库。
+    pub fn recreate_after_corruption(&self, root_path: &str) -> Result<OpenedLibrary> {
+        recreate_after_corruption(root_path)
     }
 
     /// 打开资源库数据库，并应用待执行的迁移。
@@ -106,8 +111,7 @@ pub fn create(root_path: &str, name: &str) -> Result<Library> {
         name: resolved_name,
         created_at: format_utc_now(),
     };
-    let json = serde_json::to_string_pretty(&manifest)?;
-    fs::write(library.manifest_path(), json)?;
+    write_manifest_atomically(&library.manifest_path(), &manifest)?;
 
     let store = SqliteLibraryStore::open_library(&library)?;
     store.initialize()?;
@@ -116,10 +120,38 @@ pub fn create(root_path: &str, name: &str) -> Result<Library> {
     Ok(library)
 }
 
+/// 原子写入清单：先写同目录临时文件并落盘，再改名覆盖目标。
+///
+/// 清单只写了一半时，下次打开会被判定为损坏并触发数据丢弃流程，因此这里绝不能
+/// 让半截内容出现在最终路径上。
+fn write_manifest_atomically(path: &Path, manifest: &LibraryManifest) -> Result<()> {
+    let json = serde_json::to_string_pretty(manifest)?;
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "library.json".to_string());
+    let temp_path = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+
+    let result = (|| -> Result<()> {
+        let mut file = fs::File::create(&temp_path)?;
+        std::io::Write::write_all(&mut file, json.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp_path, path)?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
 /// 打开给定文件夹中的资源库，并校验其格式版本。
 ///
 /// - 该处不存在资源库清单时返回 [`Error::NotFound`]；
-/// - 清单读取/解析失败或内容为 JSON `null` 时返回 [`Error::Invalid`]（“资源库标识文件已损坏。”）；
+/// - 清单读取失败（权限、共享冲突等 IO 错误）时原样返回 [`Error::Io`]，**不**视为损坏；
+/// - 清单解析失败或内容为 JSON `null`/非对象时返回 [`Error::Invalid`]（“资源库标识文件已损坏。”）；
 /// - 格式版本高于当前版本或低于当前版本时返回 [`Error::Invalid`]；
 /// - 清单名称为空白时回退为根文件夹名；
 /// - 与旧版 `OpenAsync` 一致，这里只校验清单，不打开数据库；数据库在 [`open_store`] 时打开并应用迁移。
@@ -136,8 +168,8 @@ pub fn open(root_path: &str) -> Result<Library> {
         return Err(Error::NotFound(NOT_A_LIBRARY_MESSAGE.to_string()));
     };
 
-    let json = fs::read_to_string(&manifest_path)
-        .map_err(|_| Error::Invalid(CORRUPT_MANIFEST_MESSAGE.to_string()))?;
+    // 读取失败是瞬时/环境问题（文件被占用、权限不足、网络盘抖动），只有解析失败才说明内容损坏。
+    let json = fs::read_to_string(&manifest_path)?;
     let value: serde_json::Value = serde_json::from_str(&json)
         .map_err(|_| Error::Invalid(CORRUPT_MANIFEST_MESSAGE.to_string()))?;
 
@@ -169,16 +201,31 @@ pub fn open(root_path: &str) -> Result<Library> {
     Ok(library)
 }
 
-/// 打开资源库并初始化存储的结果（支持旧版数据读取失败后重建）。
+/// 打开资源库并初始化存储的结果（兼容旧版数据读取失败后重建）。
 ///
-/// 兼容策略：仅做最简单的尝试读取；读取失败（除“由更新版本创建”外）时
-/// 提示原因、丢弃旧 `.frameshelf` 数据并按当前新版格式重新创建资源库。
+/// `read_failure` 只在 [`recreate_after_corruption`] 重建后保存说明文本；正常打开为 `None`。
 #[derive(Debug)]
 pub struct OpenedLibrary {
     pub library: Library,
     pub store: Arc<SqliteLibraryStore>,
     /// 若旧数据读取失败并被丢弃后重建，这里保存失败原因；正常打开为 `None`。
     pub read_failure: Option<String>,
+}
+
+/// [`open_checked`] 的结果。
+#[derive(Debug)]
+pub enum OpenOutcome {
+    /// 资源库正常打开。
+    Opened(OpenedLibrary),
+    /// 数据**确认损坏**（清单解析失败、数据库文件不是 SQLite 或已损坏）。
+    /// 此时没有改动任何数据；由调用方提示用户并在其显式确认后调用
+    /// [`recreate_after_corruption`]。
+    Corrupt {
+        /// 面向用户的损坏原因。
+        reason: String,
+        /// 规范化后的资源库根目录。
+        root_path: String,
+    },
 }
 
 /// 打开资源库数据库并应用待执行的迁移，返回可跨线程共享的存储。
@@ -196,13 +243,14 @@ pub fn open_store(library: &Library) -> Result<Arc<SqliteLibraryStore>> {
     Ok(Arc::new(store))
 }
 
-/// 尝试读取资源库；若数据读取失败，则丢弃旧数据并按新版格式重新创建。
+/// 打开资源库；只有**确认损坏**才返回 [`OpenOutcome::Corrupt`]，其余错误原样返回。
 ///
-/// - 文件夹不是资源库（没有 `.frameshelf/library.json`）时返回 [`Error::NotFound`]，不会重建；
-/// - 清单或数据库读取失败（损坏、旧格式不受支持等）时，把原 `.frameshelf` 目录改名为
-///   `.frameshelf.discarded`（覆盖已有）作为丢弃，再调用 [`create`] 生成新版资源库；
-/// - 由更新版本创建的资源库返回原错误，不丢弃数据。
-pub fn open_or_recreate(root_path: &str) -> Result<OpenedLibrary> {
+/// - 文件夹不是资源库（没有 `.frameshelf/library.json`）时返回 [`Error::NotFound`]；
+/// - 清单读取失败（权限、共享冲突等）、数据库被占用（`SQLITE_BUSY` / `SQLITE_LOCKED`）、
+///   IO 错误、格式版本不受支持等一律原样返回错误，**绝不丢弃数据**；
+/// - 清单 JSON 解析失败、数据库文件不是 SQLite 或已损坏（`SQLITE_NOTADB` /
+///   `SQLITE_CORRUPT`）时返回 [`OpenOutcome::Corrupt`]，数据目录保持原样。
+pub fn open_checked(root_path: &str) -> Result<OpenOutcome> {
     if root_path.trim().is_empty() {
         return Err(Error::Invalid(EMPTY_ROOT_MESSAGE.to_string()));
     }
@@ -217,52 +265,102 @@ pub fn open_or_recreate(root_path: &str) -> Result<OpenedLibrary> {
     });
 
     match opened {
-        Ok((library, store)) => Ok(OpenedLibrary {
+        Ok((library, store)) => Ok(OpenOutcome::Opened(OpenedLibrary {
             library,
             store,
             read_failure: None,
+        })),
+        Err(error) if is_confirmed_corruption(&error) => Ok(OpenOutcome::Corrupt {
+            reason: describe_corruption(&error),
+            root_path: full_root_path,
         }),
-        Err(error) if is_newer_version_error(&error) => Err(error),
-        Err(error) if matches!(error, Error::NotFound(_)) => Err(error),
-        Err(error) => {
-            let reason = error.to_string();
-            discard_data_directory(&full_root_path)?;
-            let library = create(&full_root_path, "")?;
-            let store = open_store(&library)?;
-            Ok(OpenedLibrary {
-                library,
-                store,
-                read_failure: Some(reason),
-            })
-        }
+        Err(error) => Err(error),
     }
 }
 
-fn is_newer_version_error(error: &Error) -> bool {
+/// 在用户显式确认后丢弃损坏的数据目录并按当前格式重建资源库。
+///
+/// 旧数据目录改名为 `.frameshelf.discarded-<时间戳>`（名称唯一，绝不覆盖或删除已有备份）；
+/// 改名失败时原数据保持原样并返回错误。
+pub fn recreate_after_corruption(root_path: &str) -> Result<OpenedLibrary> {
+    if root_path.trim().is_empty() {
+        return Err(Error::Invalid(EMPTY_ROOT_MESSAGE.to_string()));
+    }
+
+    let full_root_path = Library::new(root_path, String::new())
+        .root_path()
+        .to_string();
+
+    let backup = discard_data_directory(&full_root_path)?;
+    let library = create(&full_root_path, "")?;
+    let store = open_store(&library)?;
+    Ok(OpenedLibrary {
+        library,
+        store,
+        read_failure: Some(match backup {
+            Some(path) => format!(
+                "已把损坏的旧数据改名为 {}，并按新版格式重新创建资源库。",
+                path.display()
+            ),
+            None => "已按新版格式重新创建资源库。".to_string(),
+        }),
+    })
+}
+
+/// 是否为“确认损坏”：只有内容本身无法解析才允许走丢弃/重建流程。
+fn is_confirmed_corruption(error: &Error) -> bool {
     match error {
-        Error::Invalid(message) | Error::Unsupported(message) => message.contains("更新版本"),
+        Error::Invalid(message) => message == CORRUPT_MANIFEST_MESSAGE,
+        Error::Sqlite(error) => matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+        ),
         _ => false,
     }
 }
 
-/// 把旧数据目录移走（丢弃），确保随后可创建新版资源库；改名失败时退回删除。
-fn discard_data_directory(root_path: &str) -> Result<()> {
+fn describe_corruption(error: &Error) -> String {
+    match error {
+        Error::Invalid(message) => message.clone(),
+        Error::Sqlite(error) => format!("资源库数据库已损坏：{error}"),
+        other => other.to_string(),
+    }
+}
+
+/// 把损坏的数据目录改名为带时间戳的唯一备份，返回备份路径。
+///
+/// 绝不覆盖或删除已有备份；改名失败时原数据保持原样（不退回到删除）。
+fn discard_data_directory(root_path: &str) -> Result<Option<PathBuf>> {
     let root = Path::new(root_path);
     let Some(data_directory) = find_child_ignore_case(root, Library::DATA_DIRECTORY_NAME) else {
-        return Ok(());
+        return Ok(None);
     };
 
-    let mut discarded = root.to_path_buf();
-    discarded.push(format!("{}.discarded", Library::DATA_DIRECTORY_NAME));
-    if discarded.exists() {
-        fs::remove_dir_all(&discarded)?;
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let mut discarded = root.join(format!(
+        "{}.discarded-{timestamp}",
+        Library::DATA_DIRECTORY_NAME
+    ));
+    let mut counter = 0u32;
+    while discarded.exists() {
+        counter += 1;
+        discarded = root.join(format!(
+            "{}.discarded-{timestamp}-{counter}",
+            Library::DATA_DIRECTORY_NAME
+        ));
     }
 
-    if fs::rename(&data_directory, &discarded).is_err() {
-        fs::remove_dir_all(&data_directory)?;
-    }
+    fs::rename(&data_directory, &discarded).map_err(|error| {
+        Error::Other(format!(
+            "无法把损坏的数据目录改名为 {}：{error}。原数据未做任何改动。",
+            discarded.display()
+        ))
+    })?;
 
-    Ok(())
+    Ok(Some(discarded))
 }
 
 /// 解析创建时使用的名称：去首尾空白；空则回退为根文件夹名；再空则使用完整根路径。
@@ -726,18 +824,41 @@ mod tests {
         assert!(service.open_store(&library).is_ok());
     }
 
+    fn discarded_directories(root: &Path) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = fs::read_dir(root)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| {
+                                name.to_ascii_lowercase()
+                                    .starts_with(".frameshelf.discarded")
+                            })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.sort();
+        found
+    }
+
     #[test]
-    fn open_or_recreate_reads_compatible_library_without_discarding() {
+    fn open_checked_reads_compatible_library_without_discarding() {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path().join("Library");
         create(&root_text(&root), "旧版库").unwrap();
 
-        let opened = open_or_recreate(&root_text(&root)).unwrap();
+        let OpenOutcome::Opened(opened) = open_checked(&root_text(&root)).unwrap() else {
+            panic!("expected opened library");
+        };
 
         assert_eq!(opened.library.name(), "旧版库");
         assert!(opened.read_failure.is_none());
         assert!(root.join(".frameshelf").is_dir());
-        assert!(!root.join(".frameshelf.discarded").exists());
+        assert!(discarded_directories(&root).is_empty());
         assert!(
             opened
                 .store
@@ -748,22 +869,47 @@ mod tests {
     }
 
     #[test]
-    fn open_or_recreate_discards_corrupt_legacy_data_and_creates_new_library() {
+    fn open_checked_reports_corrupt_manifest_without_touching_data() {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path().join("LegacyLibrary");
         let library = create(&root_text(&root), "旧库").unwrap();
         fs::write(library.manifest_path(), "{ not valid json").unwrap();
 
-        let opened = open_or_recreate(&root_text(&root)).unwrap();
+        let OpenOutcome::Corrupt { reason, root_path } = open_checked(&root_text(&root)).unwrap()
+        else {
+            panic!("expected corrupt outcome");
+        };
 
-        let failure = opened.read_failure.expect("应记录读取失败原因");
-        assert!(
-            failure.contains("资源库标识文件已损坏"),
-            "failure={failure}"
+        assert!(reason.contains("资源库标识文件已损坏"), "reason={reason}");
+        assert_eq!(root_path, root_text(&root));
+        // 未经用户确认，磁盘上的数据必须原样保留。
+        assert_eq!(
+            fs::read_to_string(library.manifest_path()).unwrap(),
+            "{ not valid json"
         );
+        assert!(discarded_directories(&root).is_empty());
+    }
+
+    #[test]
+    fn recreate_after_corruption_keeps_a_unique_backup_and_builds_a_new_library() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("LegacyLibrary");
+        let library = create(&root_text(&root), "旧库").unwrap();
+        fs::write(library.manifest_path(), "{ not valid json").unwrap();
+
+        let opened = recreate_after_corruption(&root_text(&root)).unwrap();
+
+        let notice = opened.read_failure.clone().expect("应记录重建说明");
+        assert!(notice.contains(".frameshelf.discarded-"), "notice={notice}");
         assert_eq!(opened.library.name(), "LegacyLibrary");
         assert!(root.join(".frameshelf").is_dir());
-        assert!(root.join(".frameshelf.discarded").is_dir());
+
+        let backups = discarded_directories(&root);
+        assert_eq!(backups.len(), 1, "{backups:?}");
+        assert_eq!(
+            fs::read_to_string(backups[0].join("library.json")).unwrap(),
+            "{ not valid json"
+        );
         assert!(
             opened
                 .store
@@ -771,14 +917,78 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+
         // 重建后的清单为当前新版格式，可正常再次打开。
-        let reopened = open_or_recreate(&root_text(&root)).unwrap();
+        let OpenOutcome::Opened(reopened) = open_checked(&root_text(&root)).unwrap() else {
+            panic!("expected opened library");
+        };
         assert!(reopened.read_failure.is_none());
         assert_eq!(reopened.library.name(), "LegacyLibrary");
+
+        // 再次损坏并重建时绝不覆盖或删除上一次的备份。
+        // 关闭全部数据库句柄后才能改名数据目录（Windows 不允许改名含打开文件的目录）。
+        let manifest_path = opened.library.manifest_path();
+        drop(reopened);
+        drop(opened);
+        fs::write(&manifest_path, "{ broken again").unwrap();
+        recreate_after_corruption(&root_text(&root)).unwrap();
+        let backups = discarded_directories(&root);
+        assert_eq!(backups.len(), 2, "{backups:?}");
+        assert_eq!(
+            fs::read_to_string(backups[0].join("library.json")).unwrap(),
+            "{ not valid json"
+        );
+        assert_eq!(
+            fs::read_to_string(backups[1].join("library.json")).unwrap(),
+            "{ broken again"
+        );
     }
 
     #[test]
-    fn open_or_recreate_discards_unsupported_old_schema_and_recreates() {
+    fn open_checked_reports_corrupt_database_without_touching_data() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("CorruptDbLibrary");
+        let library = create(&root_text(&root), "坏库").unwrap();
+        fs::write(library.database_path(), b"this is not a sqlite database").unwrap();
+
+        let OpenOutcome::Corrupt { reason, .. } = open_checked(&root_text(&root)).unwrap() else {
+            panic!("expected corrupt outcome");
+        };
+        assert!(reason.contains("数据库"), "reason={reason}");
+        assert_eq!(
+            fs::read(library.database_path()).unwrap(),
+            b"this is not a sqlite database"
+        );
+        assert!(discarded_directories(&root).is_empty());
+    }
+
+    #[test]
+    fn open_checked_keeps_transient_read_failures_as_errors() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("LockedLibrary");
+        let library = create(&root_text(&root), "被占用的库").unwrap();
+
+        // 独占打开清单，模拟另一个进程占用文件（备份工具、杀软、第二个实例）。
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(library.manifest_path())
+            .unwrap();
+
+        let error = open_checked(&root_text(&root)).unwrap_err();
+        assert!(
+            matches!(error, Error::Io(_)),
+            "读取失败必须原样返回而不是判定为损坏：{error:?}"
+        );
+        assert!(library.manifest_path().is_file());
+        assert!(discarded_directories(&root).is_empty());
+    }
+
+    #[test]
+    fn open_checked_keeps_unsupported_schema_untouched() {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path().join("OldSchemaLibrary");
         let library = create(&root_text(&root), "旧结构库").unwrap();
@@ -792,17 +1002,18 @@ mod tests {
                 .unwrap();
         }
 
-        let opened = open_or_recreate(&root_text(&root)).unwrap();
-
-        assert!(opened.read_failure.is_some());
-        assert!(root.join(".frameshelf.discarded").is_dir());
-        assert_eq!(opened.library.name(), "OldSchemaLibrary");
-        let reopened = open_or_recreate(&root_text(&root)).unwrap();
-        assert!(reopened.read_failure.is_none());
+        // 格式版本不受支持不是“损坏”，不能丢弃数据。
+        let error = open_checked(&root_text(&root)).unwrap_err();
+        assert!(
+            matches!(error, Error::Unsupported(_)),
+            "unexpected error: {error:?}"
+        );
+        assert!(library.manifest_path().is_file());
+        assert!(discarded_directories(&root).is_empty());
     }
 
     #[test]
-    fn open_or_recreate_keeps_newer_version_library_untouched() {
+    fn open_checked_keeps_newer_version_library_untouched() {
         let workspace = tempfile::tempdir().unwrap();
         let library = create_test_library(&workspace);
         rewrite_manifest(
@@ -811,27 +1022,23 @@ mod tests {
             library.name(),
         );
 
-        let error = open_or_recreate(library.root_path()).unwrap_err();
+        let error = open_checked(library.root_path()).unwrap_err();
 
         assert_invalid_message(
             Err::<(), _>(error),
             "该资源库由更新版本的 FrameShelf 创建，无法打开。",
         );
         assert!(Path::new(library.root_path()).join(".frameshelf").is_dir());
-        assert!(
-            !Path::new(library.root_path())
-                .join(".frameshelf.discarded")
-                .exists()
-        );
+        assert!(discarded_directories(Path::new(library.root_path())).is_empty());
     }
 
     #[test]
-    fn open_or_recreate_rejects_folder_that_is_not_a_library() {
+    fn open_checked_rejects_folder_that_is_not_a_library() {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path().join("Empty");
         fs::create_dir_all(&root).unwrap();
 
-        assert_not_found_message(open_or_recreate(&root_text(&root)), "该文件夹不是资源库。");
+        assert_not_found_message(open_checked(&root_text(&root)), "该文件夹不是资源库。");
     }
 
     #[test]

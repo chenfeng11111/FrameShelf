@@ -14,18 +14,28 @@
 //!
 //! # 标志与真实错误码
 //!
-//! 操作标志为 `FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT`：前三个保证送入
-//! 回收站且不弹确认/错误对话框，`FOF_SILENT` 抑制进度对话框（Phase 0 spike 结论，避免 GUI 进程
-//! 弹窗）。这些标志下 `PerformOperations` 对「文件被占用」之类的失败仍返回 `S_OK`，仅在
+//! 操作标志为 `FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING`：
+//! 前四个保证送入回收站且不弹常规确认/错误/进度对话框（Phase 0 spike 结论，避免 GUI 进程弹窗）；
+//! `FOF_WANTNUKEWARNING` 保证一旦 Shell 仍决定**永久删除**（而不是回收），用户会看到警告并可以
+//! 拒绝。这些标志下 `PerformOperations` 对「文件被占用」之类的失败仍返回 `S_OK`，仅在
 //! `GetAnyOperationsAborted` 中报告已中止；因此本实现挂接 [`IFileOperationProgressSink`]，从
 //! `PostDeleteItem(hrStatus)`（以及 `FinishOperations(hrResult)`）捕获逐项失败的原始 HRESULT，
-//! 再映射为带中文原因、十六进制码、符号名与系统消息的 [`Error::Other`]。
+//! 再映射为带中文原因、十六进制码、符号名与系统消息的错误（路径不存在映射为 [`Error::NotFound`]）。
+//!
+//! # 回收站可用性预检
+//!
+//! 网络/UNC 路径等没有回收站的位置上，Shell 会退化为永久删除。执行前先用
+//! `SHQueryRecycleBinW` 确认该卷支持回收站，不支持时直接拒绝并返回明确错误，**不删除任何
+//! 东西**。回收站已满或内容过大放不下时，Shell API 无法提前查询上限，因此由
+//! `FOF_WANTNUKEWARNING` 保证用户会看到“永久删除”警告并可以拒绝——永久删除只会在用户
+//! 明确确认后发生。
 //!
 //! # 取消
 //!
 //! 取消是协作式的：进入操作前会检查令牌；进度回调 `PreDeleteItem` 发现已取消时返回 `E_ABORT`
-//! 中止 Shell 操作；等待中的调用方一旦观察到取消立即返回 [`Error::Cancelled`]。已经进入 Shell
-//! 删除阶段的单个操作无法强制中断（与旧版一致，属尽力而为）。
+//! 中止 Shell 操作。调用方不会在取消后提前返回，而是一直等待工作线程的真实结果：
+//! 已经成功送入回收站的项目返回 `Ok(())`（即使期间请求过取消），没有删除才返回
+//! [`Error::Cancelled`]。已经进入 Shell 删除阶段的单个操作无法强制中断（与旧版一致，属尽力而为）。
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -39,21 +49,26 @@ use frameshelf_core::traits::RecycleBin;
 use frameshelf_core::{Error, Result};
 
 use windows::Win32::Foundation::E_ABORT;
+use windows::Win32::Storage::FileSystem::GetVolumePathNameW;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     IBindCtx,
 };
 use windows::Win32::UI::Shell::{
-    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FileOperation, IFileOperation,
-    IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
-    SHCreateItemFromParsingName,
+    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+    FileOperation, IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl,
+    IShellItem, SHCreateItemFromParsingName, SHQUERYRBINFO, SHQueryRecycleBinW,
 };
 use windows::core::{HRESULT, PCWSTR, Ref};
 
-/// 操作标志：进入回收站、不确认、不显示错误 UI、不显示进度 UI。
+/// 操作标志：进入回收站、不确认、不显示错误 UI、不显示进度 UI，永久删除前警告。
 const OPERATION_FLAGS: windows::Win32::UI::Shell::FILEOPERATION_FLAGS =
     windows::Win32::UI::Shell::FILEOPERATION_FLAGS(
-        FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0,
+        FOF_ALLOWUNDO.0
+            | FOF_NOCONFIRMATION.0
+            | FOF_NOERRORUI.0
+            | FOF_SILENT.0
+            | FOF_WANTNUKEWARNING.0,
     );
 
 /// 等待工作线程时轮询取消令牌的间隔。
@@ -74,6 +89,7 @@ impl WindowsRecycleBin {
 
 impl RecycleBin for WindowsRecycleBin {
     fn send_to_recycle_bin(&self, path: &Path, cancel: &CancelToken) -> Result<()> {
+        // 已取消时根本不启动工作线程。
         cancel.check()?;
 
         let (sender, receiver) = mpsc::channel();
@@ -88,14 +104,11 @@ impl RecycleBin for WindowsRecycleBin {
             })
             .map_err(|error| Error::Other(format!("无法启动回收站工作线程：{error}")))?;
 
-        loop {
-            if cancel.is_cancelled() {
-                // 工作线程中的 sink 会通过取消令牌尽快返回 E_ABORT；这里不阻塞调用方。
-                return Err(Error::Cancelled);
-            }
-
+        // 一直等待工作线程的真实结果：取消后后台线程可能仍在删除，
+        // 提前返回会让调用方把“已删除”误记为“已取消”。
+        let result = loop {
             match receiver.recv_timeout(CANCEL_POLL_INTERVAL) {
-                Ok(result) => return result,
+                Ok(result) => break result,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     let _ = worker.join();
@@ -104,7 +117,9 @@ impl RecycleBin for WindowsRecycleBin {
                     ));
                 }
             }
-        }
+        };
+        let _ = worker.join();
+        result
     }
 }
 
@@ -153,6 +168,9 @@ fn recycle_on_sta(path: &Path, cancel: &CancelToken) -> Result<()> {
             SHCreateItemFromParsingName(PCWSTR(wide_path.as_ptr()), None::<&IBindCtx>)
                 .map_err(|error| map_hresult("解析 Shell 项", error.code()))?;
 
+        // 确认该位置真的可以把内容放进回收站；否则拒绝，而不是让 Shell 退化为永久删除。
+        ensure_recyclable(path)?;
+
         let sink_state = Arc::new(Mutex::new(SinkState::default()));
         let sink: IFileOperationProgressSink = DeleteSink {
             state: Arc::clone(&sink_state),
@@ -183,40 +201,86 @@ fn recycle_on_sta(path: &Path, cancel: &CancelToken) -> Result<()> {
 
         drop(sink);
 
+        // 先按 Shell 的真实结果判定，再考虑取消：已经成功回收的项目一律返回 Ok，
+        // 否则调用方会把“已删除、记录保留”误报为“已取消”。
+        let perform_error = perform_result.err().map(|error| error.code());
+        // `GetAnyOperationsAborted` 只是辅助信息（逐项结果与文件是否还在原位置才是准绳）。
+        let aborted = aborted.map(|value| value.as_bool()).unwrap_or(false);
+        let item_error = post_delete_hr
+            .filter(|hr| hr.is_err())
+            .or(finish_hr.filter(|hr| hr.is_err()));
+        let deleted = !path.exists();
+
+        // 文件已不在原位置且 Shell 没有报告逐项错误 → 已成功回收（或已被用户确认永久删除）。
+        if deleted && item_error.is_none() {
+            return Ok(());
+        }
+
         if cancel.is_cancelled() || sink_cancelled {
             return Err(Error::Cancelled);
         }
-
-        if let Err(error) = perform_result {
-            return Err(map_hresult("执行文件操作", error.code()));
+        if let Some(hr) = perform_error {
+            return Err(map_hresult("执行文件操作", hr));
         }
-
-        let aborted = aborted
-            .map_err(|error| map_hresult("查询操作状态", error.code()))?
-            .as_bool();
-
+        if let Some(hr) = item_error {
+            return Err(map_hresult("删除项目", hr));
+        }
         if aborted {
-            // 顶层只有 aborted 布尔值，优先使用 sink 捕获的逐项 HRESULT。
-            if let Some(hr) = post_delete_hr.filter(|hr| hr.is_err()) {
-                return Err(map_hresult("删除项目", hr));
-            }
-            if let Some(hr) = finish_hr.filter(|hr| hr.is_err()) {
-                return Err(map_hresult("完成操作", hr));
-            }
             return Err(Error::Other(
                 "移入回收站操作被 Shell 中止，但未返回具体错误码".to_string(),
             ));
         }
-
-        if let Some(hr) = post_delete_hr.filter(|hr| hr.is_err()) {
-            return Err(map_hresult("删除项目", hr));
-        }
-        if let Some(hr) = finish_hr.filter(|hr| hr.is_err()) {
-            return Err(map_hresult("完成操作", hr));
-        }
-
-        Ok(())
+        Err(Error::Other(
+            "移入回收站失败：操作已结束，但文件仍留在原位置。".to_string(),
+        ))
     }
+}
+
+/// 取出路径所在卷的根目录（如 `C:\` 或 `\\server\share\`）。
+fn volume_root(path: &Path) -> Result<Vec<u16>> {
+    let wide_path = to_wide_path(path)?;
+    let mut buffer = vec![0u16; 1024];
+    // SAFETY: `wide_path` 以 NUL 结尾；`buffer` 是足够大的可写缓冲区。
+    unsafe { GetVolumePathNameW(PCWSTR(wide_path.as_ptr()), &mut buffer) }.map_err(|error| {
+        Error::Other(format!(
+            "移入回收站失败：无法确定 {} 所在的卷（{}）。",
+            path.display(),
+            format_hresult(error.code())
+        ))
+    })?;
+    let len = buffer
+        .iter()
+        .position(|&ch| ch == 0)
+        .unwrap_or(buffer.len());
+    buffer.truncate(len);
+    buffer.push(0);
+    Ok(buffer)
+}
+
+/// 确认目标位置支持回收站。
+///
+/// 网络盘、没有回收站的卷等会让 `SHQueryRecycleBinW` 失败；这类位置上 Shell 会把删除
+/// 退化为永久删除，因此这里直接拒绝并返回明确错误。回收站已满或内容过大无法回收时，
+/// Shell 无法提前查询上限，由 `FOF_WANTNUKEWARNING` 保证用户会看到“永久删除”警告并可以拒绝。
+/// 无法确定所在卷时不做预检（此时仍有 `FOF_WANTNUKEWARNING` 兜底）。
+fn ensure_recyclable(path: &Path) -> Result<()> {
+    let Ok(root) = volume_root(path) else {
+        return Ok(());
+    };
+    let mut info = SHQUERYRBINFO {
+        cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+        i64Size: 0,
+        i64NumItems: 0,
+    };
+    // SAFETY: `root` 以 NUL 结尾；`info` 的 `cbSize` 已按结构体大小填写。
+    if let Err(error) = unsafe { SHQueryRecycleBinW(PCWSTR(root.as_ptr()), &mut info) } {
+        return Err(Error::Other(format!(
+            "移入回收站失败：该位置不支持回收站（{}，{}）。文件未被删除。",
+            String::from_utf16_lossy(&root[..root.len().saturating_sub(1)]),
+            format_hresult(error.code())
+        )));
+    }
+    Ok(())
 }
 
 /// 进度回调捕获的状态。
@@ -386,7 +450,7 @@ fn to_wide_path(path: &Path) -> Result<Vec<u16>> {
     Ok(wide)
 }
 
-/// 把 HRESULT 映射为带中文原因的 [`Error::Other`]。
+/// 把 HRESULT 映射为带中文原因的错误；路径不存在映射为 [`Error::NotFound`]。
 fn map_hresult(stage: &str, hr: HRESULT) -> Error {
     let code = hr.0 as u32;
     let reason = match code {
@@ -401,10 +465,15 @@ fn map_hresult(stage: &str, hr: HRESULT) -> Error {
         0x8000_4004 => "操作已中止",
         _ => "Shell 报告错误",
     };
-    Error::Other(format!(
+    let message = format!(
         "移入回收站失败：{reason}（{stage}，{}）",
         format_hresult(hr)
-    ))
+    );
+    match code {
+        // 文件在检查与删除之间消失：调用方应把它视为“已不在磁盘上”。
+        0x8007_0002 | 0x8007_0003 | 0x8027_0023 | 0x8027_0024 => Error::NotFound(message),
+        _ => Error::Other(message),
+    }
 }
 
 /// 把 HRESULT 格式化为 `0xXXXXXXXX 符号名 (HRESULT_FROM_WIN32(n)): 系统消息`。

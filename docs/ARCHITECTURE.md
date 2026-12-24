@@ -32,7 +32,7 @@ crates/
 - 所有数据库操作经单一工作线程/通道串行执行，不在 UI 线程执行 SQL 或磁盘 IO。
 - 数据布局与旧版兼容契约见 `docs/DATA_COMPATIBILITY.md`：`.frameshelf/library.json`、`library.db`（WAL、外键开启）。
 - 表包括 `library_info`、`media`、`media_metadata`、`tag_groups`、`tags`、`media_tags`、`media_markers`、`folder_order`；支持幂等补表/补列迁移，`schema_version` 保持为 1。
-- 旧版资源库/设置可尝试读取；读取失败时提示用户并丢弃旧数据（`.frameshelf` 改名 `.frameshelf.discarded`，损坏设置改名 `.bad`），然后按新版格式重建。
+- 旧版资源库/设置可尝试读取；只有**确认损坏**（清单/设置 JSON 无法解析、数据库不是 SQLite 或已损坏）才允许丢弃旧数据：提示用户并在其显式确认后把 `.frameshelf` 改名为 `.frameshelf.discarded-<时间戳>`（绝不覆盖或删除已有备份），损坏的设置改名为 `settings.json.bad-<唯一标识>`，然后按新版格式重建。IO 错误、数据库被占用、格式版本不受支持等一律原样报错，不丢弃数据。
 
 ### 2.3 业务服务
 

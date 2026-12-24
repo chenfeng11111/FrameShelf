@@ -30,6 +30,7 @@ use crate::models::{
     MediaRemovalResult, MoveResult,
 };
 use crate::rules::batch_rename::{self, Source};
+use crate::services::path_guard;
 use crate::traits::{LibraryBackend, RecycleBin};
 
 const MAX_FOLDER_NAME_LENGTH: usize = 100;
@@ -131,9 +132,8 @@ pub fn create_folder(
             .join(parent)
             .join(trimmed_name),
     );
-    let full_text = path_text(&full_path);
 
-    if !library.contains_folder(&full_text) {
+    if !path_guard::is_within_library(library, &full_path) {
         return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
     }
 
@@ -145,7 +145,7 @@ pub fn create_folder(
         .map_err(|error| Error::Other(format!("无法创建文件夹“{trimmed_name}”：{error}")))?;
 
     Ok(library
-        .try_get_relative_path(&full_text)
+        .try_get_relative_path(&path_text(&full_path))
         .unwrap_or_default())
 }
 
@@ -172,11 +172,15 @@ pub fn rename_folder(
     let source_path = normalize_path(&Path::new(library.root_path()).join(current));
     let source_text = path_text(&source_path);
 
+    if !path_guard::is_within_library(library, &source_path) {
+        return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
+    }
+
     let Some(relative) = library.try_get_relative_path(&source_text) else {
         return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
     };
 
-    if relative == "." || !library.contains_folder(&source_text) {
+    if relative == "." {
         return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
     }
 
@@ -194,7 +198,7 @@ pub fn rename_folder(
     let target_path = normalize_path(&parent_path.join(name));
     let target_text = path_text(&target_path);
 
-    if !library.contains_folder(&target_text) {
+    if !path_guard::is_within_library(library, &target_path) {
         return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
     }
 
@@ -265,9 +269,8 @@ pub fn move_media(
 ) -> Result<MoveResult> {
     let target = target.unwrap_or_default().trim();
     let target_directory = normalize_path(&Path::new(library.root_path()).join(target));
-    let target_text = path_text(&target_directory);
 
-    if !library.contains_folder(&target_text) {
+    if !path_guard::is_within_library(library, &target_directory) {
         return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
     }
 
@@ -342,12 +345,11 @@ pub fn rename_media(
     validate_file_name(base_name, extension)?;
 
     let new_file_name = format!("{base_name}{extension}");
-    let source_path = normalize_path(&record.resolve_path(library.root_path()));
-    let source_text = path_text(&source_path);
-
-    if !library.contains_file(&source_text) {
+    let Some(source_path) = path_guard::resolve_library_record_path(library, &record.stored_path)
+    else {
         return Err(Error::Invalid("源文件不在资源库内。".to_string()));
-    }
+    };
+    let source_text = path_text(&source_path);
 
     if !source_path.is_file() {
         return Err(Error::NotFound(format!(
@@ -367,7 +369,7 @@ pub fn rename_media(
     let target_path = normalize_path(&directory.join(&new_file_name));
     let target_text = path_text(&target_path);
 
-    if !library.contains_file(&target_text) {
+    if !path_guard::is_within_library(library, &target_path) {
         return Err(Error::Invalid("目标文件不在资源库内。".to_string()));
     }
 
@@ -434,16 +436,15 @@ pub fn rename_media_batch(
             continue;
         }
 
-        let source_path = normalize_path(&record.resolve_path(library.root_path()));
-        let source_text = path_text(&source_path);
-
-        if !library.contains_file(&source_text) {
+        let Some(source_path) =
+            path_guard::resolve_library_record_path(library, &record.stored_path)
+        else {
             failed += 1;
             errors.push(format!("{}：源文件不在资源库内。", record.file_name));
             completed += 1;
             report_progress(progress, total, completed);
             continue;
-        }
+        };
 
         if !source_path.is_file() {
             failed += 1;
@@ -512,9 +513,8 @@ pub fn rename_media_batch(
         )?;
 
         let target_path = normalize_path(&entry.folder.join(&target.file_name));
-        let target_text = path_text(&target_path);
 
-        if !library.contains_file(&target_text) {
+        if !path_guard::is_within_library(library, &target_path) {
             return Err(Error::Invalid("目标文件不在资源库内。".to_string()));
         }
 
@@ -587,11 +587,15 @@ pub fn delete_folder(
     let full_path = normalize_path(&Path::new(library.root_path()).join(target));
     let full_text = path_text(&full_path);
 
+    if !path_guard::is_within_library(library, &full_path) {
+        return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
+    }
+
     let Some(relative) = library.try_get_relative_path(&full_text) else {
         return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
     };
 
-    if relative == "." || !library.contains_folder(&full_text) {
+    if relative == "." {
         return Err(Error::Invalid("目标文件夹不在资源库内。".to_string()));
     }
 
@@ -631,10 +635,12 @@ pub fn delete_folder(
 ///
 /// 外部引用文件永远不会被触碰，但与已从磁盘上消失的资源库文件一样视为可移除；
 /// 文件存在但无法删除时记为失败并保留其记录（格式为「文件名：原因」）。
+/// 记录路径畸形或经目录联接/符号链接逃逸出资源库时记为失败，绝不在库外操作文件。
 /// 进度回调接收目前已处理的记录数，包括失败的记录。
 ///
 /// 按新接口要求，本函数在检查结束之后调用 `store.remove_media` 删除可移除 id 的记录；
 /// 旧版由 `MainViewModel` 在调用后再删除记录，结果结构保持不变。
+/// 取消或异常中止时，已经删除的文件对应的记录同样会先落库（不会出现“文件已删、记录仍在”）。
 pub fn delete_media_files(
     library: &Library,
     store: &dyn LibraryBackend,
@@ -653,49 +659,65 @@ pub fn delete_media_files(
 
     report_progress(progress, total, 0);
 
-    for record in records {
-        cancel.check()?;
+    let outcome = (|| -> Result<()> {
+        for record in records {
+            cancel.check()?;
 
-        let mut failed = false;
-        let mut cancelled = false;
+            let mut failed = false;
 
-        if record.location_kind == MediaLocationKind::Library {
-            let path = record.resolve_path(library.root_path());
-
-            // 已不在磁盘上的资源库文件是在应用之外被移动或删除的；
-            // 它只剩记录，因此可以和已删除的文件一样被移除。
-            if path.is_file() {
-                match recycle_bin.send_to_recycle_bin(&path, cancel) {
-                    Ok(()) => {}
-                    Err(Error::Cancelled) => cancelled = true,
-                    // 文件在存在性检查与删除之间消失了。
-                    Err(Error::NotFound(_)) => {}
-                    Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        failures.push(format!("{}：{}", record.file_name, error_text(&error)));
+            if record.location_kind == MediaLocationKind::Library {
+                match path_guard::resolve_library_record_path(library, &record.stored_path) {
+                    // 已不在磁盘上的资源库文件是在应用之外被移动或删除的；
+                    // 它只剩记录，因此可以和已删除的文件一样被移除。
+                    Some(path) if path.is_file() => {
+                        match recycle_bin.send_to_recycle_bin(&path, cancel) {
+                            Ok(()) => {}
+                            // 文件在存在性检查与删除之间消失了。
+                            Err(Error::NotFound(_)) => {}
+                            Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
+                            Err(Error::Cancelled) => {
+                                report_progress(progress, total, completed + 1);
+                                return Err(Error::Cancelled);
+                            }
+                            Err(error) => {
+                                failures.push(format!(
+                                    "{}：{}",
+                                    record.file_name,
+                                    error_text(&error)
+                                ));
+                                failed = true;
+                            }
+                        }
+                    }
+                    Some(_) => {}
+                    None => {
+                        failures.push(format!(
+                            "{}：记录路径不在资源库内，已跳过（文件未被删除）。",
+                            record.file_name
+                        ));
                         failed = true;
                     }
                 }
             }
+
+            if !failed {
+                removable_ids.push(record.id);
+            }
+
+            completed += 1;
+            report_progress(progress, total, completed);
         }
 
-        if cancelled {
-            report_progress(progress, total, completed + 1);
-            return Err(Error::Cancelled);
-        }
+        Ok(())
+    })();
 
-        if !failed {
-            removable_ids.push(record.id);
-        }
-
-        completed += 1;
-        report_progress(progress, total, completed);
-    }
-
+    // 无论正常结束、取消还是中止：已经删除的文件对应的记录必须先落库。
     if !removable_ids.is_empty() {
         store.remove_media(&removable_ids)?;
-        delete_covers(library, &removable_ids);
+        delete_thumbnails(library, &removable_ids);
     }
+
+    outcome?;
 
     Ok(MediaRemovalResult {
         removable_ids,
@@ -775,7 +797,13 @@ fn move_one_media(
         return Ok(MediaMoveOutcome::Skipped);
     }
 
-    let source_path = normalize_path(&record.resolve_path(library.root_path()));
+    let Some(source_path) = path_guard::resolve_library_record_path(library, &record.stored_path)
+    else {
+        return Ok(MediaMoveOutcome::Failed(format!(
+            "{}：源文件不在资源库内。",
+            record.file_name
+        )));
+    };
     let mut target_path = normalize_path(&target_directory.join(&record.file_name));
     let source_text = path_text(&source_path);
 
@@ -795,13 +823,16 @@ fn move_one_media(
             target_path = find_free_target_path(&target_path);
         }
 
-        let target_text = path_text(&target_path);
+        if !path_guard::is_within_library(library, &target_path) {
+            return Err(Error::Other("目标文件不在资源库内。".to_string()));
+        }
+
         fs::rename(&source_path, &target_path)?;
 
         let update_result: Result<()> = (|| {
-            let stored_path = library
-                .try_get_relative_path(&target_text)
-                .unwrap_or_default();
+            let Some(stored_path) = library.try_get_relative_path(&path_text(&target_path)) else {
+                return Err(Error::Other("无法计算移动后的文件路径。".to_string()));
+            };
             let folder = parent_relative(&stored_path);
             cancel.check()?;
             store.move_media(record.id, &stored_path, &folder)
@@ -843,6 +874,16 @@ fn rename_file_core(
         .unwrap_or_default();
     let source_text = path_text(source_path);
     let target_text = path_text(target_path);
+
+    // 源与目标都必须确认位于资源库内（含目录联接/符号链接解析后的真实路径）。
+    if !path_guard::is_within_library(library, source_path)
+        || !path_guard::is_within_library(library, target_path)
+    {
+        return Err(Error::Other(format!(
+            "无法重命名“{}”：源文件或目标文件不在资源库内。",
+            record.file_name
+        )));
+    }
 
     // std::fs::rename 在 Windows 上会替换已存在的目标；旧版 File.Move 则拒绝覆盖。
     // 调用方通常已在前面检查过，这里再保护一次，避免在计划与执行之间出现同名文件时被覆盖。
@@ -905,19 +946,11 @@ fn report_progress(
     }
 }
 
-/// 删除文件夹时清理被移除媒体的缩略图；残留的缩略图只是一份未被使用的缓存，失败忽略。
+/// 媒体记录被永久移出资源库时清理其缩略图与自定义封面；失败忽略（缩略图可重新生成）。
 fn delete_thumbnails(library: &Library, media_ids: &[i64]) {
     for id in media_ids {
         let thumbnail_path = library.thumbnail_directory().join(format!("{id}.jpg"));
         let _ = fs::remove_file(thumbnail_path);
-        let cover_path = library.cover_directory().join(format!("{id}.jpg"));
-        let _ = fs::remove_file(cover_path);
-    }
-}
-
-/// 媒体记录被永久移出资源库时清理其自定义封面；失败忽略，避免留下无主封面。
-fn delete_covers(library: &Library, media_ids: &[i64]) {
-    for id in media_ids {
         let cover_path = library.cover_directory().join(format!("{id}.jpg"));
         let _ = fs::remove_file(cover_path);
     }
@@ -978,6 +1011,13 @@ fn validate_folder_name(name: &str) -> Result<()> {
         return Err(Error::Invalid("文件夹名称无效。".to_string()));
     }
 
+    if name.eq_ignore_ascii_case(Library::DATA_DIRECTORY_NAME) {
+        return Err(Error::Invalid(format!(
+            "“{}”是资源库保留的数据目录名称，不能用作文件夹名。",
+            Library::DATA_DIRECTORY_NAME
+        )));
+    }
+
     if name.ends_with('.') {
         return Err(Error::Invalid("文件夹名称不能以句点结尾。".to_string()));
     }
@@ -986,6 +1026,18 @@ fn validate_folder_name(name: &str) -> Result<()> {
         return Err(Error::Invalid(
             "文件夹名称不能包含 \\ / : * ? \" < > | 等字符。".to_string(),
         ));
+    }
+
+    // Windows 保留第一个点之前的名称，因此“CON”和“CON.txt”都无效。
+    let stem = name.split('.').next().unwrap_or(name);
+
+    if RESERVED_FILE_NAMES
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+    {
+        return Err(Error::Invalid(format!(
+            "“{stem}”是 Windows 保留名称，不能用作文件夹名。"
+        )));
     }
 
     Ok(())

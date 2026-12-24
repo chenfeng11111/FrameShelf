@@ -14,8 +14,10 @@
 //! 与旧版一致：
 //!
 //! - 文件不存在时 [`AppSettingsService::load`] 返回默认值；
-//! - 文件无法读取或 JSON 反序列化失败时，把原文件改名为 `<文件名>.bad`（覆盖已有 `.bad`）
-//!   并返回默认值；
+//! - JSON 反序列化失败（确认损坏）时，把原文件改名为 `<文件名>.bad-<唯一标识>`（绝不覆盖
+//!   已有备份）并返回默认值；
+//! - 读取失败（权限、共享冲突等 IO 错误）时文件保持原样；[`AppSettingsService::load_checked`]
+//!   会把这种情况单独报告为 [`SettingsLoad::Unreadable`]，调用方据此避免覆盖原文件；
 //! - 旧版像素字段 `leftColumnWidth` / `rightColumnWidth` 在加载时按
 //!   `max(1, windowWidth - 2 × 5)` 换算为比例并清空，之后不再写回；
 //! - [`AppSettingsService::save`] 先写同目录下的 `.<文件名>.<唯一标识>.tmp`，再原子改名覆盖目标，
@@ -119,31 +121,68 @@ impl AppSettingsService {
     /// 从磁盘加载设置并执行边界清洗。
     ///
     /// 永不失败：文件不存在（或不是普通文件）时返回 [`AppSettings::default`]；
-    /// 读取失败、JSON 损坏或字段类型非法时，把原文件改名为 `<文件名>.bad`（覆盖已有
-    /// `.bad`，改名失败也忽略）并返回默认值。未知 JSON 字段被忽略，缺失字段使用默认值。
+    /// 读取失败、JSON 损坏或字段类型非法时，把原文件改名为 `<文件名>.bad-<唯一标识>`
+    /// （绝不覆盖已有备份）并返回默认值。未知 JSON 字段被忽略，缺失字段使用默认值。
+    /// 读取失败（IO 错误）时文件保持原样，详见 [`load_checked`](Self::load_checked)。
     pub fn load(&self) -> AppSettings {
-        self.load_with_notice().0
+        match self.load_checked() {
+            SettingsLoad::Loaded(settings)
+            | SettingsLoad::Discarded {
+                defaults: settings, ..
+            }
+            | SettingsLoad::Unreadable {
+                defaults: settings, ..
+            } => settings,
+        }
     }
 
-    /// 与 [`load`](Self::load) 相同，但在读取失败并丢弃损坏/不兼容的旧设置时返回提示文本。
+    /// 与 [`load`](Self::load) 相同，但在读取失败时返回提示文本。
     pub fn load_with_notice(&self) -> (AppSettings, Option<String>) {
+        match self.load_checked() {
+            SettingsLoad::Loaded(settings) => (settings, None),
+            SettingsLoad::Discarded { defaults, notice } => (defaults, Some(notice)),
+            SettingsLoad::Unreadable { defaults, error } => (
+                defaults,
+                Some(format!(
+                    "设置文件暂时无法读取（{error}），本次使用默认设置，原文件未被修改。"
+                )),
+            ),
+        }
+    }
+
+    /// 读取设置并区分“确认损坏”与“暂时无法读取”。
+    ///
+    /// - [`SettingsLoad::Loaded`]：正常读取，或文件不存在（使用默认值）；
+    /// - [`SettingsLoad::Discarded`]：JSON 无法解析，文件已改名为唯一的 `.bad-<标识>` 备份；
+    /// - [`SettingsLoad::Unreadable`]：权限、共享冲突等 IO 错误。文件保持原样，
+    ///   调用方应避免在本次会话中覆盖它（例如不注入设置存储）。
+    pub fn load_checked(&self) -> SettingsLoad {
         match self.read_settings() {
-            Ok(settings) => (settings, None),
-            Err(error) => {
-                self.move_to_bad_file();
-                (
-                    AppSettings::default(),
-                    Some(format!(
-                        "旧版设置读取失败（{error}），已丢弃旧设置并使用新版默认设置。"
-                    )),
-                )
+            Ok(settings) => SettingsLoad::Loaded(settings),
+            Err(error) if matches!(error, Error::Json(_)) => {
+                let backup = self.move_to_bad_file();
+                let notice = match backup {
+                    Some(path) => format!(
+                        "旧版设置读取失败（{error}），已把原文件改名为 {} 并使用新版默认设置。",
+                        path.display()
+                    ),
+                    None => format!("旧版设置读取失败（{error}），已使用新版默认设置。"),
+                };
+                SettingsLoad::Discarded {
+                    defaults: AppSettings::default(),
+                    notice,
+                }
             }
+            Err(error) => SettingsLoad::Unreadable {
+                defaults: AppSettings::default(),
+                error: error.to_string(),
+            },
         }
     }
 
     /// 将设置以 camelCase、2 空格缩进的 JSON 原子写入磁盘。
     ///
-    /// 会创建缺失的父目录；先写入同目录临时文件 `.<文件名>.<标识>.tmp`，再替换目标文件。
+    /// 会创建缺失的父目录；先写入同目录临时文件 `.<文件名>.<标识>.tmp` 并落盘，再替换目标文件。
     /// 任一步骤失败（包括无法写入或改名）都会尽量删除临时文件并返回错误。
     /// 与旧版一致，本方法不会在写入前清洗传入的设置。
     pub fn save(&self, settings: &AppSettings) -> Result<()> {
@@ -163,7 +202,9 @@ impl AppSettingsService {
         let json = serde_json::to_string_pretty(settings)?;
         let (temp_path, mut file) = create_temp_file(directory, file_name)?;
 
-        let write_result = file.write_all(json.as_bytes());
+        let write_result = file
+            .write_all(json.as_bytes())
+            .and_then(|()| file.sync_all());
         drop(file);
 
         let result = match write_result {
@@ -182,22 +223,56 @@ impl AppSettingsService {
             return Ok(AppSettings::default());
         }
 
+        // 读取失败原样返回 IO 错误（只有解析失败才说明文件内容损坏）。
         let json = std::fs::read_to_string(&self.settings_path)?;
         let mut settings = parse_settings(&json)?;
         sanitize(&mut settings);
         Ok(settings)
     }
 
-    /// 把损坏的设置文件改名为 `<settings.json>.bad`，覆盖已有文件；失败时忽略。
-    fn move_to_bad_file(&self) {
+    /// 把损坏的设置文件改名为 `<settings.json>.bad-<唯一标识>`，返回备份路径。
+    ///
+    /// 名称唯一：绝不覆盖或删除已有的 `.bad` 备份。失败时返回 `None`，原文件保持原样。
+    fn move_to_bad_file(&self) -> Option<PathBuf> {
         if !self.settings_path.is_file() {
-            return;
+            return None;
         }
 
-        let mut bad_path = self.settings_path.as_os_str().to_os_string();
-        bad_path.push(".bad");
-        let _ = std::fs::rename(&self.settings_path, PathBuf::from(bad_path));
+        let file_name = self
+            .settings_path
+            .file_name()?
+            .to_string_lossy()
+            .into_owned();
+        for _ in 0..16 {
+            let mut bad_name = OsString::from(format!("{file_name}.bad-"));
+            bad_name.push(temp_file_token());
+            let bad_path = self.settings_path.with_file_name(bad_name);
+            if bad_path.exists() {
+                continue;
+            }
+            return std::fs::rename(&self.settings_path, &bad_path)
+                .ok()
+                .map(|()| bad_path);
+        }
+        None
     }
+}
+
+/// [`AppSettingsService::load_checked`] 的结果分类。
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettingsLoad {
+    /// 正常读取（或文件不存在，使用默认值）。
+    Loaded(AppSettings),
+    /// 内容确认损坏（JSON 无法解析）：原文件已改名为唯一的 `.bad-<标识>` 备份，使用默认值。
+    Discarded {
+        defaults: AppSettings,
+        notice: String,
+    },
+    /// 暂时无法读取（权限、共享冲突等 IO 错误）：文件保持原样，使用默认值。
+    Unreadable {
+        defaults: AppSettings,
+        error: String,
+    },
 }
 
 /// 解析设置 JSON。
@@ -582,6 +657,25 @@ mod tests {
         PathBuf::from(bad_path)
     }
 
+    /// 同目录下所有 `<文件名>.bad*` 备份（按名称排序）。
+    fn bad_files_for(path: &Path) -> Vec<PathBuf> {
+        let file_name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let prefix = format!("{file_name}.bad");
+        let mut found: Vec<PathBuf> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|candidate| {
+                candidate
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(&prefix))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
     fn directory_entries(directory: &Path) -> Vec<OsString> {
         let mut names: Vec<OsString> = std::fs::read_dir(directory)
             .unwrap()
@@ -764,9 +858,10 @@ mod tests {
         assert_eq!(loaded.window_width, 1320.0);
         assert!(loaded.recent_libraries.is_empty());
         assert!(!path.exists());
-        assert!(bad_path_for(&path).exists());
+        let backups = bad_files_for(&path);
+        assert_eq!(backups.len(), 1, "{backups:?}");
         assert_eq!(
-            std::fs::read_to_string(bad_path_for(&path)).unwrap(),
+            std::fs::read_to_string(&backups[0]).unwrap(),
             "{ definitely not json"
         );
     }
@@ -781,12 +876,9 @@ mod tests {
 
         assert_eq!(loaded, AppSettings::default());
         let notice = notice.expect("应返回读取失败提示");
-        assert!(
-            notice.contains("已丢弃旧设置并使用新版默认设置"),
-            "notice={notice}"
-        );
+        assert!(notice.contains("使用新版默认设置"), "notice={notice}");
         assert!(!path.exists());
-        assert!(bad_path_for(&path).exists());
+        assert_eq!(bad_files_for(&path).len(), 1);
 
         let clean_path = workspace.path().join("clean.json");
         let (_, notice) = service_at(&clean_path).load_with_notice();
@@ -794,7 +886,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_file_rename_overwrites_existing_bad_file() {
+    fn corrupt_file_rename_keeps_existing_bad_file() {
         let workspace = tempdir().unwrap();
         let path = workspace.path().join("settings.json");
         let bad_path = bad_path_for(&path);
@@ -805,11 +897,67 @@ mod tests {
 
         assert_eq!(loaded, AppSettings::default());
         assert!(!path.exists());
-        assert!(bad_path.exists());
+        // 旧备份原样保留，新备份使用唯一名称。
         assert_eq!(
             std::fs::read_to_string(&bad_path).unwrap(),
-            "{ still not json"
+            "older corrupted settings"
         );
+        let backups = bad_files_for(&path);
+        assert_eq!(backups.len(), 2, "{backups:?}");
+        assert!(
+            backups
+                .iter()
+                .any(|backup| std::fs::read_to_string(backup).unwrap() == "{ still not json")
+        );
+    }
+
+    #[test]
+    fn unreadable_file_is_not_renamed_and_is_reported_separately() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let workspace = tempdir().unwrap();
+        let path = workspace.path().join("settings.json");
+        write_file(&path, r#"{ "windowWidth": 1500 }"#);
+
+        // 独占打开模拟另一个进程占用文件（备份工具、杀软、同步盘）。
+        let _lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+
+        let load = service_at(&path).load_checked();
+
+        assert!(
+            matches!(load, SettingsLoad::Unreadable { .. }),
+            "unexpected load result: {load:?}"
+        );
+        assert!(path.exists(), "暂时无法读取的文件必须保持原样");
+        assert!(bad_files_for(&path).is_empty());
+        drop(_lock);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{ "windowWidth": 1500 }"#
+        );
+    }
+
+    #[test]
+    fn load_checked_classifies_missing_and_corrupt_files() {
+        let workspace = tempdir().unwrap();
+        let missing = workspace.path().join("missing.json");
+        assert_eq!(
+            service_at(&missing).load_checked(),
+            SettingsLoad::Loaded(AppSettings::default())
+        );
+
+        let corrupt = workspace.path().join("settings.json");
+        write_file(&corrupt, "[]");
+        assert!(matches!(
+            service_at(&corrupt).load_checked(),
+            SettingsLoad::Discarded { .. }
+        ));
+        assert_eq!(bad_files_for(&corrupt).len(), 1);
     }
 
     #[test]
@@ -832,7 +980,7 @@ mod tests {
 
             assert_eq!(loaded, AppSettings::default(), "{contents}");
             assert!(!path.exists(), "{contents}");
-            assert!(bad_path_for(&path).exists(), "{contents}");
+            assert_eq!(bad_files_for(&path).len(), 1, "{contents}");
         }
     }
 

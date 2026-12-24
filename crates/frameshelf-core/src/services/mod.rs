@@ -11,6 +11,7 @@ pub mod metadata;
 pub mod metadata_indexer;
 pub mod null;
 pub mod organizer;
+pub mod path_guard;
 pub mod playback;
 pub mod scanner;
 pub mod settings;

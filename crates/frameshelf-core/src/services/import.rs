@@ -11,13 +11,15 @@
 //!   （由存储层按 `(location_kind, stored_path)` 去重并计入 `skipped_count`）。
 //! - 复制、移动导入文件夹时在目标文件夹下重建“源文件夹名 + 相对子路径”；已经在资源库内
 //!   的源文件直接登记为库内文件，不复制也不移动。
-//! - 目标位置已有同名文件时：若大小与修改时间（截断到秒）都相同，则不传输并直接登记
-//!   目标文件（移动模式下原文件保留在原处并记录一条说明）；否则按 `名称 (1).扩展名`
-//!   的顺序寻找空闲文件名，绝不覆盖已有文件。
+//! - 目标位置已有同名文件时：只有大小、完整精度的修改时间与文件内容都相同才视为相同文件，
+//!   此时不传输并直接登记目标文件（移动模式下原文件保留在原处并记录一条说明）；否则按
+//!   `名称 (1).扩展名` 的顺序寻找空闲文件名，绝不覆盖已有文件。
 //! - 剪切移动完成后清理因此变空的源文件夹（先删最深层级，仍含其他文件或位于资源库内
 //!   的文件夹保持不动）。
 //! - 进度对每个候选文件报告一次；取消时已处理的批次会先写入存储层，已导入的项保留在
 //!   资源库中，随后返回 [`Error::Cancelled`]。
+//! - 写库失败或传输后无法登记时，已传输的文件会被恢复原状（移动模式移回原处、复制模式
+//!   删除副本）并记为单文件失败，整个导入不会中止，也绝不会留下未登记的文件。
 //! - 入库使用存储层的批量写入（每批 100 条）。
 //!
 //! 模型补充约定：[`MediaItem::last_write_time`] 在 Rust 模型中是文本字段，本模块按
@@ -39,6 +41,7 @@ use crate::models::{
     MediaLocationKind, MediaRecord,
 };
 use crate::rules::media_formats;
+use crate::services::path_guard;
 use crate::traits::LibraryBackend;
 
 use super::library::{format_utc_now, format_utc_time};
@@ -130,7 +133,7 @@ pub fn import(
         .map(|plan| plan.item.size_bytes)
         .sum();
     let total_files = plans.len() as i32;
-    let mut batch: Vec<MediaRecord> = Vec::with_capacity(BATCH_SIZE);
+    let mut batch: Vec<PendingRecord> = Vec::with_capacity(BATCH_SIZE);
     let mut errors: Vec<String> = Vec::new();
     let mut processed_files: i32 = 0;
     let mut copied_bytes: i64 = 0;
@@ -138,61 +141,89 @@ pub fn import(
     let mut skipped_count: i32 = 0;
     let mut failed_count: i32 = 0;
 
-    for plan in plans {
-        let file_name = plan.item.file_name.clone();
-
-        let step = process_plan(
-            store,
-            request,
-            &plan,
-            &file_name,
-            &mut batch,
-            &mut errors,
-            &mut copied_bytes,
-            &mut imported_count,
-            &mut skipped_count,
-            cancel,
-        );
-
-        match step {
-            Ok(()) => {}
-            Err(Error::Cancelled) => {
-                // 旧版在取消分支用不携带取消令牌的 FlushAsync 落盘当前批次，再重新抛出取消。
-                flush(store, &mut batch)?;
-                return Err(Error::Cancelled);
-            }
-            Err(Error::Io(io_error)) => {
-                processed_files += 1;
-                failed_count += 1;
-                errors.push(format!("{file_name}：{io_error}"));
-            }
-            Err(other) => return Err(other),
-        }
-
-        processed_files += 1;
-
+    let report = |processed_files: i32, copied_bytes: i64, file_name: &str| {
         if let Some(report) = progress {
             report(ImportProgress {
                 processed_files,
                 total_files,
                 copied_bytes,
                 total_bytes,
-                current_file: Some(file_name),
+                current_file: Some(file_name.to_string()),
             });
         }
+    };
+
+    for plan in plans {
+        let file_name = plan.item.file_name.clone();
+
+        let step = process_plan(
+            request,
+            &plan,
+            &file_name,
+            &mut errors,
+            &mut copied_bytes,
+            cancel,
+        );
+
+        let pending = match step {
+            Ok(pending) => pending,
+            Err(Error::Cancelled) => {
+                // 取消前先把已完成项落库；落库失败时这些文件会被恢复原状。
+                flush_batch(
+                    store,
+                    &mut batch,
+                    &mut errors,
+                    &mut imported_count,
+                    &mut skipped_count,
+                    &mut failed_count,
+                )?;
+                return Err(Error::Cancelled);
+            }
+            Err(Error::Io(io_error)) => {
+                processed_files += 1;
+                failed_count += 1;
+                errors.push(format!("{file_name}：{io_error}"));
+                report(processed_files, copied_bytes, &file_name);
+                continue;
+            }
+            Err(other) => {
+                flush_batch(
+                    store,
+                    &mut batch,
+                    &mut errors,
+                    &mut imported_count,
+                    &mut skipped_count,
+                    &mut failed_count,
+                )?;
+                return Err(other);
+            }
+        };
+
+        batch.push(pending);
+
+        if batch.len() >= BATCH_SIZE {
+            flush_batch(
+                store,
+                &mut batch,
+                &mut errors,
+                &mut imported_count,
+                &mut skipped_count,
+                &mut failed_count,
+            )?;
+        }
+
+        processed_files += 1;
+        report(processed_files, copied_bytes, &file_name);
     }
 
-    let (inserted, skipped) = match flush(store, &mut batch) {
-        Ok(counts) => counts,
-        Err(Error::Cancelled) => {
-            // 旧版在最终批次写入被取消时用不携带取消令牌的写入再试一次，然后重新抛出取消。
-            flush(store, &mut batch)?;
-            return Err(Error::Cancelled);
-        }
-        Err(other) => return Err(other),
-    };
-    imported_count += inserted;
-    skipped_count += skipped;
+    flush_batch(
+        store,
+        &mut batch,
+        &mut errors,
+        &mut imported_count,
+        &mut skipped_count,
+        &mut failed_count,
+    )?;
 
     if request.mode == ImportMode::Move {
         // 被剪切进资源库的文件夹一旦变空，就会从其原位置消失。
@@ -208,28 +239,32 @@ pub fn import(
 }
 
 /// 处理单个导入计划；IO 错误由调用方按旧版规则记为单文件失败。
-#[allow(clippy::too_many_arguments)]
+///
+/// 传输成功后读取目标元数据失败时，会先把文件恢复原状（移动模式移回原处、复制模式删除
+/// 副本），绝不留下“文件已进库、却没有记录”的状态。
 fn process_plan(
-    store: &dyn LibraryBackend,
     request: &ImportRequest,
     plan: &ImportPlan,
     file_name: &str,
-    batch: &mut Vec<MediaRecord>,
     errors: &mut Vec<String>,
     copied_bytes: &mut i64,
-    imported_count: &mut i32,
-    skipped_count: &mut i32,
     cancel: &CancelToken,
-) -> Result<()> {
+) -> Result<PendingRecord> {
     cancel.check()?;
 
+    let mut transfer: Option<Transfer> = None;
+
     if plan.needs_transfer {
+        let source_path = Path::new(&plan.item.file_path);
+        let target_path = Path::new(&plan.full_path);
+
         if request.mode == ImportMode::Move {
-            move_file(
-                Path::new(&plan.item.file_path),
-                Path::new(&plan.full_path),
-                cancel,
-            )?;
+            move_file(source_path, target_path, cancel)?;
+            transfer = Some(Transfer {
+                source: source_path.to_path_buf(),
+                target: target_path.to_path_buf(),
+                moved: true,
+            });
         } else {
             let timestamp = parse_timestamp(&plan.item.last_write_time).ok_or_else(|| {
                 Error::Io(io::Error::new(
@@ -238,12 +273,12 @@ fn process_plan(
                 ))
             })?;
 
-            copy_file(
-                Path::new(&plan.item.file_path),
-                Path::new(&plan.full_path),
-                timestamp,
-                cancel,
-            )?;
+            copy_file(source_path, target_path, timestamp, cancel)?;
+            transfer = Some(Transfer {
+                source: source_path.to_path_buf(),
+                target: target_path.to_path_buf(),
+                moved: false,
+            });
         }
 
         *copied_bytes += plan.item.size_bytes;
@@ -253,52 +288,133 @@ fn process_plan(
         ));
     }
 
-    let target_metadata = fs::metadata(&plan.full_path)?;
-    let size_bytes = i64::try_from(target_metadata.len()).map_err(|_| {
-        Error::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "文件大小超出范围。",
-        ))
-    })?;
-    let last_write_time = format_utc_time(target_metadata.modified()?);
+    let target_metadata = match fs::metadata(&plan.full_path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            return Err(abort_after_transfer(transfer, file_name, error, errors));
+        }
+    };
+    let size_bytes = match i64::try_from(target_metadata.len()) {
+        Ok(size_bytes) => size_bytes,
+        Err(_) => {
+            return Err(abort_after_transfer(
+                transfer,
+                file_name,
+                io::Error::new(io::ErrorKind::InvalidData, "文件大小超出范围。"),
+                errors,
+            ));
+        }
+    };
+    let last_write_time = match target_metadata.modified() {
+        Ok(modified) => format_utc_time(modified),
+        Err(error) => {
+            return Err(abort_after_transfer(transfer, file_name, error, errors));
+        }
+    };
 
-    batch.push(MediaRecord {
-        id: 0,
-        location_kind: plan.location_kind,
-        stored_path: plan.stored_path.clone(),
-        folder: folder_of(&plan.stored_path),
-        file_name: Path::new(&plan.stored_path)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        kind: plan.item.kind,
-        size_bytes,
-        last_write_time,
-        imported_at: format_utc_now(),
-        rating: 0,
-    });
+    Ok(PendingRecord {
+        record: MediaRecord {
+            id: 0,
+            location_kind: plan.location_kind,
+            stored_path: plan.stored_path.clone(),
+            folder: folder_of(&plan.stored_path),
+            file_name: Path::new(&plan.stored_path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            kind: plan.item.kind,
+            size_bytes,
+            last_write_time,
+            imported_at: format_utc_now(),
+            rating: 0,
+        },
+        transfer,
+    })
+}
 
-    if batch.len() >= BATCH_SIZE {
-        let (inserted, skipped) = flush(store, batch)?;
-        *imported_count += inserted;
-        *skipped_count += skipped;
+/// 传输成功后无法登记时：把文件恢复原状，并返回原始 IO 错误。
+fn abort_after_transfer(
+    transfer: Option<Transfer>,
+    file_name: &str,
+    error: io::Error,
+    errors: &mut Vec<String>,
+) -> Error {
+    if let Some(transfer) = &transfer
+        && let Err(rollback_error) = rollback_transfer(transfer)
+    {
+        errors.push(format!(
+            "{file_name}：文件保留在 {}，请手动处理（{rollback_error}）。",
+            transfer.target.display()
+        ));
+    }
+    Error::Io(error)
+}
+
+/// 撤销一次已完成的传输：移动模式把文件移回原处（绝不覆盖原位置已有文件），
+/// 复制模式删除库内的副本（源文件完好）。
+fn rollback_transfer(transfer: &Transfer) -> io::Result<()> {
+    if transfer.moved {
+        if fs::symlink_metadata(&transfer.source).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "原位置已存在同名文件",
+            ));
+        }
+        if let Some(parent) = transfer.source.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(&transfer.target, &transfer.source)
+    } else {
+        fs::remove_file(&transfer.target)
+    }
+}
+
+/// 把当前批次写入存储层并清空。
+///
+/// 写库失败时逐条补偿：已传输的文件被恢复原状（移回原处 / 删除副本）并记为失败，
+/// 整个导入不会中止，也**绝不会留下未登记的文件**。
+fn flush_batch(
+    store: &dyn LibraryBackend,
+    batch: &mut Vec<PendingRecord>,
+    errors: &mut Vec<String>,
+    imported_count: &mut i32,
+    skipped_count: &mut i32,
+    failed_count: &mut i32,
+) -> Result<()> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+
+    let records: Vec<MediaRecord> = batch.iter().map(|pending| pending.record.clone()).collect();
+
+    match store.add_media(&records) {
+        Ok(inserted) => {
+            *imported_count += inserted.len() as i32;
+            *skipped_count += records.len().saturating_sub(inserted.len()) as i32;
+            batch.clear();
+        }
+        Err(error) => {
+            let reason = error.to_string();
+            for pending in batch.drain(..) {
+                let mut message =
+                    format!("{}：写入资源库失败（{reason}）", pending.record.file_name);
+                match &pending.transfer {
+                    Some(transfer) => match rollback_transfer(transfer) {
+                        Ok(()) => message.push_str("，文件已恢复原状。"),
+                        Err(rollback_error) => message.push_str(&format!(
+                            "；文件保留在 {}，请手动处理（{rollback_error}）。",
+                            transfer.target.display()
+                        )),
+                    },
+                    None => message.push('。'),
+                }
+                errors.push(message);
+                *failed_count += 1;
+            }
+        }
     }
 
     Ok(())
-}
-
-/// 把当前批次写入存储层并清空；返回（实际插入数, 被跳过数）。
-fn flush(store: &dyn LibraryBackend, batch: &mut Vec<MediaRecord>) -> Result<(i32, i32)> {
-    if batch.is_empty() {
-        return Ok((0, 0));
-    }
-
-    let inserted = store.add_media(batch)?;
-    let skipped = batch.len().saturating_sub(inserted.len()) as i32;
-    let inserted_count = inserted.len() as i32;
-    batch.clear();
-
-    Ok((inserted_count, skipped))
 }
 
 /// 枚举候选并保留每个候选的来源根目录（文件夹来源用于重建目录结构）。
@@ -388,7 +504,7 @@ fn build_plans(
     candidates: &[Candidate],
     cancel: &CancelToken,
 ) -> Result<Vec<ImportPlan>> {
-    let target_folder = normalize_target_folder(request.target_folder.as_deref());
+    let target_folder = normalize_target_folder(request.target_folder.as_deref())?;
     let mut claimed_targets: HashSet<String> = HashSet::new();
     let mut plans: Vec<ImportPlan> = Vec::with_capacity(candidates.len());
 
@@ -397,10 +513,14 @@ fn build_plans(
 
         let item = &candidate.item;
 
-        if library.contains_file(&item.file_path) {
+        // 已经在资源库内（且真实路径也在库内）的源文件直接登记为库内文件，不复制也不移动。
+        if path_guard::is_within_library(library, Path::new(&item.file_path)) {
             let Some(relative_path) = library.try_get_relative_path(&item.file_path) else {
                 continue;
             };
+            if !path_guard::is_safe_stored_path(&relative_path) {
+                continue;
+            }
 
             let full_path = join_root(library.root_path(), &relative_path);
             claimed_targets.insert(path_key(&full_path));
@@ -454,6 +574,13 @@ fn build_plans(
                 "目标路径不在资源库内：{target_path}"
             )));
         };
+        if !path_guard::is_safe_stored_path(&stored_path)
+            || !path_guard::is_within_library(library, Path::new(&target_path))
+        {
+            return Err(Error::Invalid(format!(
+                "目标路径不在资源库内：{target_path}"
+            )));
+        }
 
         plans.push(ImportPlan {
             item: item.clone(),
@@ -501,14 +628,14 @@ fn build_target_relative_path(candidate: &Candidate, target_folder: &str) -> Str
 }
 
 /// 规范化目标文件夹：空白视为资源库根目录；过滤空段、`.` 与 `..`（对应旧版
-/// `NormalizeTargetFolder`）。
-fn normalize_target_folder(target_folder: Option<&str>) -> String {
+/// `NormalizeTargetFolder`）；任何一段名为 `.frameshelf`（不区分大小写）时拒绝。
+fn normalize_target_folder(target_folder: Option<&str>) -> Result<String> {
     let Some(target_folder) = target_folder else {
-        return String::new();
+        return Ok(String::new());
     };
 
     if target_folder.trim().is_empty() {
-        return String::new();
+        return Ok(String::new());
     }
 
     let segments: Vec<&str> = target_folder
@@ -516,8 +643,17 @@ fn normalize_target_folder(target_folder: Option<&str>) -> String {
         .filter(|segment| !segment.is_empty() && *segment != "." && *segment != "..")
         .collect();
 
+    if segments
+        .iter()
+        .any(|segment| segment.eq_ignore_ascii_case(Library::DATA_DIRECTORY_NAME))
+    {
+        return Err(Error::Invalid(
+            "目标文件夹不能是资源库的数据目录。".to_string(),
+        ));
+    }
+
     if segments.is_empty() {
-        return String::new();
+        return Ok(String::new());
     }
 
     let mut path = PathBuf::new();
@@ -525,10 +661,13 @@ fn normalize_target_folder(target_folder: Option<&str>) -> String {
         path.push(segment);
     }
 
-    path.to_string_lossy().into_owned()
+    Ok(path.to_string_lossy().into_owned())
 }
 
-/// 判断目标文件与源文件是否相同（大小相同且修改时间截断到秒后相同）。
+/// 判断目标文件与源文件是否相同。
+///
+/// 只有大小、完整精度的修改时间和文件内容都一致才视为相同文件（从而跳过传输）；
+/// 任何一项无法确认时都按重名冲突处理，绝不把不同的内容当成同一个文件。
 fn is_same_file(target: &Path, source: &MediaItem) -> bool {
     let Ok(metadata) = fs::metadata(target) else {
         return false;
@@ -540,8 +679,46 @@ fn is_same_file(target: &Path, source: &MediaItem) -> bool {
         return false;
     };
 
-    i64::try_from(metadata.len()).is_ok_and(|len| len == source.size_bytes)
-        && epoch_second_floor(target_modified) == epoch_second_floor(source_modified)
+    if i64::try_from(metadata.len()) != Ok(source.size_bytes) {
+        return false;
+    }
+    if target_modified != source_modified {
+        return false;
+    }
+
+    files_have_same_content(target, Path::new(&source.file_path)).unwrap_or(false)
+}
+
+/// 逐字节比较两个文件的内容。
+fn files_have_same_content(left: &Path, right: &Path) -> io::Result<bool> {
+    let mut left_file = File::open(left)?;
+    let mut right_file = File::open(right)?;
+    let mut left_buffer = vec![0u8; COPY_BUFFER_SIZE];
+    let mut right_buffer = vec![0u8; COPY_BUFFER_SIZE];
+
+    loop {
+        let left_read = read_full(&mut left_file, &mut left_buffer)?;
+        let right_read = read_full(&mut right_file, &mut right_buffer)?;
+        if left_read != right_read || left_buffer[..left_read] != right_buffer[..right_read] {
+            return Ok(false);
+        }
+        if left_read == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+/// 读满缓冲区或到达文件末尾。
+fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let read = file.read(&mut buffer[filled..])?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    Ok(filled)
 }
 
 /// 在目标目录中寻找空闲文件名：`名称 (1).扩展名`、`名称 (2).扩展名`……
@@ -607,6 +784,8 @@ fn copy_file(
         }
 
         target.set_times(FileTimes::new().set_modified(last_write_time))?;
+        // 落盘后再报告成功：断电后不会出现“记录已在、文件内容只有一半”的状态。
+        target.sync_all()?;
         Ok(())
     })();
 
@@ -749,6 +928,7 @@ fn try_delete(path: &Path) {
 }
 
 /// 把时刻向下截断到整秒后，返回自 Unix 纪元起的秒数。
+#[cfg(test)]
 fn epoch_second_floor(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(duration) => i64::try_from(duration.as_secs()).unwrap_or(i64::MAX),
@@ -951,13 +1131,33 @@ struct ImportPlan {
     source_left_in_place: bool,
 }
 
+/// 一次已完成的文件传输；写库失败或无法登记时用于把文件恢复原状。
+#[derive(Debug, Clone)]
+struct Transfer {
+    source: PathBuf,
+    target: PathBuf,
+    /// `true` 表示移动（源文件已离开原位置），`false` 表示复制（目标只是副本）。
+    moved: bool,
+}
+
+/// 等待写入存储层的一条记录，附带可回滚的传输信息。
+#[derive(Debug, Clone)]
+struct PendingRecord {
+    record: MediaRecord,
+    transfer: Option<Transfer>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::MediaQuery;
+    use crate::models::{
+        FolderEntry, FolderOrderState, MediaMarker, MediaMetadata, MediaQuery, Tag, TagGroup,
+        VideoDurationEntry,
+    };
     use crate::services::library::{create, open_store};
     use crate::store::SqliteLibraryStore;
     use std::cell::RefCell;
+    use std::collections::HashMap;
     use std::sync::Arc;
     use tempfile::TempDir;
 
@@ -2134,5 +2334,245 @@ mod tests {
 
         assert!(parse_timestamp("not-a-timestamp").is_none());
         assert!(parse_timestamp("2024-02-30T00:00:00Z").is_none());
+    }
+
+    #[test]
+    fn same_size_and_time_but_different_content_is_not_treated_as_identical() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_test_store(&library);
+
+        let timestamp = utc_time(2024, 3, 4, 5, 6, 7);
+        let source = create_file(&workspace, r"来源\a.jpg", b"AAAA", Some(timestamp));
+        let existing = create_file(&workspace, r"Library\a.jpg", b"BBBB", Some(timestamp));
+
+        let result = import(
+            &library,
+            store.as_ref(),
+            &ImportRequest {
+                source_paths: vec![path_text(&source)],
+                mode: ImportMode::Copy,
+                target_folder: None,
+                recursive: true,
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        // 大小与修改时间相同但内容不同：必须按重名冲突处理，不能跳过传输。
+        assert_eq!(result.imported_count, 1);
+        let record = single_record(store.as_ref());
+        assert_eq!(record.stored_path, "a (1).jpg");
+        assert_eq!(
+            read_string(&Path::new(library.root_path()).join("a (1).jpg")),
+            "AAAA"
+        );
+        assert_eq!(read_string(&existing), "BBBB");
+    }
+
+    #[test]
+    fn same_content_with_different_sub_second_time_is_not_treated_as_identical() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_test_store(&library);
+
+        let timestamp = utc_time(2024, 3, 4, 5, 6, 7);
+        let source = create_file(
+            &workspace,
+            r"来源\a.jpg",
+            b"same-content",
+            Some(timestamp + Duration::from_millis(300)),
+        );
+        let existing = create_file(
+            &workspace,
+            r"Library\a.jpg",
+            b"same-content",
+            Some(timestamp),
+        );
+
+        let result = import(
+            &library,
+            store.as_ref(),
+            &ImportRequest {
+                source_paths: vec![path_text(&source)],
+                mode: ImportMode::Copy,
+                target_folder: None,
+                recursive: true,
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        // 同一秒内但时间戳不同：不能只凭“截断到秒”认定为相同文件。
+        assert_eq!(result.imported_count, 1);
+        let record = single_record(store.as_ref());
+        assert_eq!(record.stored_path, "a (1).jpg");
+        assert_eq!(read_string(&existing), "same-content");
+    }
+
+    /// `add_media` 始终失败的后端，用于验证写库失败时的补偿。
+    struct FailingAddStore {
+        inner: Arc<SqliteLibraryStore>,
+    }
+
+    macro_rules! delegate_backend {
+        ($($method:ident($($arg:ident: $arg_ty:ty),*) -> $ret:ty;)*) => {
+            $(
+                fn $method(&self, $($arg: $arg_ty),*) -> $ret {
+                    self.inner.$method($($arg),*)
+                }
+            )*
+        };
+    }
+
+    impl LibraryBackend for FailingAddStore {
+        fn library(&self) -> &Library {
+            self.inner.library()
+        }
+
+        fn add_media(&self, _records: &[MediaRecord]) -> Result<Vec<MediaRecord>> {
+            Err(Error::Other("磁盘已满".to_string()))
+        }
+
+        delegate_backend! {
+            query_media(query: &MediaQuery) -> Result<Vec<MediaRecord>>;
+            count_media(query: &MediaQuery) -> Result<usize>;
+            query_videos_without_metadata(scope: &MediaQuery, after_id: i64, limit: i64) -> Result<Vec<MediaRecord>>;
+            count_videos_without_metadata(scope: &MediaQuery) -> Result<usize>;
+            query_video_durations(scope: &MediaQuery) -> Result<Vec<VideoDurationEntry>>;
+            remove_media(media_ids: &[i64]) -> Result<()>;
+            remove_media_in_folder(folder: &str) -> Result<Vec<i64>>;
+            update_file_state(media_id: i64, size_bytes: i64, last_write_time: &str) -> Result<()>;
+            move_media(media_id: i64, stored_path: &str, folder: &str) -> Result<()>;
+            rename_media(media_id: i64, stored_path: &str, file_name: &str) -> Result<()>;
+            rename_folder(old_folder: &str, new_folder: &str) -> Result<usize>;
+            get_folders() -> Result<Vec<FolderEntry>>;
+            get_folder_order() -> Result<FolderOrderState>;
+            save_folder_order(state: &FolderOrderState) -> Result<()>;
+            get_rating_note() -> Result<String>;
+            save_rating_note(note: &str) -> Result<()>;
+            set_rating(media_ids: &[i64], rating: i32) -> Result<()>;
+            get_tags() -> Result<Vec<Tag>>;
+            create_tag(name: &str, group_id: Option<i64>) -> Result<Tag>;
+            rename_tag(tag_id: i64, name: &str) -> Result<()>;
+            delete_tag(tag_id: i64) -> Result<()>;
+            get_tag_groups() -> Result<Vec<TagGroup>>;
+            create_tag_group(name: &str) -> Result<TagGroup>;
+            rename_tag_group(group_id: i64, name: &str) -> Result<()>;
+            delete_tag_group(group_id: i64) -> Result<()>;
+            set_tag_group(tag_id: i64, group_id: Option<i64>) -> Result<()>;
+            get_all_media_tags() -> Result<HashMap<i64, Vec<Tag>>>;
+            add_tag_to_media(media_ids: &[i64], tag_id: i64) -> Result<()>;
+            remove_tag_from_media(media_ids: &[i64], tag_id: i64) -> Result<()>;
+            get_metadata(media_id: i64) -> Result<Option<MediaMetadata>>;
+            save_metadata(media_id: i64, metadata: &MediaMetadata) -> Result<()>;
+            get_markers(media_id: i64) -> Result<Vec<MediaMarker>>;
+            add_marker(media_id: i64, position_ms: i64, note: Option<&str>) -> Result<MediaMarker>;
+            update_marker_note(marker_id: i64, note: Option<&str>) -> Result<()>;
+            remove_marker(marker_id: i64) -> Result<()>;
+        }
+    }
+
+    #[test]
+    fn move_mode_restores_files_when_the_batch_cannot_be_written() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_test_store(&library);
+        let failing = FailingAddStore {
+            inner: Arc::clone(&store),
+        };
+
+        let source_root = workspace_path(&workspace, "来源");
+        let first = create_file(&workspace, r"来源\a.jpg", b"image-a", None);
+        let second = create_file(&workspace, r"来源\旅行\b.mp4", b"video-b", None);
+
+        let result = import(
+            &library,
+            &failing,
+            &ImportRequest {
+                source_paths: vec![path_text(&source_root)],
+                mode: ImportMode::Move,
+                target_folder: None,
+                recursive: true,
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        assert_eq!(result.imported_count, 0);
+        assert_eq!(result.failed_count, 2);
+        assert!(
+            result
+                .errors
+                .iter()
+                .all(|error| error.contains("写入资源库失败") && error.contains("文件已恢复原状")),
+            "{:?}",
+            result.errors
+        );
+        // 文件已移回原处，库内没有未登记的文件。
+        assert_eq!(read_string(&first), "image-a");
+        assert_eq!(read_string(&second), "video-b");
+        assert!(media_files(&library).is_empty());
+        assert!(query_all(store.as_ref()).is_empty());
+    }
+
+    #[test]
+    fn copy_mode_removes_the_copy_when_the_batch_cannot_be_written() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_test_store(&library);
+        let failing = FailingAddStore {
+            inner: Arc::clone(&store),
+        };
+
+        let source = create_file(&workspace, r"来源\a.jpg", b"image-a", None);
+
+        let result = import(
+            &library,
+            &failing,
+            &ImportRequest {
+                source_paths: vec![path_text(&source)],
+                mode: ImportMode::Copy,
+                target_folder: None,
+                recursive: true,
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        assert_eq!(result.imported_count, 0);
+        assert_eq!(result.failed_count, 1);
+        // 源文件完好，库内不留副本。
+        assert_eq!(read_string(&source), "image-a");
+        assert!(media_files(&library).is_empty());
+        assert!(query_all(store.as_ref()).is_empty());
+    }
+
+    #[test]
+    fn target_folder_inside_the_data_directory_is_rejected() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_test_store(&library);
+        let source = create_file(&workspace, r"来源\a.jpg", b"image-a", None);
+
+        let result = import(
+            &library,
+            store.as_ref(),
+            &ImportRequest {
+                source_paths: vec![path_text(&source)],
+                mode: ImportMode::Copy,
+                target_folder: Some(r"导入\.frameshelf".to_string()),
+                recursive: true,
+            },
+            None,
+            &CancelToken::new(),
+        );
+
+        assert!(matches!(result, Err(Error::Invalid(_))), "{result:?}");
+        assert!(media_files(&library).is_empty());
     }
 }

@@ -63,7 +63,7 @@ https://github.com/chenfeng11111/FrameShelf/releases/latest/download/latest.json
 ## 4. 签名密钥
 
 客户端内置 Ed25519 公钥，位于 `crates/frameshelf-update/src/lib.rs` 的 `UPDATE_PUBLIC_KEY_HEX`。
-私钥只放在 GitHub 仓库 Secrets 的 `UPDATE_SIGNING_KEY`（十六进制 32 字节种子），不要提交进仓库。当前 workflow 未声明 `environment:`，因此必须配置为 **Repository secret**（Settings → Secrets and variables → Actions → Repository secrets）。
+私钥只放在 GitHub 仓库 Secrets 的 `UPDATE_SIGNING_KEY`（十六进制 32 字节种子），不要提交进仓库。workflow 的 job 声明了 `environment: release`，因此既可以配置为 **Repository secret**，也可以配置为 **release 环境 secret**（Settings → Environments → release，需同时配置必需审核人，否则环境会被自动创建为无保护状态）。签名私钥只注入「Package release artifacts」这一个 step，不会进入构建步骤或依赖的 build script；手动触发（`workflow_dispatch`）只能从 `main` 分支发布。
 
 生成新密钥对：
 
@@ -92,13 +92,16 @@ cargo run -q --release -p frameshelf-release-signer -- sign publish\latest.json 
 1. 启动约 3 秒后在后台静默检查（设置项 `autoCheckUpdate` 默认开启），也可在「关于」→「检查更新」手动触发；若设置中记录了 `skippedVersion`，自动检查会忽略该版本。
 2. 读取 `latest.json` 与 `latest.json.sig`，校验 Ed25519 签名，解析三段式版本并与当前版本比较（`1.10.0 > 1.9.0`）。
 3. 有新版本时弹出更新窗口，展示版本号、发布时间、包大小与更新说明；可「立即更新 / 稍后 / 跳过此版本」。
-4. 下载到 `%LOCALAPPDATA%\FrameShelf\updates\<version>\update.zip.part`，完成后校验大小与 SHA-256（失败时切换清单中的下一个镜像/地址重试），可取消。
+4. 下载到 `%LOCALAPPDATA%\FrameShelf\updates\<version>\update.zip.part`，完成后校验大小与 SHA-256（失败时切换清单中的下一个镜像/地址重试），可取消。写入过程中一旦累计字节数超过清单声明的大小就立即中止，不会写满磁盘。
    - 若清单的 `assets[].files` 提供目标版本完整文件列表（路径、大小、SHA-256），客户端优先走增量更新：对照当前安装目录逐文件校验，未变化的文件直接硬链接/复制到暂存目录，只通过 HTTP Range 从更新 zip 中读取变化的条目（见下节）。
    - 增量下载失败（例如服务器/镜像不支持 Range、更新包缺少条目或哈希不匹配）时自动回退为完整 zip 下载。
 5. 解压到 `updates\<version>\stage\FrameShelf\`，校验 `files.sha256` 逐文件哈希，拒绝未登记文件、路径穿越与符号链接。
-6. 用户点击「重启并安装」：暂存的新版 `frameshelf.exe` 复制到 `updates\<version>\apply\frameshelf.exe` 作为更新助手，以 `--apply-update` 启动。
-7. 主程序同步保存设置后退出；助手等待旧进程退出，将安装目录改名为 `FrameShelf.old-<时间戳>`，把暂存目录移入安装目录，启动新版；若新版启动后立即异常退出则自动回滚旧目录并重启旧版。
-8. 下次启动清理旧的 `FrameShelf.old-*` 与过期更新目录。资源库和 `settings.json` 位于安装目录之外，不会被修改。
+6. 用户点击「重启并安装」：暂存的新版 `frameshelf.exe` 复制到 `updates\<version>\apply\frameshelf.exe` 作为更新助手，以 `--apply-update` 启动。目标目录与暂存目录不通过命令行传递，而是写入 `updates\apply-request.json`（助手用一次性令牌读取）。
+7. 主程序同步保存设置后退出；助手等待旧进程退出后先在安装目录旁准备 `FrameShelf.new-<时间戳>`（载荷副本 + 安装目录中载荷之外内容的副本，载荷按 `files.sha256` 重新校验），再把安装目录改名为 `FrameShelf.old-<时间戳>`、新目录改名为安装目录，随后启动新版并观察 10 秒；若新版立即异常退出则把旧目录改回原位并重启旧版。
+   - 安装目录里**不在载荷中的内容一律保留**（卸载程序 `unins000.*`、`sources/`、用户自建文件与目录），同名目录逐项合并，载荷文件优先。
+   - 目录联接与符号链接不会被跟随复制，链接本身保留在 `.old-*` 备份里，并在 `apply.log` 中记录。
+8. 旧版本目录 `FrameShelf.old-*` 在更新成功后**保留 7 天**（新版有问题时可手动回退：把当前安装目录移走，再把 `FrameShelf.old-<时间戳>` 改名为 `FrameShelf`），到期后由启动清理删除。启动时若发现安装目录缺失而存在 `.old-*`（助手在两次改名之间中断），会自动把旧版本改回原位；残留的 `.new-*` / `.failed-*` 只是副本，会被清理。
+9. 资源库和 `settings.json` 位于安装目录之外，不会被修改；即使资源库放在安装目录内，它也会作为载荷之外的内容被保留。
 
 ### 增量更新
 
@@ -121,7 +124,7 @@ cargo run -q --release -p frameshelf-release-signer -- sign publish\latest.json 
 - `FRAMESHELF_UPDATE_MANIFEST` 或 `--update-manifest <路径|URL>`：覆盖清单地址，便于本地联调/测试。
 - `--update-auto`：无窗口执行「检查 → 下载 → 校验 → 启动更新助手 → 退出」，用于端到端脚本测试；会打印 `[update] ...` 日志。
 - `--version`：输出三段式版本，例如 `FrameShelf 1.0.0`。
-- `--apply-update ...`：更新助手内部参数（普通用户无需手动调用）。
+- `--apply-update ...`：更新助手内部参数（普通用户无需手动调用）。参数不完整或不合法时程序直接报错退出，不会进入正常启动流程。
 
 ## 6. 本地端到端测试
 
@@ -130,7 +133,7 @@ cargo run -q --release -p frameshelf-release-signer -- sign publish\latest.json 
 1. 复制当前构建的 `frameshelf.exe` 构造“旧版安装目录”。
 2. 构造带标记文件的“新版”更新 zip 与 `files.sha256`，生成并签名本地 `latest.json`（版本号高于当前版本，如 `99.8.0`）。
 3. 先验证错误哈希的清单会失败且不修改安装目录。
-4. 再运行 `--update-manifest <本地清单> --update-auto`，验证目录替换、重启、备份清理与 `apply.log`；其中正向用例的清单带 `files` 文件列表，会走增量暂存流程，负向用例走完整下载流程。
+4. 再运行 `--update-manifest <本地清单> --update-auto`，验证目录切换、重启、载荷之外文件的保留、备份目录的保留与 `apply.log`；其中正向用例的清单带 `files` 文件列表，会走增量暂存流程，负向用例走完整下载流程。
 
 运行方式（需要 `UPDATE_SIGNING_KEY`）：
 

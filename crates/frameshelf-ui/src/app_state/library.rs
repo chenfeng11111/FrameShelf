@@ -3,12 +3,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use frameshelf_core::models::{FolderOrderState, Library, MediaQuery, MediaRecord};
+use frameshelf_core::models::{AppSettings, FolderOrderState, Library, MediaQuery, MediaRecord};
 use frameshelf_core::services::settings::add_recent_library;
 
 use super::folders_tags::{build_tree, collect_expanded, node_exists};
-use super::{AppState, BrowseItem, FolderKey, UiMessage};
-use crate::services::LibraryServices;
+use super::{AppState, BrowseItem, FolderKey, MessageAction, UiMessage};
+use crate::services::{LibraryFactory, LibraryServices, OpenLibraryOutcome};
 
 pub struct LibrarySnapshot {
     pub services: Arc<LibraryServices>,
@@ -66,6 +66,37 @@ pub fn load_snapshot(services: Arc<LibraryServices>) -> Result<LibrarySnapshot, 
     })
 }
 
+/// 打开资源库失败的原因。
+enum OpenFailure {
+    /// 数据确认损坏：必须由用户显式确认后才会丢弃并重建。
+    Corrupt { root_path: String, reason: String },
+    /// 其他错误（IO、权限、数据库被占用、格式版本不受支持等）：数据未被动过。
+    Error(String),
+}
+
+type OpenResult = Result<(Arc<LibraryServices>, Option<String>, LibrarySnapshot), OpenFailure>;
+
+/// 通过工厂打开（或创建）资源库并加载快照；确认损坏时不加载快照。
+fn open_with_factory(
+    factory: &Arc<dyn LibraryFactory>,
+    root_path: &str,
+    name: Option<&str>,
+    settings: &AppSettings,
+) -> OpenResult {
+    match factory.open_or_create(root_path, name, settings) {
+        Ok(OpenLibraryOutcome::Ready { services, notice }) => {
+            match load_snapshot(services.clone()) {
+                Ok(snapshot) => Ok((services, notice, snapshot)),
+                Err(error) => Err(OpenFailure::Error(error)),
+            }
+        }
+        Ok(OpenLibraryOutcome::Corrupt { root_path, reason }) => {
+            Err(OpenFailure::Corrupt { root_path, reason })
+        }
+        Err(error) => Err(OpenFailure::Error(error)),
+    }
+}
+
 impl AppState {
     /// Build a lightweight snapshot preserving UI selection/expansion.
     pub fn capture_preserve(&self) -> PreserveUi {
@@ -96,44 +127,89 @@ impl AppState {
         });
         let tx = self.make_poster();
         self.spawn_task("frameshelf-open-library", move || {
-            let result = match factory.open_or_create(&root_path, name.as_deref(), &settings) {
-                Ok(outcome) => {
-                    let services = outcome.services.clone();
+            let result = open_with_factory(&factory, &root_path, name.as_deref(), &settings);
+            let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                if s.library.generation != generation {
+                    return;
+                }
+                s.library.is_busy = false;
+                s.apply_open_result(result, true);
+            })));
+        });
+    }
+
+    /// 用户确认后丢弃损坏的数据目录（改名为带时间戳的备份）并重建资源库。
+    pub fn recreate_corrupt_library_async(&mut self, root_path: String) {
+        let Some(factory) = self.app_services.factory.clone() else {
+            self.show_error("无法重建资源库", "未配置资源库服务。");
+            return;
+        };
+        self.library.generation = self.library.generation.wrapping_add(1);
+        let generation = self.library.generation;
+        let settings = self.settings.clone();
+        self.library.is_busy = true;
+        self.set_status("正在重建资源库…");
+        let tx = self.make_poster();
+        let file_op = self.begin_file_op();
+        self.spawn_task("frameshelf-recreate-library", move || {
+            let _file_op = file_op;
+            let result = match factory.recreate_corrupt(&root_path, &settings) {
+                Ok(OpenLibraryOutcome::Ready { services, notice }) => {
                     match load_snapshot(services.clone()) {
-                        Ok(snapshot) => Ok((outcome, snapshot)),
-                        Err(error) => Err(error),
+                        Ok(snapshot) => Ok((services, notice, snapshot)),
+                        Err(error) => Err(OpenFailure::Error(error)),
                     }
                 }
-                Err(error) => Err(error),
+                Ok(OpenLibraryOutcome::Corrupt { reason, .. }) => {
+                    Err(OpenFailure::Corrupt { root_path, reason })
+                }
+                Err(error) => Err(OpenFailure::Error(error)),
             };
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                 if s.library.generation != generation {
                     return;
                 }
                 s.library.is_busy = false;
-                match result {
-                    Ok((outcome, snapshot)) => {
-                        let notice = outcome.notice.clone();
-                        let services = outcome.services.clone();
-                        if matches!(s.dialog, Some(super::DialogState::NewLibrary(_))) {
-                            s.dialog = None;
-                        }
-                        s.install_snapshot_inner(snapshot, services, None, true);
-                        if let Some(notice) = notice {
-                            s.show_info("旧版数据读取失败", notice);
-                        }
-                    }
-                    Err(error) => {
-                        s.library.error_text = Some(error.clone());
-                        s.set_status(format!("打开资源库失败：{error}"));
-                        if let Some(super::DialogState::NewLibrary(state)) = &mut s.dialog {
-                            state.error_text = Some(error.clone());
-                        }
-                        s.show_error("无法打开资源库", error);
-                    }
-                }
+                s.apply_open_result(result, true);
             })));
         });
+    }
+
+    fn apply_open_result(&mut self, result: OpenResult, is_new_library: bool) {
+        match result {
+            Ok((services, notice, snapshot)) => {
+                if matches!(self.dialog, Some(super::DialogState::NewLibrary(_))) {
+                    self.dialog = None;
+                }
+                self.install_snapshot_inner(snapshot, services, None, is_new_library);
+                if let Some(notice) = notice {
+                    self.show_info("旧版数据读取失败", notice);
+                }
+            }
+            Err(OpenFailure::Corrupt { root_path, reason }) => {
+                // 磁盘上的数据尚未被改动：必须由用户显式确认后才丢弃并重建。
+                self.set_status("资源库数据已损坏，等待确认");
+                if let Some(super::DialogState::NewLibrary(state)) = &mut self.dialog {
+                    state.error_text = Some(reason.clone());
+                }
+                self.confirm(
+                    "资源库数据已损坏",
+                    format!(
+                        "{reason}\n\n是否丢弃旧数据并重建资源库？\n旧数据会保留为 .frameshelf.discarded-<时间戳> 备份，不会被删除。"
+                    ),
+                    "丢弃并重建",
+                    MessageAction::RecreateCorruptLibrary { root_path },
+                );
+            }
+            Err(OpenFailure::Error(error)) => {
+                self.library.error_text = Some(error.clone());
+                self.set_status(format!("打开资源库失败：{error}"));
+                if let Some(super::DialogState::NewLibrary(state)) = &mut self.dialog {
+                    state.error_text = Some(error.clone());
+                }
+                self.show_error("无法打开资源库", error);
+            }
+        }
     }
 
     /// Synchronous open/create used by tests and headless snapshots.
@@ -149,14 +225,28 @@ impl AppState {
             .clone()
             .ok_or_else(|| "未配置资源库服务。".to_string())?;
         let settings = self.settings.clone();
-        let outcome = factory.open_or_create(&root_path, name, &settings)?;
-        let notice = outcome.notice.clone();
-        let services = outcome.services.clone();
-        self.install_library_services_sync(services)?;
-        if let Some(notice) = notice {
-            self.show_info("旧版数据读取失败", notice);
+        let result = open_with_factory(&factory, &root_path, name, &settings);
+        match result {
+            Ok((services, notice, snapshot)) => {
+                self.install_snapshot_inner(snapshot, services, None, true);
+                if let Some(notice) = notice {
+                    self.show_info("旧版数据读取失败", notice);
+                }
+                Ok(())
+            }
+            Err(OpenFailure::Corrupt { root_path, reason }) => {
+                self.confirm(
+                    "资源库数据已损坏",
+                    format!(
+                        "{reason}\n\n是否丢弃旧数据并重建资源库？\n旧数据会保留为 .frameshelf.discarded-<时间戳> 备份，不会被删除。"
+                    ),
+                    "丢弃并重建",
+                    MessageAction::RecreateCorruptLibrary { root_path },
+                );
+                Ok(())
+            }
+            Err(OpenFailure::Error(error)) => Err(error),
         }
-        Ok(())
     }
 
     pub fn install_library_services_sync(

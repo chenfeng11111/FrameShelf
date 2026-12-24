@@ -11,6 +11,7 @@
 //! 文件读不到、不是可解码图片、编码或写入失败都视为“无法生成”，返回 `Ok(false)`，
 //! 与旧版捕获所有非取消异常并返回 `false` 的行为一致。
 
+use std::io::Read;
 use std::path::Path;
 
 use frameshelf_core::traits::{ThumbnailGenerator, ThumbnailRequest};
@@ -35,6 +36,67 @@ const JPEG_QUALITY: u32 = 85;
 /// 采样尺寸上限（2 的幂）；也能拦住那些从不缩小的编解码器。
 const MAX_SAMPLE_SIZE: u32 = 64;
 
+// ── 源尺寸与内存硬上限 ──────────────────────────────────────────────────────
+//
+// 畸形或恶意的图片可以让按源尺寸分配的缓冲达到数 GB；`compute_byte_size` 溢出时还会
+// 返回 `usize::MAX`，`vec![0u8; usize::MAX]` 会直接 abort 整个进程。以下上限保证任何
+// 输入在分配内存之前就被拒绝。
+
+/// 源图文件大小上限（256 MiB）。
+pub const MAX_SOURCE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// 源图长边上限（像素）。
+pub const MAX_SOURCE_EDGE: i32 = 8192;
+/// 源图像素总数上限（64 MP，对应 256 MiB 的 RGBA 缓冲）。
+pub const MAX_SOURCE_PIXELS: u64 = 64 * 1024 * 1024;
+/// 动图源像素总数上限（16 MP）。合成缓冲（canvas / work / restore / 缩放副本）各占一份
+/// 源尺寸 RGBA，合计不超过 256 MiB。
+pub const MAX_ANIMATION_SOURCE_PIXELS: u64 = 16 * 1024 * 1024;
+/// 单个解码缓冲的字节上限（256 MiB）。
+const MAX_DECODE_BUFFER_BYTES: usize = 256 * 1024 * 1024;
+
+/// 源尺寸是否在硬上限之内。
+fn source_dimensions_allowed(width: i32, height: i32, max_pixels: u64) -> bool {
+    if width <= 0 || height <= 0 || width > MAX_SOURCE_EDGE || height > MAX_SOURCE_EDGE {
+        return false;
+    }
+    u64::from(width as u32) * u64::from(height as u32) <= max_pixels
+}
+
+/// 读取源文件字节，超过大小上限或已取消时返回 `None`。
+fn read_source_bytes(path: &Path, cancel: &CancelToken) -> Option<Vec<u8>> {
+    cancel.check().ok()?;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SOURCE_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_SOURCE_FILE_BYTES {
+        return None;
+    }
+    cancel.check().ok()?;
+    Some(bytes)
+}
+
+/// 分配零填充缓冲；超过上限或内存不足时返回 `None`（绝不 abort）。
+fn checked_buffer(len: usize) -> Option<Vec<u8>> {
+    if len == 0 || len > MAX_DECODE_BUFFER_BYTES {
+        return None;
+    }
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(len).ok()?;
+    buffer.resize(len, 0);
+    Some(buffer)
+}
+
+/// 按 `ImageInfo` 计算缓冲大小并分配；溢出（`usize::MAX`）或超限时返回 `None`。
+fn checked_info_buffer(info: &ImageInfo, row_bytes: usize) -> Option<Vec<u8>> {
+    let byte_size = info.compute_byte_size(row_bytes);
+    if byte_size == usize::MAX {
+        return None;
+    }
+    checked_buffer(byte_size)
+}
+
 /// 默认 Skia 预编译库包含的解码器列表（PNG / GIF / JPEG / BMP / WBMP / ICO）。
 ///
 /// 注意：当前 `skia-safe` 预编译二进制不含 WebP 解码器。
@@ -54,8 +116,9 @@ pub(crate) fn image_decoders() -> Vec<Decoder> {
 /// 使用 `Codec::from_data_with_decoders` 而不是 `from_stream`：spike 实测
 /// `skia-safe 0.159` 的流适配器无法正确解析动态 GIF 的帧元数据，整文件数据版本没有该问题。
 /// 文件字节通过 `Data::new_with_owner` 移交给 Skia，只产生一次读取，没有额外拷贝。
+/// 超过 [`MAX_SOURCE_FILE_BYTES`] 的文件直接返回 `None`。
 pub(crate) fn open_codec_from_path(path: &Path) -> Option<Codec<'static>> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = read_source_bytes(path, &CancelToken::new())?;
     let data = Data::new_with_owner(bytes);
     let decoders = image_decoders();
     Codec::from_data_with_decoders(data, &decoders)
@@ -98,11 +161,23 @@ pub struct DecodedRgba {
 /// Decode an image file (or cached JPEG thumbnail) into straight-alpha RGBA,
 /// scaled down to fit `max_long_side` without upscaling. EXIF orientation is
 /// applied so the returned pixels are upright.
+///
+/// 源文件大小、源尺寸与解码缓冲都受硬上限约束（见 [`MAX_SOURCE_FILE_BYTES`]、
+/// [`MAX_SOURCE_EDGE`]、[`MAX_SOURCE_PIXELS`]），超限时返回 `None` 而不是分配内存。
 pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba> {
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.is_empty() || max_long_side == 0 {
+    decode_image_rgba_with_cancel(path, max_long_side, &CancelToken::new())
+}
+
+/// [`decode_image_rgba`] 的可取消版本。
+pub fn decode_image_rgba_with_cancel(
+    path: &Path,
+    max_long_side: u32,
+    cancel: &CancelToken,
+) -> Option<DecodedRgba> {
+    if max_long_side == 0 {
         return None;
     }
+    let bytes = read_source_bytes(path, cancel)?;
     let data = Data::new_with_owner(bytes);
     let decoders = image_decoders();
     let mut codec = Codec::from_data_with_decoders(data, &decoders)?;
@@ -110,10 +185,11 @@ pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba>
     let info = codec.info();
     let source_width = info.width();
     let source_height = info.height();
-    if source_width <= 0 || source_height <= 0 {
+    if !source_dimensions_allowed(source_width, source_height, MAX_SOURCE_PIXELS) {
         return None;
     }
-    let max_side = max_long_side as f32;
+    cancel.check().ok()?;
+    let max_side = max_long_side.min(MAX_SOURCE_EDGE as u32) as f32;
     let scale = (max_side / source_width as f32)
         .min(max_side / source_height as f32)
         .min(1.0);
@@ -122,7 +198,7 @@ pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba>
 
     // Decode the source at a sample factor when supported.
     let mut sample = 1u32;
-    while sample < 4 {
+    while sample < MAX_SAMPLE_SIZE {
         let next = sample * 2;
         let scaled = codec.get_scaled_dimensions(1.0 / next as f32);
         if (scaled.width < source_width || scaled.height < source_height)
@@ -144,11 +220,12 @@ pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba>
         None,
     );
     let row_bytes = decode_info.min_row_bytes();
-    let mut pixels = vec![0u8; decode_info.compute_byte_size(row_bytes)];
+    let mut pixels = checked_info_buffer(&decode_info, row_bytes)?;
     let decoded = codec.get_pixels_with_options(&decode_info, &mut pixels, row_bytes, None);
     if !matches!(decoded, CodecResult::Success | CodecResult::IncompleteInput) {
         return None;
     }
+    cancel.check().ok()?;
     let source_image =
         images::raster_from_data(&decode_info, Data::new_with_owner(pixels), row_bytes)?;
 
@@ -174,7 +251,7 @@ pub fn decode_image_rgba(path: &Path, max_long_side: u32) -> Option<DecodedRgba>
         );
     }
     let row_bytes = target_width as usize * 4;
-    let mut rgba = vec![0u8; row_bytes * target_height as usize];
+    let mut rgba = checked_buffer(row_bytes.checked_mul(target_height as usize)?)?;
     if !surface.read_pixels(&target_info, &mut rgba, row_bytes, (0, 0)) {
         return None;
     }
@@ -313,7 +390,7 @@ fn scale_premul(
         AlphaType::Premul,
         None,
     );
-    let mut out = vec![0u8; dst_w * dst_h * 4];
+    let mut out = checked_buffer(dst_w.checked_mul(dst_h)?.checked_mul(4)?)?;
     {
         let mut surface = surfaces::wrap_pixels(&dst_info, &mut out, None, None)?;
         let canvas = surface.canvas();
@@ -397,15 +474,23 @@ fn choose_prior_frame(i: usize, infos: &[FrameInfo]) -> Option<usize> {
 /// available in Skia) using explicit disposal composition, matching legacy
 /// `AnimatedImageLoader`. Returns `None` when the file cannot be decoded or
 /// has no frames. The long edge is capped at 2048, frames at 300 and total
-/// decoded RGBA memory at 256 MiB.
+/// decoded RGBA memory at 256 MiB; the source itself is capped at
+/// [`MAX_SOURCE_FILE_BYTES`] / [`MAX_SOURCE_EDGE`] / [`MAX_ANIMATION_SOURCE_PIXELS`]
+/// so the full-size compositing buffers stay within 256 MiB as well.
 pub fn decode_animated_rgba(path: &Path, max_long_side: u32) -> Option<DecodedAnimation> {
+    decode_animated_rgba_with_cancel(path, max_long_side, &CancelToken::new())
+}
+
+/// [`decode_animated_rgba`] 的可取消版本。
+pub fn decode_animated_rgba_with_cancel(
+    path: &Path,
+    max_long_side: u32,
+    cancel: &CancelToken,
+) -> Option<DecodedAnimation> {
     if max_long_side == 0 {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.is_empty() {
-        return None;
-    }
+    let bytes = read_source_bytes(path, cancel)?;
     let data = Data::new_with_owner(bytes);
     let decoders = image_decoders();
     let mut codec = Codec::from_data_with_decoders(data, &decoders)?;
@@ -413,7 +498,7 @@ pub fn decode_animated_rgba(path: &Path, max_long_side: u32) -> Option<DecodedAn
     let info = codec.info();
     let src_w = info.width().max(0) as usize;
     let src_h = info.height().max(0) as usize;
-    if src_w == 0 || src_h == 0 {
+    if !source_dimensions_allowed(info.width(), info.height(), MAX_ANIMATION_SOURCE_PIXELS) {
         return None;
     }
     let total_frames_on_disk = codec.get_frame_count();
@@ -421,12 +506,12 @@ pub fn decode_animated_rgba(path: &Path, max_long_side: u32) -> Option<DecodedAn
         return None;
     }
     let repetition_count = codec.get_repetition_count();
-    let all_infos: Vec<FrameInfo> = (0..total_frames_on_disk)
+    // 只读取会保留的帧的元数据：一个声明了上百万帧的 GIF 不应分配上百万个 FrameInfo。
+    let wanted_frames = total_frames_on_disk.min(MAX_ANIMATION_FRAMES);
+    let all_infos: Vec<FrameInfo> = (0..wanted_frames)
         .filter_map(|index| codec.get_frame_info(index))
         .collect();
-    let kept_frames = total_frames_on_disk
-        .min(all_infos.len())
-        .min(MAX_ANIMATION_FRAMES);
+    let kept_frames = wanted_frames.min(all_infos.len());
     if kept_frames == 0 {
         return None;
     }
@@ -434,7 +519,7 @@ pub fn decode_animated_rgba(path: &Path, max_long_side: u32) -> Option<DecodedAn
         // Single-frame file: callers should use the static image path.
         return None;
     }
-    let truncated = kept_frames < total_frames_on_disk.min(all_infos.len());
+    let truncated = kept_frames < total_frames_on_disk;
     let (target_w, target_h, _scale) =
         animation_target_size(src_w, src_h, max_long_side as usize, kept_frames);
     let play_count = repetition_count.map(|n| (n.saturating_add(1)).min(u32::MAX as usize) as u32);
@@ -446,14 +531,16 @@ pub fn decode_animated_rgba(path: &Path, max_long_side: u32) -> Option<DecodedAn
         None,
     );
     let row_bytes = src_w * 4;
-    let mut canvas = vec![0u8; row_bytes * src_h];
-    let mut work = vec![0u8; row_bytes * src_h];
+    let buffer_bytes = row_bytes.checked_mul(src_h)?;
+    let mut canvas = checked_buffer(buffer_bytes)?;
+    let mut work = checked_buffer(buffer_bytes)?;
     let mut restore_previous: Option<Vec<u8>> = None;
     let mut frames = Vec::with_capacity(kept_frames);
     let mut durations_ms = Vec::with_capacity(kept_frames);
     let mut cycle_ms = 0u64;
 
     for i in 0..kept_frames {
+        cancel.check().ok()?;
         let fi = all_infos[i];
         if i > 0 {
             let prev = all_infos[i - 1];
@@ -540,8 +627,10 @@ impl ThumbnailGenerator for SkiaImageThumbnailGenerator {
 }
 
 /// 生成缩略图并写入目标路径；无法生成时返回 `Ok(false)`，取消返回 [`Error::Cancelled`]。
+///
+/// 源文件大小、源尺寸与解码缓冲受硬上限约束，超限时返回 `Ok(false)`。
 fn write_thumbnail(request: &ThumbnailRequest, cancel: &CancelToken) -> Result<bool> {
-    let Some(bytes) = std::fs::read(&request.source_path).ok() else {
+    let Some(bytes) = read_source_bytes(&request.source_path, cancel) else {
         return Ok(false);
     };
     let data = Data::new_with_owner(bytes);
@@ -552,7 +641,7 @@ fn write_thumbnail(request: &ThumbnailRequest, cancel: &CancelToken) -> Result<b
 
     let info = codec.info();
     let (source_width, source_height) = (info.width(), info.height());
-    if source_width <= 0 || source_height <= 0 {
+    if !source_dimensions_allowed(source_width, source_height, MAX_SOURCE_PIXELS) {
         return Ok(false);
     }
 
@@ -580,8 +669,9 @@ fn write_thumbnail(request: &ThumbnailRequest, cancel: &CancelToken) -> Result<b
         None,
     );
     let row_bytes = decode_info.min_row_bytes();
-    let byte_size = decode_info.compute_byte_size(row_bytes);
-    let mut pixels = vec![0u8; byte_size];
+    let Some(mut pixels) = checked_info_buffer(&decode_info, row_bytes) else {
+        return Ok(false);
+    };
     let decoded = codec.get_pixels_with_options(&decode_info, &mut pixels, row_bytes, None);
     if !matches!(decoded, CodecResult::Success | CodecResult::IncompleteInput) {
         return Ok(false);

@@ -74,6 +74,9 @@ impl AppState {
             MessageAction::DeleteTagGroup { group_id, .. } => {
                 self.delete_tag_group(group_id);
             }
+            MessageAction::RecreateCorruptLibrary { root_path } => {
+                self.recreate_corrupt_library_async(root_path);
+            }
         }
     }
 
@@ -400,7 +403,9 @@ impl AppState {
         let backend = services.backend.clone();
         let tx = self.make_poster();
         let tx_progress = Arc::new(Mutex::new(tx.clone()));
+        let file_op = self.begin_file_op();
         self.spawn_task("frameshelf-import", move || {
+            let _file_op = file_op;
             let request = ImportRequest {
                 source_paths: sources,
                 mode,
@@ -640,7 +645,9 @@ impl AppState {
         let backend = services.backend.clone();
         let tx = self.make_poster();
         let tx_progress = Arc::new(Mutex::new(tx.clone()));
+        let file_op = self.begin_file_op();
         self.spawn_task("frameshelf-move-media", move || {
+            let _file_op = file_op;
             let cancel = CancelToken::new();
             let progress = {
                 let tx_progress = tx_progress.clone();
@@ -862,7 +869,9 @@ impl AppState {
                 let parent = parent.clone();
                 let name = text.clone();
                 self.dialog = None;
+                let file_op = self.begin_file_op();
                 self.spawn_task("frameshelf-create-folder", move || {
+                    let _file_op = file_op;
                     let cancel = CancelToken::new();
                     let result = frameshelf_core::services::organizer::create_folder(
                         &library,
@@ -895,7 +904,9 @@ impl AppState {
                 let new_name = text.clone();
                 self.dialog = None;
                 self.stop_preview_internal();
+                let file_op = self.begin_file_op();
                 self.spawn_task("frameshelf-rename-folder", move || {
+                    let _file_op = file_op;
                     let cancel = CancelToken::new();
                     let result = frameshelf_core::services::organizer::rename_folder(
                         &library,
@@ -942,7 +953,9 @@ impl AppState {
                 }
                 self.dialog = None;
                 self.stop_preview_internal();
+                let file_op = self.begin_file_op();
                 self.spawn_task("frameshelf-rename-media", move || {
+                    let _file_op = file_op;
                     let cancel = CancelToken::new();
                     let result = if is_batch {
                         frameshelf_core::services::organizer::rename_media_batch(
@@ -1167,7 +1180,9 @@ impl AppState {
         self.stop_preview_internal();
         self.progress.operation = Some(super::StatusProgress::indeterminate("正在删除文件夹…"));
         let tx = self.make_poster();
+        let file_op = self.begin_file_op();
         self.spawn_task("frameshelf-delete-folder", move || {
+            let _file_op = file_op;
             let cancel = CancelToken::new();
             let result = frameshelf_core::services::organizer::delete_folder(
                 &library,
@@ -1220,7 +1235,9 @@ impl AppState {
         ));
         let tx = self.make_poster();
         let tx_progress = Arc::new(Mutex::new(tx.clone()));
+        let file_op = self.begin_file_op();
         self.spawn_task("frameshelf-remove-media", move || {
+            let _file_op = file_op;
             let cancel = CancelToken::new();
             let progress = {
                 let tx_progress = tx_progress.clone();

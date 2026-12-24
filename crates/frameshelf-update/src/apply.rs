@@ -1,6 +1,20 @@
-//! 更新助手（`--apply-update`）：等待旧进程退出、原子替换安装目录并重启。
+//! 更新助手（`--apply-update`）：等待旧进程退出、准备并切换安装目录、启动新版并在失败时回滚。
 //!
 //! 该模块不依赖 UI，可在进程启动早期独立运行。
+//!
+//! # 安全性约定
+//!
+//! - **目标目录不来自命令行。** 安装目录与暂存目录由主程序写入
+//!   `%LOCALAPPDATA%\FrameShelf\updates\apply-request.json`，助手用一次性令牌核对后读取；
+//!   任何本机进程都无法再让助手替换或删除任意可写目录。
+//! - **载荷之外的内容一律保留。** 新目录先在安装目录旁完整准备
+//!   （`FrameShelf.new-<时间戳>`：载荷副本 + 安装目录中载荷之外内容的副本），因此卸载程序、
+//!   `sources/`、用户自建文件都不会被删除。
+//! - **先准备、后切换。** 全部复制与校验完成后才做“安装目录 → `.old-<时间戳>`、
+//!   新目录 → 安装目录”两次改名；每次改名与回滚都检查结果，失败时保留旧版本目录。
+//! - **备份不会被立即删除。** 更新成功后 `.old-*` 保留 7 天，便于新版有问题时手动回退；
+//!   启动清理只在过期后删除它。
+//! - **中断可恢复。** 启动时若发现安装目录缺失而存在 `.old-*`，自动把旧版本改回原位。
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -9,41 +23,71 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 
-use crate::package::APP_EXE_NAME;
+use crate::package::{APP_EXE_NAME, verify_staged_directory};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const WAIT_OBJECT_0: u32 = 0;
 const WAIT_TIMEOUT: u32 = 258;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
+/// 更新成功后旧版本目录（`.old-*`）保留的时长，到期后才会被启动清理删除。
+const BACKUP_RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// 新版本启动后观察其是否立即退出的时长。
+const HEALTH_CHECK_WINDOW: Duration = Duration::from_secs(10);
+
+/// 记录旧版本目录创建时间的标记文件（用于判断备份是否过期）。
+const BACKUP_MARKER_NAME: &str = ".frameshelf-backup";
+
+/// 记录更新请求（目标目录、暂存目录、令牌）的文件名。
+const APPLY_REQUEST_NAME: &str = "apply-request.json";
+
+/// 记录正在运行的更新助手进程号的文件名。
+const APPLY_LOCK_NAME: &str = "apply.lock";
+
+/// 更新助手从命令行接收的参数（目录路径全部来自请求文件，而不是命令行）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplyArgs {
     pub wait_pid: u32,
-    pub source: PathBuf,
-    pub target: PathBuf,
-    pub restart: PathBuf,
+    /// 一次性令牌，必须与请求文件中的令牌一致。
+    pub token: String,
     pub restart_args: Vec<String>,
 }
 
-/// Parse `--apply-update ...` arguments. Returns `None` when the flag is absent.
-pub fn parse_apply_args(args: &[String]) -> Option<ApplyArgs> {
+/// 主程序写给更新助手的请求。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ApplyRequest {
+    token: String,
+    target: String,
+    source: String,
+    version: String,
+}
+
+/// 解析 `--apply-update ...` 参数。
+///
+/// - 未出现 `--apply-update` 时返回 `None`（正常启动流程）；
+/// - 出现但参数缺失、重复或非法时返回 `Some(Err(..))`，调用方必须报错退出，
+///   而不是悄悄进入正常 UI 启动流程。
+pub fn parse_apply_args(args: &[String]) -> Option<Result<ApplyArgs, String>> {
     if !args
         .iter()
         .any(|arg| arg.eq_ignore_ascii_case("--apply-update"))
     {
         return None;
     }
-    let mut wait_pid = 0u32;
-    let mut source: Option<PathBuf> = None;
-    let mut target: Option<PathBuf> = None;
-    let mut restart: Option<PathBuf> = None;
+
+    let mut wait_pid: Option<u32> = None;
+    let mut token: Option<String> = None;
     let mut restart_args = Vec::new();
     let mut index = 0;
+
     while index < args.len() {
         let arg = &args[index];
         let (flag, inline_value) = match arg.split_once('=') {
@@ -57,36 +101,45 @@ pub fn parse_apply_args(args: &[String]) -> Option<ApplyArgs> {
             *index += 1;
             args.get(*index).cloned()
         };
-        if flag.eq_ignore_ascii_case("--wait-pid") {
-            if let Some(value) = take_value(&mut index) {
-                wait_pid = value.parse::<u32>().unwrap_or(0);
+
+        if flag.eq_ignore_ascii_case("--apply-update") {
+            // 标志本身不需要取值。
+        } else if flag.eq_ignore_ascii_case("--wait-pid") {
+            let Some(value) = take_value(&mut index) else {
+                return Some(Err("--wait-pid 缺少取值".to_string()));
+            };
+            match value.parse::<u32>() {
+                Ok(parsed) => wait_pid = Some(parsed),
+                Err(_) => {
+                    return Some(Err(format!("--wait-pid 的取值无效：{value}")));
+                }
             }
-        } else if flag.eq_ignore_ascii_case("--source") {
-            if let Some(value) = take_value(&mut index) {
-                source = Some(PathBuf::from(value));
-            }
-        } else if flag.eq_ignore_ascii_case("--target") {
-            if let Some(value) = take_value(&mut index) {
-                target = Some(PathBuf::from(value));
-            }
-        } else if flag.eq_ignore_ascii_case("--restart") {
-            if let Some(value) = take_value(&mut index) {
-                restart = Some(PathBuf::from(value));
+        } else if flag.eq_ignore_ascii_case("--token") {
+            match take_value(&mut index) {
+                Some(value) if !value.is_empty() => token = Some(value),
+                _ => return Some(Err("--token 缺少取值".to_string())),
             }
         } else if flag.eq_ignore_ascii_case("--restart-arg") {
-            if let Some(value) = take_value(&mut index) {
-                restart_args.push(value);
+            match take_value(&mut index) {
+                Some(value) => restart_args.push(value),
+                None => return Some(Err("--restart-arg 缺少取值".to_string())),
             }
+        } else {
+            return Some(Err(format!("未知的更新助手参数：{arg}")));
         }
+
         index += 1;
     }
-    Some(ApplyArgs {
-        wait_pid,
-        source: source?,
-        target: target?,
-        restart: restart?,
+
+    let Some(token) = token else {
+        return Some(Err("缺少 --token".to_string()));
+    };
+
+    Some(Ok(ApplyArgs {
+        wait_pid: wait_pid.unwrap_or(0),
+        token,
         restart_args,
-    })
+    }))
 }
 
 pub fn app_data_dir() -> PathBuf {
@@ -100,17 +153,149 @@ pub fn updates_root() -> PathBuf {
     app_data_dir().join("updates")
 }
 
-fn apply_log_path() -> PathBuf {
-    updates_root().join("apply.log")
+pub fn append_log(message: &str) {
+    append_log_to(&updates_root(), message);
 }
 
-pub fn append_log(message: &str) {
-    let path = apply_log_path();
+fn append_log_to(directory: &Path, message: &str) {
+    let path = directory.join("apply.log");
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(file, "{message}");
+    }
+}
+
+/// 生成 256 位随机令牌（系统首选随机数生成器）。
+pub fn generate_token() -> Result<String, String> {
+    use windows_sys::Win32::Security::Cryptography::{
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+    };
+
+    let mut bytes = [0u8; 32];
+    // SAFETY: `bytes` 是有效的可写缓冲区，长度与 `cbbuffer` 一致；算法句柄为空时必须配合
+    // `BCRYPT_USE_SYSTEM_PREFERRED_RNG` 使用。
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            bytes.as_mut_ptr(),
+            bytes.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status != 0 {
+        return Err(format!("无法生成更新令牌（NTSTATUS {status:#x}）"));
+    }
+    Ok(crate::verify::hex_encode(&bytes))
+}
+
+/// 把更新请求写入受控更新目录；助手只能按其中的目标目录工作。
+pub fn write_apply_request(
+    control_dir: &Path,
+    token: &str,
+    target: &Path,
+    source: &Path,
+    version: &str,
+) -> Result<(), String> {
+    let request = ApplyRequest {
+        token: token.to_string(),
+        target: target.to_string_lossy().into_owned(),
+        source: source.to_string_lossy().into_owned(),
+        version: version.to_string(),
+    };
+    let bytes =
+        serde_json::to_vec(&request).map_err(|error| format!("无法序列化更新请求：{error}"))?;
+    fs::create_dir_all(control_dir)
+        .map_err(|error| format!("无法创建更新目录 {}：{error}", control_dir.display()))?;
+    crate::verify::write_atomic(&control_dir.join(APPLY_REQUEST_NAME), &bytes)
+}
+
+fn read_apply_request(control_dir: &Path, token: &str) -> Result<ApplyRequest, String> {
+    let path = control_dir.join(APPLY_REQUEST_NAME);
+    let text = fs::read_to_string(&path)
+        .map_err(|error| format!("缺少更新请求（{}）：{error}", path.display()))?;
+    let request: ApplyRequest =
+        serde_json::from_str(&text).map_err(|error| format!("更新请求无效：{error}"))?;
+    if request.token != token {
+        return Err("更新请求令牌不匹配".to_string());
+    }
+    Ok(request)
+}
+
+fn remove_apply_request(control_dir: &Path) {
+    let _ = fs::remove_file(control_dir.join(APPLY_REQUEST_NAME));
+}
+
+/// 校验请求中的路径：暂存目录必须位于受控更新目录内，安装目录必须是绝对路径。
+fn validate_request(
+    control_dir: &Path,
+    request: &ApplyRequest,
+) -> Result<(PathBuf, PathBuf), String> {
+    let root = fs::canonicalize(control_dir)
+        .map_err(|error| format!("更新目录不可用（{}）：{error}", control_dir.display()))?;
+    let source = fs::canonicalize(&request.source)
+        .map_err(|error| format!("更新暂存目录不可用（{}）：{error}", request.source))?;
+    if !source.starts_with(&root) {
+        return Err(format!(
+            "更新暂存目录不在受控更新目录内：{}",
+            source.display()
+        ));
+    }
+    let target = PathBuf::from(&request.target);
+    if !target.is_absolute() {
+        return Err(format!("安装目录必须是绝对路径：{}", target.display()));
+    }
+    Ok((source, target))
+}
+
+/// 标记更新助手正在运行的锁；助手退出（含 panic 展开）时删除。
+struct ApplyLock {
+    path: PathBuf,
+}
+
+impl ApplyLock {
+    fn acquire(control_dir: &Path) -> Result<Self, String> {
+        let path = control_dir.join(APPLY_LOCK_NAME);
+        if let Ok(text) = fs::read_to_string(&path)
+            && process_is_alive(text.trim().parse::<u32>().unwrap_or(0))
+        {
+            return Err("另一个更新助手正在运行".to_string());
+        }
+        fs::create_dir_all(control_dir)
+            .map_err(|error| format!("无法创建更新目录 {}：{error}", control_dir.display()))?;
+        fs::write(&path, std::process::id().to_string())
+            .map_err(|error| format!("无法写入 {}：{error}", path.display()))?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for ApplyLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// 是否有更新助手仍在运行（锁文件中的进程是否存活）。
+fn helper_in_progress(control_dir: &Path) -> bool {
+    fs::read_to_string(control_dir.join(APPLY_LOCK_NAME))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .is_some_and(process_is_alive)
+}
+
+fn process_is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let wait = WaitForSingleObject(handle as HANDLE, 0);
+        CloseHandle(handle as HANDLE);
+        wait == WAIT_TIMEOUT
     }
 }
 
@@ -142,6 +327,15 @@ fn unique_timestamp() -> u128 {
         .unwrap_or(0)
 }
 
+/// 安装目录旁的同级目录：`<名称>.<suffix>-<时间戳>`。
+fn sibling_with_suffix(target: &Path, suffix: &str) -> Result<PathBuf, String> {
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "安装目录名称无效".to_string())?;
+    Ok(target.with_file_name(format!("{name}.{suffix}-{}", unique_timestamp())))
+}
+
 fn rename_with_retry(from: &Path, to: &Path, attempts: u32) -> Result<(), String> {
     let mut last_error = None;
     for attempt in 0..attempts {
@@ -165,6 +359,15 @@ fn rename_with_retry(from: &Path, to: &Path, attempts: u32) -> Result<(), String
     ))
 }
 
+fn is_reparse_point(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+        .unwrap_or(false)
+}
+
+/// 递归复制目录。目录联接与符号链接不会被跟随（其目标可能位于目录之外），
+/// 只在日志中记录；调用方据此决定是否继续。
 fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|error| format!("无法创建目录 {}：{error}", to.display()))?;
     for entry in
@@ -173,9 +376,18 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
         let entry = entry.map_err(|error| format!("读取目录失败：{error}"))?;
         let path = entry.path();
         let dest = to.join(entry.file_name());
-        if path.is_dir() {
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("无法读取 {}：{error}", path.display()))?;
+
+        if is_reparse_point(&path) {
+            append_log(&format!("复制时跳过目录联接/符号链接：{}", path.display()));
+            continue;
+        }
+
+        if file_type.is_dir() {
             copy_dir_recursive(&path, &dest)?;
-        } else {
+        } else if file_type.is_file() {
             fs::copy(&path, &dest)
                 .map_err(|error| format!("无法复制文件 {}：{error}", path.display()))?;
         }
@@ -183,41 +395,102 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn move_dir_into_place(from: &Path, to: &Path) -> Result<(), String> {
-    match rename_with_retry(from, to, 5) {
-        Ok(()) => Ok(()),
-        Err(rename_error) => {
-            // Most likely cross-volume move; fall back to copy + delete.
-            copy_dir_recursive(from, to).map_err(|copy_error| {
-                let _ = fs::remove_dir_all(to);
-                format!("{rename_error}；复制回退也失败：{copy_error}")
-            })?;
-            let _ = fs::remove_dir_all(from);
-            Ok(())
+/// 把 `old_dir` 中不在载荷里的内容复制到 `new_dir`。
+///
+/// - 载荷中已有同名文件：保留载荷版本；
+/// - 载荷中已有同名目录：逐项合并，载荷之外的文件仍然保留；
+/// - 载荷中没有的条目（卸载程序、`sources/`、用户文件等）：整项复制。
+fn preserve_extra_entries(old_dir: &Path, new_dir: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(old_dir)
+        .map_err(|error| format!("无法读取目录 {}：{error}", old_dir.display()))?
+    {
+        let entry = entry.map_err(|error| format!("读取目录失败：{error}"))?;
+        let old_path = entry.path();
+        let new_path = new_dir.join(entry.file_name());
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("无法读取 {}：{error}", old_path.display()))?;
+
+        if is_reparse_point(&old_path) {
+            // 链接指向的数据不在安装目录内，不会被本次更新触碰；链接本身无法在不跟随的
+            // 前提下可靠复制，因此保留在 `.old-*` 备份中并记录到日志。
+            append_log(&format!(
+                "保留内容时跳过目录联接/符号链接（原链接保留在旧版本备份中）：{}",
+                old_path.display()
+            ));
+            continue;
+        }
+
+        if file_type.is_dir() {
+            if new_path.is_dir() {
+                preserve_extra_entries(&old_path, &new_path)?;
+            } else if !new_path.exists() {
+                copy_dir_recursive(&old_path, &new_path)?;
+            }
+        } else if file_type.is_file() && !new_path.exists() {
+            fs::copy(&old_path, &new_path)
+                .map_err(|error| format!("无法复制文件 {}：{error}", old_path.display()))?;
         }
     }
+    Ok(())
 }
 
-/// Swap `target` with `source`, keeping the previous target as a backup directory.
-/// Returns the backup path. On failure the original target is restored.
-pub fn swap_directory(source: &Path, target: &Path) -> Result<PathBuf, String> {
+/// 在安装目录旁准备替换用的新目录：载荷副本（校验 `files.sha256`）+ 载荷之外内容的副本。
+///
+/// 任何一步失败都会删除准备中的目录并返回错误；安装目录保持原样。
+pub fn prepare_replacement(source: &Path, target: &Path) -> Result<PathBuf, String> {
     if !source.is_dir() {
         return Err(format!("更新暂存目录不存在：{}", source.display()));
     }
     if !target.is_dir() {
         return Err(format!("安装目录不存在：{}", target.display()));
     }
-    let name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| "安装目录名称无效".to_string())?;
-    let backup = target.with_file_name(format!("{name}.old-{}", unique_timestamp()));
-    rename_with_retry(target, &backup, 8)?;
-    if let Err(error) = move_dir_into_place(source, target) {
-        let _ = fs::rename(&backup, target);
-        return Err(format!("替换安装目录失败，已回滚：{error}"));
+
+    let staging = sibling_with_suffix(target, "new")?;
+    if staging.exists() {
+        fs::remove_dir_all(&staging)
+            .map_err(|error| format!("无法清理 {}：{error}", staging.display()))?;
     }
+
+    let prepared = copy_dir_recursive(source, &staging)
+        .and_then(|()| verify_staged_directory(&staging))
+        .and_then(|()| preserve_extra_entries(target, &staging));
+
+    if let Err(error) = prepared {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    Ok(staging)
+}
+
+/// 切换安装目录：`target` → `.old-<时间戳>`，然后 `staging` → `target`。
+///
+/// 返回备份目录路径。第二次改名失败时会改回旧目录并检查结果；回滚也失败时旧版本
+/// 保留在备份路径，错误信息中包含该路径。
+pub fn switch_directories(staging: &Path, target: &Path) -> Result<PathBuf, String> {
+    let backup = sibling_with_suffix(target, "old")?;
+    rename_with_retry(target, &backup, 8)?;
+    if let Err(error) = rename_with_retry(staging, target, 8) {
+        return Err(match rename_with_retry(&backup, target, 8) {
+            Ok(()) => format!("替换安装目录失败，已回滚：{error}"),
+            Err(rollback_error) => format!(
+                "替换安装目录失败：{error}；回滚也失败：{rollback_error}。旧版本保留在 {}",
+                backup.display()
+            ),
+        });
+    }
+    let _ = fs::write(
+        backup.join(BACKUP_MARKER_NAME),
+        format!("created={}\n", unique_timestamp()),
+    );
     Ok(backup)
+}
+
+/// Prepare and switch in one step, keeping the previous target as a backup directory.
+/// Returns the backup path. On failure the original target is left in place.
+pub fn swap_directory(source: &Path, target: &Path) -> Result<PathBuf, String> {
+    let staging = prepare_replacement(source, target)?;
+    switch_directories(&staging, target)
 }
 
 fn spawn_detached(
@@ -241,99 +514,96 @@ fn spawn_detached(
         .map_err(|error| format!("无法启动 {}：{error}", exe.display()))
 }
 
-/// Entry point for `frameshelf.exe --apply-update`.
-pub fn run_apply_update(args: &ApplyArgs) -> Result<(), String> {
-    // Never hold a working-directory handle inside the install directory we are
-    // about to rename (Windows rejects directory renames while a process cwd is inside).
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let _ = std::env::set_current_dir(dir);
+/// 观察新版本进程：窗口内以成功状态退出或一直存活视为正常，否则返回失败原因。
+fn watch_new_process(child: &mut std::process::Child) -> Option<String> {
+    let deadline = Instant::now() + HEALTH_CHECK_WINDOW;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return None,
+            Ok(Some(status)) => return Some(format!("新版本启动后立即退出（{status}）")),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => return Some(format!("无法确认新版本状态：{error}")),
+        }
     }
-    append_log(&format!(
-        "apply start pid={} source={} target={} restart={}",
-        args.wait_pid,
-        args.source.display(),
-        args.target.display(),
-        args.restart.display()
-    ));
-    if !wait_for_process_exit(args.wait_pid, 60_000)? {
-        let message = "等待旧版本退出超时，已取消更新".to_string();
-        append_log(&format!("apply abort: {message}"));
-        return Err(message);
-    }
-    if !args.source.is_dir() {
-        let message = format!("更新暂存目录不存在：{}", args.source.display());
-        append_log(&format!("apply abort: {message}"));
-        return Err(message);
-    }
-    if !args.target.is_dir() {
-        let message = format!("安装目录不存在：{}", args.target.display());
-        append_log(&format!("apply abort: {message}"));
-        return Err(message);
-    }
-    let backup = match swap_directory(&args.source, &args.target) {
+}
+
+/// 尽力重新启动旧版本（更新中止或回滚成功后）。
+fn restart_old_version(target: &Path, restart_args: &[String]) -> Result<(), String> {
+    let old_exe = target.join(APP_EXE_NAME);
+    spawn_detached(&old_exe, restart_args, Some(target)).map(|_| ())
+}
+
+/// 新版本无法启动时把旧版本改回原位；每一步都检查结果，失败时保留所有目录。
+fn rollback_to_backup(
+    backup: &Path,
+    target: &Path,
+    reason: &str,
+    restart_args: &[String],
+) -> String {
+    let mut notes = vec![reason.to_string()];
+    let failed = match sibling_with_suffix(target, "failed") {
         Ok(path) => path,
         Err(error) => {
-            append_log(&format!("apply abort: {error}"));
-            return Err(error);
+            notes.push(format!("{error}；旧版本保留在 {}", backup.display()));
+            return notes.join("；");
         }
     };
-    append_log(&format!("swapped, backup={}", backup.display()));
 
-    let target_exe = args.target.join(APP_EXE_NAME);
-    match spawn_detached(&target_exe, &args.restart_args, Some(&args.target)) {
-        Ok(mut child) => {
-            let deadline = Instant::now() + Duration::from_secs(3);
-            let mut failed: Option<String> = None;
-            while Instant::now() < deadline {
-                match child.try_wait() {
-                    Ok(Some(status)) if status.success() => break,
-                    Ok(Some(status)) => {
-                        failed = Some(format!("新版本启动后立即退出（{status}）"));
-                        break;
-                    }
-                    Ok(None) => thread::sleep(Duration::from_millis(100)),
-                    Err(error) => {
-                        failed = Some(format!("无法确认新版本状态：{error}"));
-                        break;
-                    }
+    match rename_with_retry(target, &failed, 8) {
+        Ok(()) => match rename_with_retry(backup, target, 8) {
+            Ok(()) => {
+                notes.push("已恢复旧版本".to_string());
+                if let Err(error) = restart_old_version(target, restart_args) {
+                    notes.push(error);
+                }
+                // 失败的新版本目录只是副本（旧目录里保有全部原件），可以安全删除。
+                if let Err(error) = fs::remove_dir_all(&failed) {
+                    notes.push(format!("无法清理 {}：{error}", failed.display()));
                 }
             }
-            if let Some(message) = failed {
-                append_log(&format!("apply rollback: {message}"));
-                let failed_dir = args
-                    .target
-                    .with_file_name(format!("FrameShelf.failed-{}", unique_timestamp()));
-                let _ = fs::rename(&args.target, &failed_dir);
-                let _ = fs::rename(&backup, &args.target);
-                let old_exe = args.target.join(APP_EXE_NAME);
-                let _ = spawn_detached(&old_exe, &args.restart_args, Some(&args.target));
-                let _ = fs::remove_dir_all(&failed_dir);
-                return Err(message);
+            Err(error) => {
+                notes.push(format!("回滚失败：{error}"));
+                if rename_with_retry(&failed, target, 8).is_err() {
+                    notes.push(format!(
+                        "安装目录现在缺失；旧版本保留在 {}，新版本保留在 {}",
+                        backup.display(),
+                        failed.display()
+                    ));
+                } else {
+                    notes.push(format!("旧版本保留在 {}", backup.display()));
+                }
             }
-        }
+        },
         Err(error) => {
-            append_log(&format!("apply rollback: {error}"));
-            let failed_dir = args
-                .target
-                .with_file_name(format!("FrameShelf.failed-{}", unique_timestamp()));
-            let _ = fs::rename(&args.target, &failed_dir);
-            let _ = fs::rename(&backup, &args.target);
-            let old_exe = args.target.join(APP_EXE_NAME);
-            let _ = spawn_detached(&old_exe, &args.restart_args, Some(&args.target));
-            let _ = fs::remove_dir_all(&failed_dir);
-            return Err(error);
+            notes.push(format!("无法移开失败的新版本目录：{error}"));
+            notes.push(format!("旧版本保留在 {}", backup.display()));
         }
     }
 
-    let _ = fs::remove_dir_all(&backup);
-    // Remove the extracted stage and downloaded archive left next to the helper
-    // (the helper executable itself stays locked until this process exits).
-    if let Some(stage_dir) = args.source.parent() {
-        let _ = fs::remove_dir_all(stage_dir);
+    notes.join("；")
+}
+
+/// 清理暂存目录与下载包（只处理受控更新目录内的 `stage` 目录）。
+fn cleanup_stage(control_dir: &Path, source: &Path) {
+    let Ok(root) = fs::canonicalize(control_dir) else {
+        return;
+    };
+    let Some(stage_dir) = source.parent() else {
+        return;
+    };
+    if stage_dir.file_name().and_then(|name| name.to_str()) != Some("stage")
+        || !stage_dir.starts_with(&root)
+    {
+        return;
     }
-    if let Some(work_dir) = args.source.parent().and_then(|path| path.parent())
+    let _ = fs::remove_dir_all(stage_dir);
+
+    if let Some(work_dir) = stage_dir.parent()
         && let Ok(entries) = fs::read_dir(work_dir)
     {
         for entry in entries.flatten() {
@@ -347,30 +617,122 @@ pub fn run_apply_update(args: &ApplyArgs) -> Result<(), String> {
             }
         }
     }
-    append_log("apply done");
-    Ok(())
 }
 
-/// Best-effort cleanup of leftover backup/update directories on startup.
+/// 安装目录缺失而存在 `.old-*` 时（上次助手在两次改名之间中断），把旧版本改回原位。
+pub fn recover_interrupted_install(install_dir: &Path) -> bool {
+    if install_dir.is_dir() {
+        return false;
+    }
+    let Some(parent) = install_dir.parent() else {
+        return false;
+    };
+    let Some(name) = install_dir.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let prefix = format!("{name}.old-");
+
+    let mut candidates: Vec<PathBuf> = fs::read_dir(parent)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(&prefix))
+        })
+        .collect();
+    candidates.sort();
+
+    let Some(newest) = candidates.pop() else {
+        return false;
+    };
+    match rename_with_retry(&newest, install_dir, 8) {
+        Ok(()) => {
+            append_log(&format!(
+                "recovered interrupted install: {} -> {}",
+                newest.display(),
+                install_dir.display()
+            ));
+            true
+        }
+        Err(error) => {
+            append_log(&format!("recover interrupted install failed: {error}"));
+            false
+        }
+    }
+}
+
+/// 备份是否已超过保留期。
+fn backup_expired(backup: &Path) -> bool {
+    let created = fs::metadata(backup.join(BACKUP_MARKER_NAME))
+        .and_then(|metadata| metadata.created())
+        .or_else(|_| fs::metadata(backup).and_then(|metadata| metadata.created()));
+    match created {
+        Ok(time) => SystemTime::now()
+            .duration_since(time)
+            .is_ok_and(|age| age > BACKUP_RETENTION),
+        Err(_) => false,
+    }
+}
+
+/// Best-effort cleanup of leftover update directories on startup.
+///
+/// - 安装目录缺失时先尝试从 `.old-*` 恢复；恢复不了就什么都不删；
+/// - 删除残留的 `.new-*` / `.failed-*`（都只是副本）；
+/// - `.old-*` 只在超过保留期、且当前安装目录看起来完好时才删除；
+/// - 更新助手仍在运行时不动受控更新目录。
 pub fn cleanup_stale_artifacts(install_dir: &Path, current_version: &str) {
-    if let Some(name) = install_dir.file_name().and_then(|name| name.to_str()) {
-        let prefix = format!("{name}.old-");
-        let failed_prefix = format!("{name}.failed-");
-        if let Some(parent) = install_dir.parent()
-            && let Ok(entries) = fs::read_dir(parent)
-        {
-            for entry in entries.flatten() {
-                let file_name = entry.file_name();
-                let file_name = file_name.to_string_lossy();
-                if (file_name.starts_with(&prefix) || file_name.starts_with(&failed_prefix))
-                    && entry.path().is_dir()
-                {
-                    let _ = fs::remove_dir_all(entry.path());
-                }
+    let _ = current_version;
+    let recovered = recover_interrupted_install(install_dir);
+
+    let (Some(parent), Some(name)) = (
+        install_dir.parent(),
+        install_dir.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return;
+    };
+    if !recovered && !install_dir.is_dir() {
+        // 没有可恢复的安装目录：不做任何删除，避免毁掉唯一的副本。
+        return;
+    }
+
+    let old_prefix = format!("{name}.old-");
+    let new_prefix = format!("{name}.new-");
+    let failed_prefix = format!("{name}.failed-");
+    let install_healthy = install_dir.join(APP_EXE_NAME).is_file();
+
+    if let Ok(entries) = fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let file_name = entry.file_name();
+            let file_name = file_name.to_string_lossy();
+            if file_name.starts_with(&new_prefix) {
+                // 上次助手在切换前中断留下的副本；原件仍在安装目录（或已恢复的旧版本）中。
+                let _ = fs::remove_dir_all(&path);
+            } else if file_name.starts_with(&failed_prefix) {
+                // 启动失败的新版本副本；旧版本已改回原位，原件都在旧版本里。
+                let _ = fs::remove_dir_all(&path);
+            } else if file_name.starts_with(&old_prefix) && install_healthy && backup_expired(&path)
+            {
+                let _ = fs::remove_dir_all(&path);
             }
         }
     }
+
     let root = updates_root();
+    if helper_in_progress(&root) {
+        return;
+    }
+    let _ = fs::remove_file(root.join(APPLY_LOCK_NAME));
+    let _ = fs::remove_file(root.join(APPLY_REQUEST_NAME));
     if let Ok(entries) = fs::read_dir(&root) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -382,7 +744,6 @@ pub fn cleanup_stale_artifacts(install_dir: &Path, current_version: &str) {
             }
         }
     }
-    let _ = current_version;
 }
 
 /// Quick writability probe for the installation directory before downloading.
@@ -399,53 +760,209 @@ pub fn target_dir_writable(install_dir: &Path) -> bool {
     }
 }
 
+/// Entry point for `frameshelf.exe --apply-update`.
+pub fn run_apply_update(args: &ApplyArgs) -> Result<(), String> {
+    run_apply_update_in(args, &updates_root())
+}
+
+/// [`run_apply_update`] 的可测试版本：受控更新目录由调用方指定。
+pub fn run_apply_update_in(args: &ApplyArgs, control_dir: &Path) -> Result<(), String> {
+    // Never hold a working-directory handle inside the install directory we are
+    // about to rename (Windows rejects directory renames while a process cwd is inside).
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let _ = std::env::set_current_dir(dir);
+    }
+
+    // 拿不到锁说明另一个助手正在处理它自己的请求：不能动它的请求文件。
+    let lock = ApplyLock::acquire(control_dir)?;
+
+    let result = apply_locked(args, control_dir);
+    match &result {
+        Ok(()) => append_log_to(control_dir, "apply done"),
+        Err(error) => append_log_to(control_dir, &format!("apply abort: {error}")),
+    }
+    remove_apply_request(control_dir);
+    drop(lock);
+    result
+}
+
+fn apply_locked(args: &ApplyArgs, control_dir: &Path) -> Result<(), String> {
+    let request = read_apply_request(control_dir, &args.token)?;
+    let (source, target) = validate_request(control_dir, &request)?;
+    append_log_to(
+        control_dir,
+        &format!(
+            "apply start pid={} version={} source={} target={}",
+            args.wait_pid,
+            request.version,
+            source.display(),
+            target.display()
+        ),
+    );
+
+    // 上一次助手可能在两次改名之间中断；先把旧版本放回原位。
+    recover_interrupted_install(&target);
+
+    if !wait_for_process_exit(args.wait_pid, 60_000)? {
+        return Err("等待旧版本退出超时，已取消更新".to_string());
+    }
+    if !source.is_dir() {
+        let _ = restart_old_version(&target, &args.restart_args);
+        return Err(format!("更新暂存目录不存在：{}", source.display()));
+    }
+    if !target.is_dir() {
+        return Err(format!("安装目录不存在：{}", target.display()));
+    }
+
+    let staging = match prepare_replacement(&source, &target) {
+        Ok(path) => path,
+        Err(error) => {
+            let _ = restart_old_version(&target, &args.restart_args);
+            return Err(error);
+        }
+    };
+    let backup = match switch_directories(&staging, &target) {
+        Ok(path) => path,
+        Err(error) => {
+            if target.is_dir() {
+                let _ = restart_old_version(&target, &args.restart_args);
+            }
+            return Err(error);
+        }
+    };
+    append_log_to(
+        control_dir,
+        &format!("switched, backup={}", backup.display()),
+    );
+
+    let target_exe = target.join(APP_EXE_NAME);
+    let failure = match spawn_detached(&target_exe, &args.restart_args, Some(&target)) {
+        Ok(mut child) => watch_new_process(&mut child),
+        Err(error) => Some(error),
+    };
+
+    if let Some(reason) = failure {
+        let message = rollback_to_backup(&backup, &target, &reason, &args.restart_args);
+        append_log_to(control_dir, &format!("apply rollback: {message}"));
+        return Err(message);
+    }
+
+    // 旧版本目录保留到过期后再由启动清理删除，便于新版有问题时手动回退。
+    append_log_to(
+        control_dir,
+        &format!("backup retained at {}", backup.display()),
+    );
+    cleanup_stage(control_dir, &source);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::package::build_files_manifest;
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    fn write_staged_payload(source: &Path) {
+        fs::create_dir_all(source).unwrap();
+        fs::write(source.join("frameshelf.exe"), b"new").unwrap();
+        let manifest = build_files_manifest(source).unwrap();
+        fs::write(source.join("files.sha256"), manifest).unwrap();
+    }
 
     #[test]
     fn parses_apply_arguments() {
-        let args: Vec<String> = [
+        let parsed = parse_apply_args(&strings(&[
             "--apply-update",
             "--wait-pid",
             "1234",
-            "--source",
-            r"C:\stage\FrameShelf",
-            "--target",
-            r"C:\Apps\FrameShelf",
-            "--restart",
-            r"C:\Apps\FrameShelf\frameshelf.exe",
-        ]
-        .iter()
-        .map(|value| value.to_string())
-        .collect();
-        let parsed = parse_apply_args(&args).unwrap();
+            "--token",
+            "abc",
+            "--restart-arg",
+            "--library",
+            "--restart-arg",
+            r"C:\Lib",
+        ]))
+        .unwrap()
+        .unwrap();
         assert_eq!(parsed.wait_pid, 1234);
-        assert_eq!(parsed.source, PathBuf::from(r"C:\stage\FrameShelf"));
-        assert_eq!(parsed.target, PathBuf::from(r"C:\Apps\FrameShelf"));
-        assert_eq!(
-            parsed.restart,
-            PathBuf::from(r"C:\Apps\FrameShelf\frameshelf.exe")
-        );
+        assert_eq!(parsed.token, "abc");
+        assert_eq!(parsed.restart_args, vec!["--library", r"C:\Lib"]);
         assert!(parse_apply_args(&["--version".to_string()]).is_none());
     }
 
     #[test]
-    fn swaps_directories_and_keeps_backup() {
+    fn malformed_apply_arguments_are_rejected() {
+        for args in [
+            vec!["--apply-update"],
+            vec![
+                "--apply-update",
+                "--wait-pid",
+                "not-a-pid",
+                "--token",
+                "abc",
+            ],
+            vec!["--apply-update", "--token"],
+            vec!["--apply-update", "--token", "abc", "--restart-arg"],
+            vec!["--apply-update", "--token", "abc", "--target", r"C:\Apps"],
+        ] {
+            assert!(
+                parse_apply_args(&strings(&args)).unwrap().is_err(),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn swaps_directories_preserving_extras_and_keeps_backup() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("FrameShelf");
         let source = dir.path().join("stage").join("FrameShelf");
         fs::create_dir_all(&target).unwrap();
-        fs::create_dir_all(&source).unwrap();
         fs::write(target.join("frameshelf.exe"), b"old").unwrap();
         fs::write(target.join("old-only.txt"), b"old").unwrap();
-        fs::write(source.join("frameshelf.exe"), b"new").unwrap();
+        fs::write(target.join("unins000.exe"), b"uninstaller").unwrap();
+        fs::create_dir_all(target.join("sources")).unwrap();
+        fs::write(target.join("sources").join("README.md"), b"src").unwrap();
+        fs::create_dir_all(target.join("licenses")).unwrap();
+        fs::write(target.join("licenses").join("OLD.txt"), b"old-license").unwrap();
+        write_staged_payload(&source);
+        fs::create_dir_all(source.join("licenses")).unwrap();
+        fs::write(source.join("licenses").join("NEW.txt"), b"new-license").unwrap();
+        let manifest = build_files_manifest(&source).unwrap();
+        fs::write(source.join("files.sha256"), manifest).unwrap();
 
         let backup = swap_directory(&source, &target).unwrap();
+
+        // 载荷覆盖同名文件。
         assert_eq!(fs::read(target.join("frameshelf.exe")).unwrap(), b"new");
-        assert!(!target.join("old-only.txt").exists());
+        // 载荷之外的内容全部保留。
+        assert_eq!(fs::read(target.join("old-only.txt")).unwrap(), b"old");
+        assert_eq!(
+            fs::read(target.join("unins000.exe")).unwrap(),
+            b"uninstaller"
+        );
+        assert_eq!(
+            fs::read(target.join("sources").join("README.md")).unwrap(),
+            b"src"
+        );
+        // 同名目录逐项合并。
+        assert_eq!(
+            fs::read(target.join("licenses").join("OLD.txt")).unwrap(),
+            b"old-license"
+        );
+        assert_eq!(
+            fs::read(target.join("licenses").join("NEW.txt")).unwrap(),
+            b"new-license"
+        );
+        // 旧版本目录原样保留。
         assert_eq!(fs::read(backup.join("frameshelf.exe")).unwrap(), b"old");
         assert!(backup.is_dir());
+        assert!(!dir.path().join("FrameShelf.new-0").exists());
         fs::remove_dir_all(&backup).unwrap();
     }
 
@@ -458,5 +975,102 @@ mod tests {
         let error = swap_directory(&dir.path().join("missing"), &target).unwrap_err();
         assert!(error.contains("不存在"));
         assert_eq!(fs::read(target.join("frameshelf.exe")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn prepare_rejects_tampered_staged_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("FrameShelf");
+        let source = dir.path().join("stage").join("FrameShelf");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("frameshelf.exe"), b"old").unwrap();
+        write_staged_payload(&source);
+        fs::write(source.join("frameshelf.exe"), b"tampered").unwrap();
+
+        let error = prepare_replacement(&source, &target).unwrap_err();
+        assert!(error.contains("校验失败"), "{error}");
+        assert_eq!(fs::read(target.join("frameshelf.exe")).unwrap(), b"old");
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            !leftovers.iter().any(|name| name.contains(".new-")),
+            "{leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn recovers_interrupted_install_from_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("FrameShelf");
+        let backup = dir.path().join("FrameShelf.old-1");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("frameshelf.exe"), b"old").unwrap();
+
+        assert!(recover_interrupted_install(&target));
+        assert_eq!(fs::read(target.join("frameshelf.exe")).unwrap(), b"old");
+        assert!(!backup.exists());
+        // 安装目录存在时不做任何事。
+        assert!(!recover_interrupted_install(&target));
+    }
+
+    #[test]
+    fn cleanup_keeps_recent_backup_and_removes_failed_and_new_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("FrameShelf");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("frameshelf.exe"), b"new").unwrap();
+
+        let backup = dir.path().join("FrameShelf.old-1");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("frameshelf.exe"), b"old").unwrap();
+        fs::write(backup.join(BACKUP_MARKER_NAME), "created=1\n").unwrap();
+
+        let failed = dir.path().join("FrameShelf.failed-1");
+        fs::create_dir_all(&failed).unwrap();
+        let staging = dir.path().join("FrameShelf.new-1");
+        fs::create_dir_all(&staging).unwrap();
+
+        cleanup_stale_artifacts(&target, "1.0.0");
+
+        assert!(backup.is_dir(), "未过期的备份必须保留");
+        assert!(!failed.exists());
+        assert!(!staging.exists());
+    }
+
+    #[test]
+    fn helper_rejects_request_outside_control_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = dir.path().join("updates");
+        let source = dir.path().join("elsewhere").join("FrameShelf");
+        write_staged_payload(&source);
+        fs::create_dir_all(&control).unwrap();
+        let request = ApplyRequest {
+            token: "t".to_string(),
+            target: dir.path().join("install").to_string_lossy().into_owned(),
+            source: source.to_string_lossy().into_owned(),
+            version: "9.9.9".to_string(),
+        };
+        let error = validate_request(&control, &request).unwrap_err();
+        assert!(error.contains("受控更新目录"), "{error}");
+    }
+
+    #[test]
+    fn helper_rejects_wrong_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = dir.path().join("updates");
+        write_apply_request(
+            &control,
+            "right",
+            &dir.path().join("install"),
+            &dir.path().join("updates").join("stage").join("FrameShelf"),
+            "9.9.9",
+        )
+        .unwrap();
+        let error = read_apply_request(&control, "wrong").unwrap_err();
+        assert!(error.contains("令牌"), "{error}");
+        assert!(read_apply_request(&control, "right").is_ok());
     }
 }

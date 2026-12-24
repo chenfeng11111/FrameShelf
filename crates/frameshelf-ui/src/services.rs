@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::Library;
 use frameshelf_core::rules::natural_sort::{NameComparer, PortableNaturalComparer};
 use frameshelf_core::services::library::format_utc_now;
@@ -20,7 +21,7 @@ use crate::thumbs::RgbaBitmap;
 
 /// Decodes a cached JPEG thumbnail to RGBA for display.
 pub trait ThumbnailBitmapLoader: Send + Sync {
-    fn load_thumbnail(&self, thumbnail_path: &Path) -> Option<RgbaBitmap>;
+    fn load_thumbnail(&self, thumbnail_path: &Path, cancel: &CancelToken) -> Option<RgbaBitmap>;
 }
 
 /// A decoded animation delivered to the UI layer.
@@ -35,11 +36,21 @@ pub struct AnimatedBitmap {
 
 /// Decodes an original image file to RGBA (downscaled, EXIF-oriented).
 pub trait ImageBitmapLoader: Send + Sync {
-    fn load_image(&self, path: &Path, max_long_side: u32) -> Option<RgbaBitmap>;
+    fn load_image(
+        &self,
+        path: &Path,
+        max_long_side: u32,
+        cancel: &CancelToken,
+    ) -> Option<RgbaBitmap>;
 
     /// Decode an animated image (GIF, APNG, ...). Returning `None` falls back
     /// to the static image path; single-frame results should return `None`.
-    fn load_animation(&self, _path: &Path, _max_long_side: u32) -> Option<AnimatedBitmap> {
+    fn load_animation(
+        &self,
+        _path: &Path,
+        _max_long_side: u32,
+        _cancel: &CancelToken,
+    ) -> Option<AnimatedBitmap> {
         None
     }
 }
@@ -138,11 +149,17 @@ impl LibraryServices {
 
 /// Opens or creates a library and wires up all services for it.
 ///
-/// 打开旧版数据时仅做最简单的尝试读取；读取失败则丢弃旧数据并按新版格式重建，
-/// 此时 `notice` 携带提示文本（由 UI 弹窗告知用户）。
-pub struct OpenLibraryOutcome {
-    pub services: Arc<LibraryServices>,
-    pub notice: Option<String>,
+/// 打开时只有**确认损坏**（清单无法解析、数据库不是 SQLite 或已损坏）才会返回
+/// [`OpenLibraryOutcome::Corrupt`]；此时磁盘上的数据没有被改动，UI 必须先提示用户并在其
+/// 显式确认后调用 [`LibraryFactory::recreate_corrupt`]（旧数据改名为带时间戳的备份后重建）。
+pub enum OpenLibraryOutcome {
+    /// 资源库已打开，可以加载快照。
+    Ready {
+        services: Arc<LibraryServices>,
+        notice: Option<String>,
+    },
+    /// 数据确认损坏，等待用户确认。
+    Corrupt { root_path: String, reason: String },
 }
 
 /// The concrete implementation lives in `frameshelf-app` (real platform and
@@ -155,11 +172,31 @@ pub trait LibraryFactory: Send + Sync {
         name: Option<&str>,
         settings: &frameshelf_core::models::AppSettings,
     ) -> Result<OpenLibraryOutcome, String>;
+
+    /// 用户确认后：把损坏的数据目录改名为带时间戳的备份并按当前格式重建。
+    fn recreate_corrupt(
+        &self,
+        root_path: &str,
+        settings: &frameshelf_core::models::AppSettings,
+    ) -> Result<OpenLibraryOutcome, String>;
 }
 
 /// Pure-core factory without media/platform generators (used by tests and as
 /// a safe fallback when media libraries are unavailable).
 pub struct CoreLibraryFactory;
+
+impl CoreLibraryFactory {
+    fn ready(
+        library: Library,
+        store: Arc<dyn LibraryBackend>,
+        notice: Option<String>,
+    ) -> OpenLibraryOutcome {
+        OpenLibraryOutcome::Ready {
+            services: Arc::new(LibraryServices::minimal(library, store)),
+            notice,
+        }
+    }
+}
 
 impl LibraryFactory for CoreLibraryFactory {
     fn open_or_create(
@@ -177,18 +214,34 @@ impl LibraryFactory for CoreLibraryFactory {
                 (library, store, None)
             }
             None => {
-                let opened = frameshelf_core::services::library::open_or_recreate(root_path)
-                    .map_err(|error| error.to_string())?;
-                let notice = opened.read_failure.map(|reason| {
-                    format!("读取旧版数据失败：{reason}\n已丢弃旧数据，并基于新版重新创建资源库。")
-                });
-                (opened.library, opened.store, notice)
+                return match frameshelf_core::services::library::open_checked(root_path)
+                    .map_err(|error| error.to_string())?
+                {
+                    frameshelf_core::services::library::OpenOutcome::Opened(opened) => Ok(
+                        Self::ready(opened.library, opened.store, opened.read_failure),
+                    ),
+                    frameshelf_core::services::library::OpenOutcome::Corrupt {
+                        reason,
+                        root_path,
+                    } => Ok(OpenLibraryOutcome::Corrupt { root_path, reason }),
+                };
             }
         };
-        Ok(OpenLibraryOutcome {
-            services: Arc::new(LibraryServices::minimal(library, store)),
-            notice,
-        })
+        Ok(Self::ready(library, store, notice))
+    }
+
+    fn recreate_corrupt(
+        &self,
+        root_path: &str,
+        _settings: &frameshelf_core::models::AppSettings,
+    ) -> Result<OpenLibraryOutcome, String> {
+        let opened = frameshelf_core::services::library::recreate_after_corruption(root_path)
+            .map_err(|error| error.to_string())?;
+        Ok(Self::ready(
+            opened.library,
+            opened.store,
+            opened.read_failure,
+        ))
     }
 }
 

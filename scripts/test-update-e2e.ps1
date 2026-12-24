@@ -8,8 +8,9 @@
     copy of the given executable plus a marker file. Verifies:
       - download, SHA-256 verification, files.sha256 verification and staging
         (both legacy full-package download and incremental file-list updates);
-      - helper handoff: old process exits, install directory is swapped, new app
-        is restarted, backup directory is removed;
+      - helper handoff: old process exits, install directory is switched, new app
+        is restarted, payload-external files are preserved and the previous
+        installation is retained as FrameShelf.old-*;
       - a manifest with a bad asset hash fails without modifying the install.
 
     Requires UPDATE_SIGNING_KEY (matching the embedded UPDATE_PUBLIC_KEY_HEX) to
@@ -153,25 +154,31 @@ try {
 $installedExe = Join-Path $oldApp 'frameshelf.exe'
 $deadline = (Get-Date).AddSeconds(20)
 while ((Get-Date) -lt $deadline) {
-    if ((Test-Path -LiteralPath (Join-Path $oldApp 'new-marker.txt')) -and -not (Test-Path -LiteralPath (Join-Path $oldApp 'old-marker.txt'))) { break }
+    if (Test-Path -LiteralPath (Join-Path $oldApp 'new-marker.txt')) { break }
     Start-Sleep -Milliseconds 250
 }
-$swapped = (Test-Path -LiteralPath (Join-Path $oldApp 'new-marker.txt')) -and -not (Test-Path -LiteralPath (Join-Path $oldApp 'old-marker.txt'))
+$swapped = Test-Path -LiteralPath (Join-Path $oldApp 'new-marker.txt')
 if (-not $swapped) {
     $log = Join-Path $isolation 'FrameShelf\updates\apply.log'
     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
     throw 'Update did not swap the install directory.'
 }
 
-# Helper removes the backup after the new app has stayed alive briefly.
-$backupGone = $false
-$deadline = (Get-Date).AddSeconds(15)
-while ((Get-Date) -lt $deadline) {
-    $backups = @(Get-ChildItem -LiteralPath (Split-Path -Parent $oldApp) -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
-    if ($backups.Count -eq 0) { $backupGone = $true; break }
-    Start-Sleep -Milliseconds 250
+# Payload-external files must be preserved (never deleted).
+if (-not (Test-Path -LiteralPath (Join-Path $oldApp 'old-marker.txt'))) {
+    throw 'Payload-external file old-marker.txt was not preserved.'
 }
-if (-not $backupGone) { throw 'Backup directory FrameShelf.old-* was not cleaned.' }
+
+# The previous installation is retained as FrameShelf.old-* (not deleted right
+# after the update) and must still contain the original files.
+$backups = @(Get-ChildItem -LiteralPath (Split-Path -Parent $oldApp) -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
+if ($backups.Count -ne 1) { throw "Expected exactly one retained backup directory FrameShelf.old-*, found $($backups.Count)." }
+if (-not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'old-marker.txt'))) {
+    throw 'Backup directory does not contain the previous installation.'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'new-marker.txt'))) {
+    throw 'Backup directory unexpectedly contains files from the new version.'
+}
 
 # Stop the restarted new app (started in normal UI mode by the helper).
 $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $installedExe })

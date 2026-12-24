@@ -48,7 +48,7 @@ impl ThumbnailProvider for FakeThumbProvider {
 
 struct FakeThumbLoader;
 impl ThumbnailBitmapLoader for FakeThumbLoader {
-    fn load_thumbnail(&self, _path: &Path) -> Option<RgbaBitmap> {
+    fn load_thumbnail(&self, _path: &Path, _cancel: &CancelToken) -> Option<RgbaBitmap> {
         Some(RgbaBitmap {
             width: 8,
             height: 8,
@@ -59,7 +59,7 @@ impl ThumbnailBitmapLoader for FakeThumbLoader {
 
 struct FakeImageLoader;
 impl ImageBitmapLoader for FakeImageLoader {
-    fn load_image(&self, _path: &Path, _max: u32) -> Option<RgbaBitmap> {
+    fn load_image(&self, _path: &Path, _max: u32, _cancel: &CancelToken) -> Option<RgbaBitmap> {
         Some(RgbaBitmap {
             width: 1000,
             height: 500,
@@ -67,7 +67,12 @@ impl ImageBitmapLoader for FakeImageLoader {
         })
     }
 
-    fn load_animation(&self, path: &Path, _max: u32) -> Option<AnimatedBitmap> {
+    fn load_animation(
+        &self,
+        path: &Path,
+        _max: u32,
+        _cancel: &CancelToken,
+    ) -> Option<AnimatedBitmap> {
         if path
             .extension()
             .and_then(|ext| ext.to_str())

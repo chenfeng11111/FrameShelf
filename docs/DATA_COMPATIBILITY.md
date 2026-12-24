@@ -241,6 +241,7 @@
 - 读取（`Load` → `ReadSettings`）：
   - 文件不存在 → 使用 `AppSettings` 默认值（`App/Services/AppSettingsService.cs:142-147`）。
   - 反序列化抛出任何异常，或结果为 `null` → 视为损坏：`MoveToBadFile()` 把原文件改名为 `settings.json.bad`（覆盖已有 `.bad`，失败忽略），并使用默认值（`App/Services/AppSettingsService.cs:50-65,152-155,323-336`）。
+    - **Rust 版（2026-12 起收紧）**：只有 JSON 解析失败才视为损坏，改名为 `settings.json.bad-<唯一标识>`（绝不覆盖已有备份）；读取失败（权限、共享冲突等 IO 错误）时文件保持原样，本次会话不保存设置。
   - 读取成功后立即执行 `Sanitize`（见 §4.2 各字段的边界处理），再用 `CopyInto` 把值复制进长期存在的 `_current` 实例（`App/Services/AppSettingsService.cs:64,157,161-225,295-315`）。
 - 保存（`Save`）：创建目录 → 序列化 `_current` → 写入同目录临时文件 `.<文件名>.<Guid:N>.tmp` → `File.Move(temp, settings.json, overwrite: true)` 原子替换 → `finally` 清理残余临时文件（`App/Services/AppSettingsService.cs:68-99`）。
 - 旧字段写回规则：`leftColumnWidth`、`rightColumnWidth` 标记 `[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]`，读取时被换算并清空（§4.3），因此**保存时不再写入**这两个字段（`App/Models/AppSettings.cs:38-47`；`App/Services/AppSettingsService.cs:285-286`；测试 `legacy/wpf/tests/FrameShelf.App.Tests/AppSettingsServiceTests.cs:183-212`）。
@@ -360,13 +361,13 @@
 4. `PRAGMA journal_mode = WAL` 与每连接 `PRAGMA foreign_keys = ON`；`schema_version = '1'` 与 `folder_sort_mode` 的键名、取值、语义（§3.1、§3.5；`App/Services/SqliteLibraryStore.cs:146-150,160-193,767-790,843-855,1641-1643`）。
 5. 时间戳格式（UTC ISO 8601 `"O"`）与读写兼容；路径/文件夹使用 Windows 相对/绝对路径与 `folder` 根为空字符串的约定（§3.4、§5；`App/Services/SqliteLibraryStore.cs:1796-1800`、`App/Models/MediaRecord.cs:14-21,36-39`、`App/Services/ImportService.cs:113,276-312`）。
 6. 缩略图 JPEG 格式、480 像素框约束、`<id>.jpg` 命名、访问时间写文件、1 GB 默认上限、降到 90% 的清理规则（§1.2；`App/Services/ThumbnailService.cs:19-26,202-204,361-364`、`App/Services/ThumbnailCache.cs:16-23,112-173`、`App/Models/AppSettings.cs:11,87`）。
-7. `settings.json` 的 20 个字段名、类型、默认值、清洗边界与旧像素字段换算逻辑；临时文件原子写入与损坏文件改 `.bad`（§4；`App/Models/AppSettings.cs:10-113`、`App/Services/AppSettingsService.cs:24-28,50-99,161-287,323-336`）。
+7. `settings.json` 的 20 个字段名、类型、默认值、清洗边界与旧像素字段换算逻辑；临时文件原子写入与损坏文件改 `.bad-<唯一标识>`（§4；`App/Models/AppSettings.cs:10-113`、`App/Services/AppSettingsService.cs:24-28,50-99,161-287,323-336`）。
 8. 丢失状态不写入数据库，由打开/刷新时的文件存在性检查得出（§5.4；`App/ViewModels/MediaItemViewModel.cs:72-73`、`App/ViewModels/BrowseViewModel.cs:1170-1249`）。
 9. `rating` 0–5、`kind` 0/1、`location_kind` 0/1、标记备注 ≤ 200 字符、评分备注 ≤ 2000 字符、标签/分组名 ≤ 50 字符等数据值约束（`App/Services/SqliteLibraryStore.cs:36-45,72-78,874-877,1762-1794`、`App/Models/MediaMarker.cs:10,27-32`、`App/Models/RatingNoteRules.cs:10,16-21`）。
 
 ## 7. 允许扩展时的兼容原则（单向：新版读取旧版）
 
-> 兼容方向为**单向且最简单**：尝试读取旧版创建的资源库、`settings.json` 与缩略图缓存；读取成功则使用，读取失败则提示用户并丢弃旧数据（旧资源库 `.frameshelf` 改名 `.frameshelf.discarded`，旧设置改名 `settings.json.bad`），基于新版重新创建数据。不要求旧版 WPF 能打开或读取新版数据。
+> 兼容方向为**单向**（新版读旧版）：尝试读取旧版创建的资源库、`settings.json` 与缩略图缓存；读取成功则使用。读取失败时，只有**确认损坏**（JSON 无法解析、数据库不是 SQLite 或已损坏）才提示用户并在其显式确认后丢弃旧数据（旧资源库 `.frameshelf` 改名为 `.frameshelf.discarded-<时间戳>`，旧设置改名为 `settings.json.bad-<唯一标识>`，绝不覆盖或删除已有备份），基于新版重新创建；IO 错误、数据库被占用、格式版本不受支持等一律原样报错，不丢弃数据。（旧版 WPF 的行为是任何读取失败都改名丢弃，见 §4.1。）不要求旧版 WPF 能打开或读取新版数据。
 
 1. **新增 SQLite 列**：必须可空或带默认值，并写进 `CREATE TABLE IF NOT EXISTS` 的新库建表语句；对旧库用幂等补列（`PRAGMA table_info(...)` 检查后 `ALTER TABLE ... ADD COLUMN`，如 `tags.group_id` 的做法 `App/Services/SqliteLibraryStore.cs:201-234`），**不提升或最后才提升 `schema_version`**；新增列不得改变既有列语义或破坏新版对旧库的读取。
 2. **新增 SQLite 表 / 索引**：只用 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`（与 `tag_groups`、`media_markers`、`folder_order` 相同，见 `App/Services/SqliteLibraryStore.cs:58-88`），不提升 `schema_version`；新版读取旧库时忽略并保留未知表/索引。

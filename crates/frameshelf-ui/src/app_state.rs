@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc::{Receiver, SendError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -513,6 +514,8 @@ pub struct PreviewState {
     pub is_loading: bool,
     pub message: Option<String>,
     pub load_token: u64,
+    /// 正在进行的预览图片解码任务的取消令牌；切换选择时取消上一个任务。
+    pub image_cancel: Option<CancelToken>,
     pub markers: Vec<MediaMarker>,
     pub marker_editing_enabled: bool,
     pub marker_load_token: u64,
@@ -559,6 +562,7 @@ impl PreviewState {
             is_loading: false,
             message: None,
             load_token: 0,
+            image_cancel: None,
             markers: Vec::new(),
             marker_editing_enabled,
             marker_load_token: 0,
@@ -746,6 +750,45 @@ pub struct LibraryState {
     pub total_media_count: usize,
     pub rating_note: String,
     pub generation: u64,
+}
+
+/// 进行中的文件操作（移动、重命名、删除、导入、封面写入、资源库重建）计数器。
+///
+/// 后台任务持有 [`FileOpGuard`]，任务结束（含 panic）时自动减一。退出进程、安装更新与
+/// 关闭窗口前必须确认计数为 0，否则会留下“文件已移动、记录未更新”之类的状态。
+#[derive(Clone, Default)]
+pub struct FileOpTracker {
+    active: Arc<AtomicUsize>,
+}
+
+impl FileOpTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记一次文件操作；返回的守卫必须随任务一起移动到后台线程。
+    pub fn begin(&self) -> FileOpGuard {
+        self.active.fetch_add(1, AtomicOrdering::SeqCst);
+        FileOpGuard {
+            active: Arc::clone(&self.active),
+        }
+    }
+
+    /// 当前进行中的文件操作数量。
+    pub fn active(&self) -> usize {
+        self.active.load(AtomicOrdering::SeqCst)
+    }
+}
+
+/// 一次进行中的文件操作；丢弃时计数减一。
+pub struct FileOpGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl Drop for FileOpGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, AtomicOrdering::SeqCst);
+    }
 }
 
 impl Default for LibraryState {
@@ -938,6 +981,10 @@ pub enum MessageAction {
         group_id: i64,
         name: String,
     },
+    /// 用户确认丢弃损坏的资源库数据并重建。
+    RecreateCorruptLibrary {
+        root_path: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1089,6 +1136,8 @@ pub struct AppState {
     pub duplicate_counters: DuplicateCounters,
     pub last_window_title: String,
     pub update: UpdateUiState,
+    /// 进行中的文件操作计数（退出/安装更新/关窗前必须为 0）。
+    pub file_ops: FileOpTracker,
 }
 
 #[derive(Default)]
@@ -1150,6 +1199,7 @@ impl AppState {
             duplicate_counters: DuplicateCounters::default(),
             last_window_title: "FrameShelf".to_string(),
             update: UpdateUiState::default(),
+            file_ops: FileOpTracker::new(),
         }
     }
 
@@ -1159,6 +1209,16 @@ impl AppState {
 
     pub fn is_busy(&self) -> bool {
         self.library.is_busy
+    }
+
+    /// 登记一次会改动磁盘文件的后台操作；守卫必须移动到任务闭包中。
+    pub fn begin_file_op(&self) -> FileOpGuard {
+        self.file_ops.begin()
+    }
+
+    /// 当前进行中的文件操作数量。
+    pub fn file_ops_active(&self) -> usize {
+        self.file_ops.active()
     }
 
     pub fn services(&self) -> Option<Arc<LibraryServices>> {

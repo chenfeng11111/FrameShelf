@@ -93,12 +93,16 @@ impl Library {
     }
 
     /// 当路径位于资源库文件夹内、且不在数据目录中时返回 `true`。
+    ///
+    /// 数据目录指任意层级中名为 `.frameshelf` 的目录（不区分大小写）。
     pub fn contains_file(&self, full_path: &str) -> bool {
         self.try_get_relative_path(full_path)
             .is_some_and(|relative| relative != "." && !is_data_path(&relative))
     }
 
     /// 当路径为资源库文件夹本身或其内部的某个文件夹（不含数据目录）时返回 `true`。
+    ///
+    /// 数据目录指任意层级中名为 `.frameshelf` 的目录（不区分大小写）。
     pub fn contains_folder(&self, full_path: &str) -> bool {
         self.try_get_relative_path(full_path)
             .is_some_and(|relative| !is_data_path(&relative))
@@ -142,15 +146,17 @@ impl Library {
     }
 }
 
-/// 判断相对路径是否位于 `.frameshelf` 数据目录中（不区分大小写）。
+/// 判断相对路径是否位于 `.frameshelf` 数据目录中（任意层级，不区分大小写）。
 fn is_data_path(relative_path: &str) -> bool {
-    matches!(
-        Path::new(relative_path).components().next(),
-        Some(Component::Normal(name))
-            if name
-                .to_string_lossy()
-                .eq_ignore_ascii_case(Library::DATA_DIRECTORY_NAME)
-    )
+    Path::new(relative_path).components().any(|component| {
+        matches!(
+            component,
+            Component::Normal(name)
+                if name
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(Library::DATA_DIRECTORY_NAME)
+        )
+    })
 }
 
 /// 把路径转为绝对路径并做词法规范化（折叠 `.` 与 `..`），不访问文件系统。

@@ -93,7 +93,7 @@ impl AppState {
                         return;
                     }
                     let bitmap = match (path, loader) {
-                        (Some(path), Some(loader)) => loader.load_thumbnail(&path),
+                        (Some(path), Some(loader)) => loader.load_thumbnail(&path, &cancel),
                         _ => None,
                     };
                     if cancel.is_cancelled() {
@@ -158,7 +158,7 @@ impl AppState {
         let Some(loader) = services.thumbnail_loader.clone() else {
             return false;
         };
-        let bitmap = path.and_then(|path| loader.load_thumbnail(&path));
+        let bitmap = path.and_then(|path| loader.load_thumbnail(&path, &cancel));
         match bitmap {
             Some(bitmap) => {
                 let token = self

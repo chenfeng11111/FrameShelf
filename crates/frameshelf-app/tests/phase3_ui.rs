@@ -48,7 +48,7 @@ impl ThumbnailProvider for FakeThumbProvider {
 
 struct FakeThumbLoader;
 impl ThumbnailBitmapLoader for FakeThumbLoader {
-    fn load_thumbnail(&self, _path: &Path) -> Option<RgbaBitmap> {
+    fn load_thumbnail(&self, _path: &Path, _cancel: &CancelToken) -> Option<RgbaBitmap> {
         Some(RgbaBitmap {
             width: 8,
             height: 8,
@@ -59,7 +59,7 @@ impl ThumbnailBitmapLoader for FakeThumbLoader {
 
 struct FakeImageLoader;
 impl ImageBitmapLoader for FakeImageLoader {
-    fn load_image(&self, _path: &Path, _max: u32) -> Option<RgbaBitmap> {
+    fn load_image(&self, _path: &Path, _max: u32, _cancel: &CancelToken) -> Option<RgbaBitmap> {
         Some(RgbaBitmap {
             width: 16,
             height: 16,
@@ -1529,7 +1529,7 @@ fn new_library_dialog_creates_and_opens_library_and_reports_open_failure() {
 }
 
 #[test]
-fn corrupt_legacy_library_is_discarded_and_recreated_with_notice() {
+fn corrupt_legacy_library_requires_confirmation_before_recreating() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("BrokenLegacy");
     let data_dir = folder.join(".frameshelf");
@@ -1538,7 +1538,39 @@ fn corrupt_legacy_library_is_discarded_and_recreated_with_notice() {
 
     let mut rt = runtime_with(AppState::default());
     rt.update(|s, _| s.open_library_async(folder.to_string_lossy().into_owned(), None));
-    wait_until(&mut rt, "library recreated after legacy failure", |s| {
+    wait_until(&mut rt, "corruption reported", |s| s.message.is_some());
+
+    // 未经确认：磁盘数据原样保留，资源库没有打开。
+    assert!(
+        rt.state
+            .message
+            .as_ref()
+            .is_some_and(|m| m.kind == frameshelf_ui::app_state::MessageKind::Confirm)
+    );
+    assert!(!rt.state.has_library());
+    assert_eq!(
+        fs::read_to_string(data_dir.join("library.json")).unwrap(),
+        "{ broken"
+    );
+    let discarded = || -> Vec<PathBuf> {
+        fs::read_dir(&folder)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.starts_with(".frameshelf.discarded-"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert!(discarded().is_empty());
+
+    rt.click("dialog-message-ok");
+    wait_until(&mut rt, "library recreated after confirmation", |s| {
         s.has_library() && s.message.is_some()
     });
 
@@ -1549,10 +1581,19 @@ fn corrupt_legacy_library_is_discarded_and_recreated_with_notice() {
             .is_some_and(|m| m.kind == frameshelf_ui::app_state::MessageKind::Info)
     );
     let message = rt.state.message.as_ref().unwrap().message.clone();
-    assert!(message.contains("已丢弃旧数据"), "message={message}");
+    assert!(
+        message.contains(".frameshelf.discarded-"),
+        "message={message}"
+    );
     assert_eq!(rt.state.library.display_name, "BrokenLegacy");
     assert!(folder.join(".frameshelf").join("library.json").is_file());
-    assert!(folder.join(".frameshelf.discarded").is_dir());
+    // 旧数据保留为带时间戳的备份，没有被删除。
+    let backups = discarded();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert_eq!(
+        fs::read_to_string(backups[0].join("library.json")).unwrap(),
+        "{ broken"
+    );
     assert!(!rt.state.is_busy());
 
     rt.click("dialog-message-ok");

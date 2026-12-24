@@ -128,3 +128,27 @@ fn about_dialog_offers_check_update_button() {
     assert!(rt.find("dialog-message-extra").is_some());
     assert!(rt.find("dialog-message-ok").is_some());
 }
+
+#[test]
+fn install_update_is_blocked_while_a_file_operation_is_running() {
+    let mut state = AppState::default();
+    state.dialog = Some(DialogState::Update(UpdateDialogState::Ready {
+        info: info(),
+    }));
+
+    let guard = state.begin_file_op();
+    assert_eq!(state.file_ops_active(), 1);
+
+    state.install_update_now();
+
+    // 仍停留在 Ready 并弹出提示：没有进入 Installing，更不会退出进程。
+    assert!(matches!(
+        state.dialog,
+        Some(DialogState::Update(UpdateDialogState::Ready { .. }))
+    ));
+    let message = state.message.as_ref().expect("应提示有文件操作正在进行");
+    assert!(message.message.contains("文件操作"), "{}", message.message);
+
+    drop(guard);
+    assert_eq!(state.file_ops_active(), 0);
+}

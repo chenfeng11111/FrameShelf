@@ -308,11 +308,17 @@ impl AppState {
             return;
         };
         let tx = self.make_poster();
+        // 切换选择时取消上一个仍在进行的解码，避免多个全尺寸解码并发占用内存。
+        if let Some(previous) = self.preview.image_cancel.take() {
+            previous.cancel();
+        }
+        let cancel = CancelToken::new();
+        self.preview.image_cancel = Some(cancel.clone());
         self.spawn_task("frameshelf-preview-image", move || {
             let exists = path.is_file();
             let animation: Option<AnimatedBitmap> = if exists && supports_animation {
                 loader
-                    .load_animation(&path, 2048)
+                    .load_animation(&path, 2048, &cancel)
                     .filter(|animation| animation.frames.len() > 1)
             } else {
                 None
@@ -320,7 +326,7 @@ impl AppState {
             let result = if animation.is_some() {
                 None
             } else if exists {
-                loader.load_image(&path, 4096)
+                loader.load_image(&path, 4096, &cancel)
             } else {
                 None
             };
@@ -981,7 +987,9 @@ impl AppState {
         self.set_status("正在生成视频封面…");
 
         let tx = self.make_poster();
+        let file_op = self.begin_file_op();
         self.spawn_task("frameshelf-set-video-cover", move || {
+            let _file_op = file_op;
             let result = capture_and_save_cover(
                 player.as_ref(),
                 provider.as_deref(),

@@ -102,7 +102,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 重新打开（模拟应用启动打开资源库）。
     let reopen_start = Instant::now();
-    let opened = library::open_or_recreate(&root_text)?;
+    let library::OpenOutcome::Opened(opened) = library::open_checked(&root_text)? else {
+        return Err("基准资源库意外损坏".into());
+    };
     let reopen_ms = elapsed_ms(reopen_start);
     let store = opened.store;
     let backend: &dyn LibraryBackend = &*store;

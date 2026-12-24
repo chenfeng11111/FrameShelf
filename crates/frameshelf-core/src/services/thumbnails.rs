@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
@@ -46,6 +46,9 @@ const ACCESS_WRITE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// 等待串行锁或并发请求时的轮询间隔，用于及时响应取消。
 const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// 等待同一条记录的共享生成任务的最长时间；超过后等待者放弃（leader 仍可继续）。
+const IN_FLIGHT_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// 生成临时文件唯一标识的进程内计数器。
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -405,6 +408,42 @@ impl InFlight {
     }
 }
 
+/// 单飞 leader 的 RAII 守卫。
+///
+/// leader 在 `generate_core` 中 panic 或提前返回时，丢弃守卫会移除共享条目并把状态
+/// 置为“已完成（无缩略图）”，等待者随即被唤醒；否则条目会永远停在 `Pending`，
+/// 该记录此后再也无法生成缩略图。
+struct LeaderGuard<'a> {
+    service: &'a ThumbnailService,
+    key: String,
+    entry: Arc<InFlight>,
+    finished: bool,
+}
+
+impl Drop for LeaderGuard<'_> {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+
+        {
+            let mut in_flight = lock(&self.service.in_flight);
+            if in_flight
+                .get(&self.key)
+                .is_some_and(|current| Arc::ptr_eq(current, &self.entry))
+            {
+                in_flight.remove(&self.key);
+            }
+        }
+
+        let mut state = lock(&self.entry.state);
+        if matches!(*state, InFlightState::Pending) {
+            *state = InFlightState::Done(None);
+            self.entry.changed.notify_all();
+        }
+    }
+}
+
 /// 生成并缓存资源库的缩略图。
 ///
 /// 某条记录的缩略图保存为 `<library>/.frameshelf/thumbnails/<id>.jpg`，当媒体文件在缩略图
@@ -553,6 +592,15 @@ impl ThumbnailService {
                 }
             }
 
+            // leader：守卫保证 panic 或提前返回时条目也会被移除、等待者也会被唤醒，
+            // 否则该记录会永远停在 Pending，此后再也无法生成缩略图。
+            let mut leader = LeaderGuard {
+                service: self,
+                key: key.clone(),
+                entry: Arc::clone(&entry),
+                finished: false,
+            };
+
             let result = self.generate_core(library, record, &media_path, cancel);
             let outcome = match &result {
                 Ok(path) => InFlightState::Done(path.clone()),
@@ -576,6 +624,9 @@ impl ThumbnailService {
                 *state = outcome;
                 entry.changed.notify_all();
             }
+
+            leader.finished = true;
+            drop(leader);
 
             return match result {
                 Ok(path) => Ok(path),
@@ -901,11 +952,16 @@ fn is_fresh(thumbnail_path: &Path, media_path: &Path) -> bool {
 
 fn wait_for_in_flight(entry: &InFlight, cancel: &CancelToken) -> Result<Option<PathBuf>> {
     let mut state = lock(&entry.state);
+    let deadline = Instant::now() + IN_FLIGHT_WAIT_TIMEOUT;
 
     loop {
         match &*state {
             InFlightState::Pending => {
                 cancel.check()?;
+                if Instant::now() >= deadline {
+                    // leader 卡在生成器里（Shell COM / libmpv 阻塞）时不让等待者无限期挂起。
+                    return Err(Error::Other("等待缩略图生成超时。".to_string()));
+                }
                 let (next, _) = entry
                     .changed
                     .wait_timeout(state, WAIT_POLL_INTERVAL)
@@ -988,6 +1044,8 @@ mod tests {
         CancelAfterWrite,
         /// 写出目标文件后返回非取消错误。
         ErrorAfterWrite,
+        /// 第一次调用时 panic（模拟平台代码崩溃），之后的调用返回“无法生成”。
+        PanicOnce,
     }
 
     struct FakeGenerator {
@@ -1081,6 +1139,12 @@ mod tests {
                 FakeBehavior::Skip => return Ok(false),
                 FakeBehavior::Error => {
                     return Err(Error::Other(format!("{} 生成失败", self.name)));
+                }
+                FakeBehavior::PanicOnce => {
+                    if self.calls.load(Ordering::SeqCst) == 1 {
+                        panic!("{} 生成器崩溃", self.name);
+                    }
+                    return Ok(false);
                 }
                 _ => {}
             }
@@ -2590,5 +2654,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn leader_panic_does_not_leave_the_record_pending_forever() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let workspace = tempdir().unwrap();
+        let library = library_in(&workspace);
+        let record = create_record(99, "a.jpg", MediaKind::Image);
+        create_media_file(&library, &record);
+
+        let panicking =
+            Arc::new(FakeGenerator::new("panicking").with_behavior(FakeBehavior::PanicOnce));
+        let working = Arc::new(FakeGenerator::new("working"));
+        let service = Arc::new(service_with(
+            vec![Arc::clone(&panicking), Arc::clone(&working)],
+            &playback(),
+            0,
+        ));
+        let cancel = CancelToken::new();
+
+        // 第一次请求：leader 在生成器中 panic。
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            service.get_thumbnail(&library, &record, &cancel)
+        }));
+        assert!(panicked.is_err(), "第一次请求应以 panic 结束");
+        assert!(
+            lock(&service.in_flight).is_empty(),
+            "panic 后共享条目必须被移除"
+        );
+
+        // 第二次请求：条目没有被卡在 Pending，可以正常生成。
+        let result = service.get_thumbnail(&library, &record, &cancel).unwrap();
+        assert_eq!(Some(thumbnail_path(&library, &record)), result);
+        assert_eq!(1, working.calls());
     }
 }

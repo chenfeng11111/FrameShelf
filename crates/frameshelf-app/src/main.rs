@@ -23,7 +23,7 @@ use frameshelf_core::services::playback::MediaPlaybackCoordinator;
 use frameshelf_core::services::settings::AppSettingsService;
 use frameshelf_core::services::thumbnails::ThumbnailService;
 use frameshelf_core::traits::{ThumbnailGenerator, ThumbnailProvider};
-use frameshelf_media::image::{decode_animated_rgba, decode_image_rgba};
+use frameshelf_media::image::{decode_animated_rgba_with_cancel, decode_image_rgba_with_cancel};
 use frameshelf_media::mpv::{MpvApi, MpvPlayer, PlayerEvent as MediaPlayerEvent, PlayerState};
 use frameshelf_media::{
     MediaInfoReader, MpvThumbnailGenerator, SkiaImageThumbnailGenerator, SkiaThumbnailFingerprinter,
@@ -35,8 +35,8 @@ use frameshelf_platform_win::{
 use frameshelf_ui::app_state::AppState;
 use frameshelf_ui::services::{
     AnimatedBitmap, AppServices, ImageBitmapLoader, LibraryFactory, LibraryServices,
-    PlaybackBackend, PlaybackController, PlayerEvent, PlayerSnapshot, ThumbnailBitmapLoader,
-    WindowActivator,
+    OpenLibraryOutcome, PlaybackBackend, PlaybackController, PlayerEvent, PlayerSnapshot,
+    ThumbnailBitmapLoader, WindowActivator,
 };
 use frameshelf_ui::thumbs::RgbaBitmap;
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -192,8 +192,12 @@ impl WindowActivator for AppWindowActivator {
 struct AppThumbnailLoader;
 
 impl ThumbnailBitmapLoader for AppThumbnailLoader {
-    fn load_thumbnail(&self, thumbnail_path: &Path) -> Option<RgbaBitmap> {
-        decode_image_rgba(thumbnail_path, 960).map(|image| RgbaBitmap {
+    fn load_thumbnail(
+        &self,
+        thumbnail_path: &Path,
+        cancel: &frameshelf_core::cancel::CancelToken,
+    ) -> Option<RgbaBitmap> {
+        decode_image_rgba_with_cancel(thumbnail_path, 960, cancel).map(|image| RgbaBitmap {
             width: image.width,
             height: image.height,
             rgba: image.rgba,
@@ -204,16 +208,26 @@ impl ThumbnailBitmapLoader for AppThumbnailLoader {
 struct AppImageLoader;
 
 impl ImageBitmapLoader for AppImageLoader {
-    fn load_image(&self, path: &Path, max_long_side: u32) -> Option<RgbaBitmap> {
-        decode_image_rgba(path, max_long_side).map(|image| RgbaBitmap {
+    fn load_image(
+        &self,
+        path: &Path,
+        max_long_side: u32,
+        cancel: &frameshelf_core::cancel::CancelToken,
+    ) -> Option<RgbaBitmap> {
+        decode_image_rgba_with_cancel(path, max_long_side, cancel).map(|image| RgbaBitmap {
             width: image.width,
             height: image.height,
             rgba: image.rgba,
         })
     }
 
-    fn load_animation(&self, path: &Path, max_long_side: u32) -> Option<AnimatedBitmap> {
-        let animation = decode_animated_rgba(path, max_long_side)?;
+    fn load_animation(
+        &self,
+        path: &Path,
+        max_long_side: u32,
+        cancel: &frameshelf_core::cancel::CancelToken,
+    ) -> Option<AnimatedBitmap> {
+        let animation = decode_animated_rgba_with_cancel(path, max_long_side, cancel)?;
         if animation.frames.len() <= 1 {
             return None;
         }
@@ -240,34 +254,13 @@ struct AppLibraryFactory {
     mpv_api: Option<Arc<MpvApi>>,
 }
 
-impl LibraryFactory for AppLibraryFactory {
-    fn open_or_create(
+impl AppLibraryFactory {
+    fn build_services(
         &self,
-        root_path: &str,
-        name: Option<&str>,
+        library: frameshelf_core::models::Library,
+        store: Arc<dyn frameshelf_core::traits::LibraryBackend>,
         settings: &AppSettings,
-    ) -> Result<frameshelf_ui::services::OpenLibraryOutcome, String> {
-        let (library, store, notice): (
-            frameshelf_core::models::Library,
-            Arc<dyn frameshelf_core::traits::LibraryBackend>,
-            Option<String>,
-        ) = match name {
-            Some(name) => {
-                let library = frameshelf_core::services::library::create(root_path, name)
-                    .map_err(|error| error.to_string())?;
-                let store = frameshelf_core::services::library::open_store(&library)
-                    .map_err(|error| error.to_string())?;
-                (library, store, None)
-            }
-            None => {
-                let opened = frameshelf_core::services::library::open_or_recreate(root_path)
-                    .map_err(|error| error.to_string())?;
-                let notice = opened.read_failure.map(|reason| {
-                    format!("读取旧版数据失败：{reason}\n已丢弃旧数据，并基于新版重新创建资源库。")
-                });
-                (opened.library, opened.store, notice)
-            }
-        };
+    ) -> Arc<LibraryServices> {
         let playback = Arc::new(MediaPlaybackCoordinator::new());
         let shell = Arc::new(ShellThumbnailGenerator::new());
         let video: Arc<dyn ThumbnailGenerator> = match &self.mpv_api {
@@ -295,22 +288,75 @@ impl LibraryFactory for AppLibraryFactory {
             Arc::new(SkiaThumbnailFingerprinter::new());
         let recycle_bin: Arc<dyn frameshelf_core::traits::RecycleBin> =
             Arc::new(WindowsRecycleBin::new());
-        Ok(frameshelf_ui::services::OpenLibraryOutcome {
-            services: Arc::new(LibraryServices {
-                library,
-                backend: store,
-                thumbnails: Some(thumbnails),
-                metadata_reader,
-                metadata_reader_error,
-                fingerprinter: Some(fingerprinter),
-                recycle_bin: Some(recycle_bin),
-                thumbnail_loader: Some(Arc::new(AppThumbnailLoader)),
-                image_loader: Some(Arc::new(AppImageLoader)),
-                playback,
-                name_comparer: Arc::new(WindowsNameComparer),
-            }),
-            notice,
+        Arc::new(LibraryServices {
+            library,
+            backend: store,
+            thumbnails: Some(thumbnails),
+            metadata_reader,
+            metadata_reader_error,
+            fingerprinter: Some(fingerprinter),
+            recycle_bin: Some(recycle_bin),
+            thumbnail_loader: Some(Arc::new(AppThumbnailLoader)),
+            image_loader: Some(Arc::new(AppImageLoader)),
+            playback,
+            name_comparer: Arc::new(WindowsNameComparer),
         })
+    }
+
+    fn ready(
+        &self,
+        library: frameshelf_core::models::Library,
+        store: Arc<dyn frameshelf_core::traits::LibraryBackend>,
+        settings: &AppSettings,
+        notice: Option<String>,
+    ) -> OpenLibraryOutcome {
+        OpenLibraryOutcome::Ready {
+            services: self.build_services(library, store, settings),
+            notice,
+        }
+    }
+}
+
+impl LibraryFactory for AppLibraryFactory {
+    fn open_or_create(
+        &self,
+        root_path: &str,
+        name: Option<&str>,
+        settings: &AppSettings,
+    ) -> Result<OpenLibraryOutcome, String> {
+        match name {
+            Some(name) => {
+                let library = frameshelf_core::services::library::create(root_path, name)
+                    .map_err(|error| error.to_string())?;
+                let store = frameshelf_core::services::library::open_store(&library)
+                    .map_err(|error| error.to_string())?;
+                Ok(self.ready(library, store, settings, None))
+            }
+            None => {
+                // 只有确认损坏才返回 Corrupt（磁盘数据未被改动），其余错误原样返回。
+                match frameshelf_core::services::library::open_checked(root_path)
+                    .map_err(|error| error.to_string())?
+                {
+                    frameshelf_core::services::library::OpenOutcome::Opened(opened) => {
+                        Ok(self.ready(opened.library, opened.store, settings, opened.read_failure))
+                    }
+                    frameshelf_core::services::library::OpenOutcome::Corrupt {
+                        reason,
+                        root_path,
+                    } => Ok(OpenLibraryOutcome::Corrupt { root_path, reason }),
+                }
+            }
+        }
+    }
+
+    fn recreate_corrupt(
+        &self,
+        root_path: &str,
+        settings: &AppSettings,
+    ) -> Result<OpenLibraryOutcome, String> {
+        let opened = frameshelf_core::services::library::recreate_after_corruption(root_path)
+            .map_err(|error| error.to_string())?;
+        Ok(self.ready(opened.library, opened.store, settings, opened.read_failure))
     }
 }
 
@@ -419,6 +465,13 @@ fn main() {
         return;
     }
     if let Some(apply_args) = frameshelf_update::apply::parse_apply_args(&args) {
+        let apply_args = match apply_args {
+            Ok(apply_args) => apply_args,
+            Err(error) => {
+                eprintln!("FrameShelf 更新助手参数无效：{error}");
+                std::process::exit(2);
+            }
+        };
         if let Err(error) = frameshelf_update::apply::run_apply_update(&apply_args) {
             eprintln!("FrameShelf 更新安装失败：{error}");
             std::process::exit(1);
@@ -463,10 +516,25 @@ fn main() {
     let settings_service = AppSettingsService::default_path()
         .and_then(|path| AppSettingsService::new(path).ok())
         .map(Arc::new);
-    let (settings, settings_notice) = settings_service
-        .as_ref()
-        .map(|service| service.load_with_notice())
-        .unwrap_or_else(|| (AppSettings::default(), None));
+    // 暂时无法读取设置文件时（权限、占用等）不注入设置存储：本次会话绝不覆盖原文件。
+    let (settings, settings_store, settings_notice) = match &settings_service {
+        Some(service) => match service.load_checked() {
+            frameshelf_core::services::settings::SettingsLoad::Loaded(settings) => {
+                (settings, settings_service.clone(), None)
+            }
+            frameshelf_core::services::settings::SettingsLoad::Discarded { defaults, notice } => {
+                (defaults, settings_service.clone(), Some(notice))
+            }
+            frameshelf_core::services::settings::SettingsLoad::Unreadable { defaults, error } => (
+                defaults,
+                None,
+                Some(format!(
+                    "设置文件暂时无法读取（{error}），本次使用默认设置且不会保存设置，原文件未被修改。"
+                )),
+            ),
+        },
+        None => (AppSettings::default(), None, None),
+    };
 
     let mpv_api = MpvApi::load_default().map(Arc::new);
     if let Err(error) = &mpv_api {
@@ -477,7 +545,7 @@ fn main() {
     let update_config =
         frameshelf_update::UpdateConfig::from_environment(update_manifest_override.clone());
     let services = AppServices {
-        settings_store: settings_service,
+        settings_store,
         name_comparer: Arc::new(WindowsNameComparer),
         factory: Some(Arc::new(AppLibraryFactory {
             mpv_api: factory_mpv_api,
@@ -537,6 +605,17 @@ fn main() {
             });
         })
         .on_placement(on_placement)
+        .on_close_request(|state, _tx| {
+            // 文件操作进行中不允许直接退出：否则会留下“文件已移动、记录未更新”的资源库。
+            if state.file_ops_active() > 0 {
+                state.show_info(
+                    "暂时无法关闭窗口",
+                    "有文件操作正在进行（移动、重命名、删除或导入）。请等待它们完成后再关闭窗口。",
+                );
+                return rune::CloseResponse::Defer;
+            }
+            rune::CloseResponse::Close
+        })
         .on_close(|state, _tx| {
             state.save_layout_snapshot();
         })

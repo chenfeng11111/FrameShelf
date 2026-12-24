@@ -181,6 +181,38 @@ pub fn verify_and_extract(zip_path: &Path, extract_root: &Path) -> Result<PathBu
     Ok(root)
 }
 
+/// Verify an already staged installation directory against its own `files.sha256`.
+///
+/// Used by the update helper right before switching directories: the staged
+/// payload is re-hashed in place so a tampered staging directory can never be
+/// installed. Extra files are tolerated here (the caller may have merged
+/// preserved content); every file listed in the manifest must exist and match.
+pub fn verify_staged_directory(root: &Path) -> Result<(), String> {
+    let manifest_path = root.join(FILES_MANIFEST_NAME);
+    let manifest_text = std::fs::read_to_string(&manifest_path).map_err(|error| {
+        format!(
+            "暂存目录缺少 {FILES_MANIFEST_NAME}（{}）：{error}",
+            manifest_path.display()
+        )
+    })?;
+    let expected = parse_files_manifest(&manifest_text)?;
+
+    for (relative, hash) in &expected {
+        let path = root.join(relative);
+        if !path.is_file() {
+            return Err(format!("暂存目录缺少更新文件：{relative}"));
+        }
+        if sha256_file(&path)? != *hash {
+            return Err(format!("暂存目录中的更新文件校验失败：{relative}"));
+        }
+    }
+
+    if !root.join(APP_EXE_NAME).is_file() {
+        return Err(format!("暂存目录缺少 {APP_EXE_NAME}"));
+    }
+    Ok(())
+}
+
 /// Extract the update package into `<work_dir>/stage`.
 pub fn stage_update_package(zip_path: &Path, work_dir: &Path) -> Result<PathBuf, String> {
     let stage_root = work_dir.join("stage");

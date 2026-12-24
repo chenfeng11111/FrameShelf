@@ -56,6 +56,11 @@ pub fn save_cover(library: &Library, media_id: i64, source_path: &Path) -> Resul
         if written == 0 {
             return Err(Error::Invalid("封面图像为空。".to_string()));
         }
+        // 改名之前先落盘，避免断电后封面只有半截内容。
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&temp_path)?
+            .sync_all()?;
         fs::rename(&temp_path, &final_path)?;
         Ok(())
     })();

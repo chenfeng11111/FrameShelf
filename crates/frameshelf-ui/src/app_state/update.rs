@@ -360,12 +360,21 @@ impl AppState {
 
     /// Launch the updater helper and exit so it can replace the install directory.
     pub fn install_update_now(&mut self) {
-        let Some(backend) = self.app_services.update_backend.clone() else {
-            return;
-        };
         let info = match &self.dialog {
             Some(DialogState::Update(UpdateDialogState::Ready { info })) => info.clone(),
             _ => return,
+        };
+        // 进程立即退出会打断进行中的文件操作（移动/重命名/删除/导入），留下
+        // “文件已移动、记录未更新”的资源库；因此必须等它们全部结束。
+        if self.file_ops_active() > 0 {
+            self.show_error(
+                "无法安装更新",
+                "有文件操作正在进行（移动、重命名、删除或导入）。请等待它们完成后再安装更新。",
+            );
+            return;
+        }
+        let Some(backend) = self.app_services.update_backend.clone() else {
+            return;
         };
         self.dialog = Some(DialogState::Update(UpdateDialogState::Installing {
             info: info.clone(),

@@ -30,6 +30,8 @@ pub const UPDATE_PUBLIC_KEY_HEX: &str =
 
 pub const MANIFEST_MAX_BYTES: usize = 1024 * 1024;
 pub const SIGNATURE_MAX_BYTES: usize = 8 * 1024;
+/// 更新包大小上限（2 GiB）。清单声明的大小超过它时视为无效清单。
+pub const MAX_PACKAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct UpdateConfig {
@@ -206,6 +208,17 @@ fn validate_asset(asset: &UpdateAsset) -> Result<(), String> {
     let sha = asset.sha256.trim().to_ascii_lowercase();
     if sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("更新清单中的 sha256 无效".to_string());
+    }
+    // 下载大小以清单声明为准做硬上限，声明缺失或明显不合理时直接拒绝，
+    // 避免被劫持的镜像无限写入磁盘。
+    if asset.size == 0 {
+        return Err("更新清单中的包大小无效".to_string());
+    }
+    if asset.size > MAX_PACKAGE_BYTES {
+        return Err(format!(
+            "更新清单中的包大小超出上限（{} 字节）",
+            MAX_PACKAGE_BYTES
+        ));
     }
     Ok(())
 }
@@ -488,6 +501,9 @@ pub fn filter_restart_args(args: &[String]) -> Vec<String> {
 
 /// Spawn the staged executable in helper mode and let it replace the running
 /// installation after this process exits.
+///
+/// 目标目录与暂存目录不通过命令行传递，而是写入受控更新目录的请求文件；
+/// 助手用一次性令牌读取它，因此本机其他进程无法借助手替换或删除任意目录。
 pub fn launch_apply_helper(staged: &StagedUpdate, restart_args: &[String]) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let current_exe =
@@ -512,17 +528,23 @@ pub fn launch_apply_helper(staged: &StagedUpdate, restart_args: &[String]) -> Re
     let _ = fs::remove_file(&helper_exe);
     fs::copy(&staged_exe, &helper_exe).map_err(|error| format!("无法复制更新助手：{error}"))?;
 
+    let control_dir = apply::updates_root();
+    let token = apply::generate_token()?;
+    apply::write_apply_request(
+        &control_dir,
+        &token,
+        &install_dir,
+        &staged.root_dir,
+        &staged.version.to_string(),
+    )?;
+
     let mut command = std::process::Command::new(&helper_exe);
     command
         .arg("--apply-update")
         .arg("--wait-pid")
         .arg(std::process::id().to_string())
-        .arg("--source")
-        .arg(&staged.root_dir)
-        .arg("--target")
-        .arg(&install_dir)
-        .arg("--restart")
-        .arg(install_dir.join(APP_EXE_NAME));
+        .arg("--token")
+        .arg(&token);
     for arg in restart_args {
         command.arg("--restart-arg").arg(arg);
     }
@@ -532,10 +554,13 @@ pub fn launch_apply_helper(staged: &StagedUpdate, restart_args: &[String]) -> Re
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    command
+    let spawned = command
         .spawn()
-        .map_err(|error| format!("无法启动更新助手：{error}"))?;
-    Ok(())
+        .map_err(|error| format!("无法启动更新助手：{error}"));
+    if spawned.is_err() {
+        let _ = fs::remove_file(control_dir.join("apply-request.json"));
+    }
+    spawned.map(|_| ())
 }
 
 #[cfg(test)]

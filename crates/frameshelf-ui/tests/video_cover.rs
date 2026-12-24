@@ -39,7 +39,7 @@ impl ThumbnailProvider for FakeProvider {
 
 struct FakeLoader;
 impl ThumbnailBitmapLoader for FakeLoader {
-    fn load_thumbnail(&self, _thumbnail_path: &Path) -> Option<RgbaBitmap> {
+    fn load_thumbnail(&self, _thumbnail_path: &Path, _cancel: &CancelToken) -> Option<RgbaBitmap> {
         None
     }
 }

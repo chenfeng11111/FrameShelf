@@ -21,11 +21,12 @@ use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
     WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, WINHTTP_OPTION_REDIRECT_POLICY,
-    WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+    WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE,
+    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS,
+    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
@@ -33,6 +34,8 @@ use windows_sys::Win32::System::Registry::{
 
 const AGENT: &str = "FrameShelf";
 const RECEIVE_TIMEOUT_MS: i32 = 60_000;
+/// 单次响应头体积上限（字节）。
+const MAX_RESPONSE_HEADER_BYTES: u32 = 64 * 1024;
 
 /// Windows 当前用户系统代理配置。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -335,6 +338,14 @@ fn winhttp_get_impl(
             (&max_redirects as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
+        // 响应头上限固定为 64 KiB，避免异常服务器用超大响应头消耗内存。
+        let max_headers: u32 = MAX_RESPONSE_HEADER_BYTES;
+        WinHttpSetOption(
+            request_handle.0,
+            WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE,
+            (&max_headers as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
     }
 
     let mut header_text = String::from("Accept: */*\r\nAccept-Encoding: identity\r\n");
@@ -622,6 +633,9 @@ pub fn fetch_bytes(source: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
 
 /// Download `source` to `destination` (overwriting). `progress(downloaded, total)` is
 /// called from the downloading thread.
+///
+/// `expected_size`（清单中经签名的大小，0 表示未知）是硬上限：写入前一旦累计字节数
+/// 超过它就立即中止，不会等到下载完成才校验。
 pub fn download_to_file(
     source: &str,
     destination: &Path,
@@ -635,6 +649,11 @@ pub fn download_to_file(
         let total = std::fs::metadata(&path)
             .map(|meta| meta.len())
             .unwrap_or(expected_size);
+        if expected_size > 0 && total > expected_size {
+            return Err(format!(
+                "下载数据超出清单声明的大小（期望 {expected_size}，实际 {total}）"
+            ));
+        }
         let mut output = File::create(destination)
             .map_err(|error| format!("无法创建 {}：{error}", destination.display()))?;
         let mut buffer = [0u8; 64 * 1024];
@@ -649,14 +668,23 @@ pub fn download_to_file(
             if read == 0 {
                 break;
             }
+            let next = downloaded + read as u64;
+            if expected_size > 0 && next > expected_size {
+                return Err(format!(
+                    "下载数据超出清单声明的大小（期望 {expected_size}，实际至少 {next}）"
+                ));
+            }
             output
                 .write_all(&buffer[..read])
                 .map_err(|error| format!("写入下载文件失败：{error}"))?;
-            downloaded += read as u64;
+            downloaded = next;
             progress(downloaded, total);
         }
         output
             .flush()
+            .map_err(|error| format!("保存下载文件失败：{error}"))?;
+        output
+            .sync_all()
             .map_err(|error| format!("保存下载文件失败：{error}"))?;
         return Ok(downloaded);
     }
@@ -677,10 +705,15 @@ pub fn download_to_file(
             }
         },
         &mut |chunk| {
+            let next = downloaded.get() + chunk.len() as u64;
+            if expected_size > 0 && next > expected_size {
+                return Err(format!(
+                    "下载数据超出清单声明的大小（期望 {expected_size}，实际至少 {next}）"
+                ));
+            }
             output
                 .write_all(chunk)
                 .map_err(|error| format!("写入下载文件失败：{error}"))?;
-            let next = downloaded.get() + chunk.len() as u64;
             downloaded.set(next);
             progress(next, total.get());
             Ok(())
@@ -692,6 +725,9 @@ pub fn download_to_file(
     };
     output
         .flush()
+        .map_err(|error| format!("保存下载文件失败：{error}"))?;
+    output
+        .sync_all()
         .map_err(|error| format!("保存下载文件失败：{error}"))?;
     Ok(total_downloaded)
 }
@@ -770,5 +806,35 @@ mod tests {
         );
         let url = format!("file:///{}", path.to_string_lossy().replace('\\', "/"));
         assert_eq!(fetch_bytes(&url, 1024).unwrap(), b"{\"schema\":1}");
+    }
+
+    #[test]
+    fn download_to_file_rejects_data_larger_than_declared_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.bin");
+        std::fs::write(&path, b"0123456789").unwrap();
+        let cancel = AtomicBool::new(false);
+        let destination = dir.path().join("out.bin");
+
+        let error = download_to_file(
+            &path.to_string_lossy(),
+            &destination,
+            4,
+            &|_, _| {},
+            &cancel,
+        )
+        .unwrap_err();
+        assert!(error.contains("超出"), "{error}");
+        assert!(!destination.exists());
+
+        let written = download_to_file(
+            &path.to_string_lossy(),
+            &destination,
+            10,
+            &|_, _| {},
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(written, 10);
     }
 }
