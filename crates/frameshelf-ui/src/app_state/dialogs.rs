@@ -496,26 +496,24 @@ impl AppState {
                         state.current_file_text.clear();
                         let status_text = state.summary_text.clone();
                         s.set_status(status_text);
-                        s.reload_library_after_import();
+                    }
+                    Err(frameshelf_core::Error::Cancelled) => {
+                        state.summary_text = format!(
+                            "{}已取消，已经导入的媒体会保留在资源库中。",
+                            ImportDialogState::mode_verb(mode)
+                        );
+                        state.progress_text = "已取消".to_string();
+                        state.current_file_text.clear();
                     }
                     Err(error) => {
                         let message = error.to_string();
-                        if message.contains("cancelled") || cancel.is_cancelled() {
-                            state.summary_text = format!(
-                                "{}已取消，已经导入的媒体会保留在资源库中。",
-                                ImportDialogState::mode_verb(mode)
-                            );
-                            state.progress_text = "已取消".to_string();
-                            state.current_file_text.clear();
-                        } else {
-                            state.summary_text =
-                                format!("{}失败：{message}", ImportDialogState::mode_verb(mode));
-                            state.errors = vec![message];
-                            state.has_errors = true;
-                        }
-                        s.reload_library_after_import();
+                        state.summary_text =
+                            format!("{}失败：{message}", ImportDialogState::mode_verb(mode));
+                        state.errors = vec![message];
+                        state.has_errors = true;
                     }
                 }
+                s.reload_library_after_import();
             })));
         });
     }

@@ -123,6 +123,15 @@ pub trait WindowActivator: Send + Sync {
     fn bring_to_front(&self);
 }
 
+/// Platform shell actions (open with default app / reveal in Explorer).
+///
+/// `frameshelf-ui` cannot depend on `frameshelf-platform-win` directly, so the
+/// concrete `ShellExecuteW` implementation is injected by `frameshelf-app`.
+pub trait ShellActions: Send + Sync {
+    fn open_path(&self, path: &Path) -> Result<(), String>;
+    fn reveal_path(&self, path: &Path) -> Result<(), String>;
+}
+
 /// Per-library shared services and the current library handle.
 pub struct LibraryServices {
     pub library: Library,
@@ -293,16 +302,47 @@ pub struct UpdateProgress {
     pub changed_files: usize,
 }
 
+/// Error returned by [`UpdateBackend`] operations.
+///
+/// Cancellation is a first-class variant instead of a string comparison, so wrapped
+/// errors cannot accidentally be treated as a normal failure (or vice versa).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateBackendError {
+    Cancelled,
+    Failed(String),
+}
+
+impl UpdateBackendError {
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Cancelled)
+    }
+}
+
+impl std::fmt::Display for UpdateBackendError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => formatter.write_str("已取消"),
+            Self::Failed(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<String> for UpdateBackendError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
 /// Application self-update backend injected by the composition root.
 pub trait UpdateBackend: Send + Sync {
     fn current_version(&self) -> String;
-    fn check(&self) -> Result<UpdateCheck, String>;
+    fn check(&self) -> Result<UpdateCheck, UpdateBackendError>;
     fn download_and_stage(
         &self,
         version: &str,
         progress: &(dyn Fn(u64, u64) + Send + Sync),
         cancel: &AtomicBool,
-    ) -> Result<(), String>;
+    ) -> Result<(), UpdateBackendError>;
 
     /// Detailed-progress variant. Backends that only implement
     /// [`UpdateBackend::download_and_stage`] fall back to byte progress.
@@ -311,7 +351,7 @@ pub trait UpdateBackend: Send + Sync {
         version: &str,
         progress: &(dyn Fn(UpdateProgress) + Send + Sync),
         cancel: &AtomicBool,
-    ) -> Result<(), String> {
+    ) -> Result<(), UpdateBackendError> {
         let forward = |downloaded: u64, total: u64| {
             progress(UpdateProgress {
                 phase: UpdatePhase::Downloading,
@@ -323,7 +363,7 @@ pub trait UpdateBackend: Send + Sync {
         self.download_and_stage(version, &forward, cancel)
     }
 
-    fn launch_apply(&self, version: &str) -> Result<(), String>;
+    fn launch_apply(&self, version: &str) -> Result<(), UpdateBackendError>;
 }
 
 /// Application-level services that outlive a single library.
@@ -334,6 +374,7 @@ pub struct AppServices {
     pub factory: Option<Arc<dyn LibraryFactory>>,
     pub playback_backend: Option<Arc<dyn PlaybackBackend>>,
     pub window_activator: Option<Arc<dyn WindowActivator>>,
+    pub shell_actions: Option<Arc<dyn ShellActions>>,
     pub update_backend: Option<Arc<dyn UpdateBackend>>,
 }
 
@@ -345,6 +386,7 @@ impl Default for AppServices {
             factory: Some(Arc::new(CoreLibraryFactory)),
             playback_backend: None,
             window_activator: None,
+            shell_actions: None,
             update_backend: None,
         }
     }

@@ -9,6 +9,8 @@ crates/
 ├─ frameshelf-core/          领域模型、纯规则、SQLite 存储、业务服务（无 UI / 平台依赖）
 ├─ frameshelf-media/         libmpv 播放与截帧、MediaInfo FFI、Skia 图片/动图与画面指纹
 ├─ frameshelf-platform-win/  Windows Shell、回收站、自然排序、单实例与窗口辅助
+├─ frameshelf-update/        应用内更新：清单签名校验、WinHTTP 下载、解压校验、更新助手
+├─ frameshelf-release-signer/ 发布用 Ed25519 密钥与清单签名工具
 ├─ frameshelf-ui/            Rune 界面层：AppState、主题、组件、视图、弹窗、快捷键
 └─ frameshelf-app/           可执行入口与组合根
 ```
@@ -29,9 +31,9 @@ crates/
 ### 2.2 存储（SQLite）
 
 - 使用 `rusqlite`（bundled SQLite）。
-- 所有数据库操作经单一工作线程/通道串行执行，不在 UI 线程执行 SQL 或磁盘 IO。
+- 所有数据库操作经单一工作线程/通道串行执行；SQL 与主要磁盘 IO 在后台任务中执行，UI 线程不做阻塞式数据库访问。
 - 数据布局与旧版兼容契约见 `docs/DATA_COMPATIBILITY.md`：`.frameshelf/library.json`、`library.db`（WAL、外键开启）。
-- 表包括 `library_info`、`media`、`media_metadata`、`tag_groups`、`tags`、`media_tags`、`media_markers`、`folder_order`；支持幂等补表/补列迁移，`schema_version` 保持为 1。
+- 表包括 `library_info`、`media`、`media_metadata`、`tag_groups`、`tags`、`media_tags`、`media_markers`、`folder_order`；存储层使用版本化迁移（`store/schema.rs` 的 `MIGRATIONS`），旧版 `schema_version = 1` 数据库打开时自动升级到当前版本（版本 2 增加标签分组支持）。
 - 旧版资源库/设置可尝试读取；只有**确认损坏**（清单/设置 JSON 无法解析、数据库不是 SQLite 或已损坏）才允许丢弃旧数据：提示用户并在其显式确认后把 `.frameshelf` 改名为 `.frameshelf.discarded-<时间戳>`（绝不覆盖或删除已有备份），损坏的设置改名为 `settings.json.bad-<唯一标识>`，然后按新版格式重建。IO 错误、数据库被占用、格式版本不受支持等一律原样报错，不丢弃数据。
 
 ### 2.3 业务服务
@@ -57,16 +59,17 @@ crates/
 
 ### 3.2 frameshelf-platform-win
 
-- Windows Shell 缩略图（`IShellItemImageFactory`，常驻 STA 队列）。
-- 回收站（`IFileOperation`）。
-- 自然排序、默认程序打开与资源管理器定位。
+- Windows Shell 缩略图（`IShellItemImageFactory`，每个请求独立 STA 线程并带超时，避免阻塞后续请求）。
+- 回收站（`IFileOperation`，按 Shell 真实结果返回，取消时等待工作线程收尾）。
+- 自然排序、默认程序打开与资源管理器定位（由组合根作为平台 Shell 动作注入 UI）。
 - 单实例互斥与已有窗口激活、窗口位置/尺寸辅助。
 
 ## 4. 界面层（frameshelf-ui）
 
 - `AppState` 持有资源库会话、文件夹树、标签字典、浏览查询/选择/排序/筛选、详情/评分/备注、预览播放状态、弹窗与查重窗口状态。
 - 视图基于 Rune：工具栏、状态栏、可拖拽三栏布局、文件夹树、标签管理与选择器、虚拟化缩略图网格、预览/播放区、详情面板、查重窗口及各类弹窗。
-- 高频数据（播放进度、音量、滚动等）与后台任务回写通过 Rune 运行时机制节流处理，长任务在后台执行并回报进度。
+- 高频数据（播放进度、音量、滚动等）与后台任务回写通过 Rune 运行时机制节流处理，长任务与文件系统检查在后台执行并回报进度；仅保留少量交互触发的轻量同步判断。
+- 会修改文件的操作通过进行中的文件操作计数门禁关闭窗口与安装更新；平台 Shell 打开/定位通过 `ShellActions` 在后台执行。
 - 支持亮色/暗色主题切换并持久化；窗口与分栏比例、弹窗尺寸等保存在应用设置中。
 - `crates/frameshelf-app/tests/` 包含 Rune headless 界面测试与真实平台流程测试。
 
@@ -81,7 +84,9 @@ crates/
 - `scripts/build.ps1`：构建 release 版 `frameshelf`，汇总原生 DLL、许可证、第三方声明、对应源码归档与版本信息，原子输出到 `dist/FrameShelf/`；支持 `-Zip` 生成便携压缩包。
 - `scripts/fetch-libmpv.ps1` / `scripts/fetch-mediainfo.ps1`：下载并校验预编译 `libmpv-2.dll` 与固定版本 MediaInfo x64 DLL 包。
 - `scripts/package-sources.ps1`：归档对应版本的 mpv / FFmpeg 源码与构建说明。
-- `scripts/package-release.ps1` / `scripts/installer.iss`：生成自动更新包、`latest.json`、Ed25519 签名、按用户安装包与源码归档；配合 `.github/workflows/release.yml` 在 `main` 版本号提交时按 `v<version>` 发布 GitHub Release。
+- `scripts/package-release.ps1` / `scripts/installer.iss`：生成自动更新包、`latest.json`、Ed25519 签名（签署后用客户端内置公钥复核）、按用户安装包与源码归档，关键资产缺失即失败；配合 `.github/workflows/release.yml` 在 `main` 版本号提交时按 `v<version>` 发布 GitHub Release（仅 `main` 可手动触发，经过 `release` 环境审批门）。
+- `.github/workflows/ci.yml`：在推送/PR 上运行 `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace --locked` 与发布材料校验。
+- `scripts/version.ps1`：从 `Cargo.toml` 读取唯一三段式版本号，供发布脚本与 workflow 共用。
 - `scripts/verify-release.ps1` / `verify-clean-package.ps1` / `smoke-package.ps1`：校验发布物、许可证材料与干净环境启动。
 - `scripts/benchmark-10k.ps1` 与 `scripts/benchmark-ui-10k.ps1`：10k 媒体库核心层与无头界面性能基准。
 

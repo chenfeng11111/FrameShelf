@@ -1008,10 +1008,7 @@ impl AppState {
         let Some(media_id) = self.preview.media_id else {
             return;
         };
-        let Some(record) = self
-            .item_by_id(media_id)
-            .map(|item| item.record.clone())
-        else {
+        let Some(record) = self.item_by_id(media_id).map(|item| item.record.clone()) else {
             return;
         };
         let Some(services) = self.services() else {
@@ -1499,9 +1496,7 @@ fn capture_and_save_cover(
         capture_error = match player.capture_frame(temp_path) {
             Ok(()) if is_non_empty_file(temp_path) => {
                 return frameshelf_core::services::covers::save_cover(
-                    library,
-                    record.id,
-                    temp_path,
+                    library, record.id, temp_path,
                 )
                 .map_err(|error| error.to_string());
             }
@@ -1517,9 +1512,7 @@ fn capture_and_save_cover(
         match provider.capture_cover_frame(library, record, position_ms, temp_path, &cancel) {
             Ok(true) if is_non_empty_file(temp_path) => {
                 return frameshelf_core::services::covers::save_cover(
-                    library,
-                    record.id,
-                    temp_path,
+                    library, record.id, temp_path,
                 )
                 .map_err(|error| error.to_string());
             }

@@ -61,11 +61,7 @@ impl UiPoster {
     pub fn send(&self, message: UiMessage) -> Result<(), SendError<UiMessage>> {
         let result = self.tx.send(message);
         if result.is_ok() {
-            let wake = self
-                .wake
-                .lock()
-                .ok()
-                .and_then(|guard| guard.clone());
+            let wake = self.wake.lock().ok().and_then(|guard| guard.clone());
             if let Some(wake) = wake {
                 wake();
             }

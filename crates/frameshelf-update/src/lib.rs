@@ -28,6 +28,22 @@ pub const DEFAULT_MANIFEST_URL: &str =
 pub const UPDATE_PUBLIC_KEY_HEX: &str =
     "454591700e68c76152f53bed13fddc4b5e7bdb5afdf44a7da1c54efd4ba1fa3f";
 
+/// Cancellation message returned by update operations; compare with [`is_cancelled_error`].
+pub const CANCELLED_ERROR: &str = "已取消";
+
+/// Create the cancellation error message.
+pub fn cancelled_error() -> String {
+    CANCELLED_ERROR.to_string()
+}
+
+/// Whether `error` represents user cancellation rather than a real failure.
+///
+/// Keeping this check in one place prevents wrapped/fallback error strings from
+/// being mistaken for a cancellation (which previously triggered a full re-download).
+pub fn is_cancelled_error(error: &str) -> bool {
+    error == CANCELLED_ERROR
+}
+
 pub const MANIFEST_MAX_BYTES: usize = 1024 * 1024;
 pub const SIGNATURE_MAX_BYTES: usize = 8 * 1024;
 /// 更新包大小上限（2 GiB）。清单声明的大小超过它时视为无效清单。
@@ -229,9 +245,7 @@ fn normalize_manifest_files(files: &[UpdateFile]) -> Result<Vec<UpdateFile>, Str
     for file in files {
         let path = package::normalize_relative_path(&file.path)?;
         if path == FILES_MANIFEST_NAME {
-            return Err(format!(
-                "更新清单的文件列表不能包含 {FILES_MANIFEST_NAME}"
-            ));
+            return Err(format!("更新清单的文件列表不能包含 {FILES_MANIFEST_NAME}"));
         }
         let sha = file.sha256.trim().to_ascii_lowercase();
         if sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -246,11 +260,7 @@ fn normalize_manifest_files(files: &[UpdateFile]) -> Result<Vec<UpdateFile>, Str
             sha256: sha,
         });
     }
-    if !normalized.is_empty()
-        && !normalized
-            .iter()
-            .any(|file| file.path == APP_EXE_NAME)
-    {
+    if !normalized.is_empty() && !normalized.iter().any(|file| file.path == APP_EXE_NAME) {
         return Err(format!("更新清单的文件列表缺少 {APP_EXE_NAME}"));
     }
     Ok(normalized)
@@ -367,7 +377,7 @@ fn download_and_stage_impl(
                     root_dir,
                 });
             }
-            Err(error) if error == "已取消" => {
+            Err(error) if crate::is_cancelled_error(&error) => {
                 let _ = fs::remove_dir_all(work_dir.join("stage"));
                 return Err(error);
             }
@@ -392,7 +402,7 @@ fn download_and_stage_impl(
     let mut downloaded_ok = false;
     for url in &info.urls {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("已取消".to_string());
+            return Err(crate::cancelled_error());
         }
         let _ = fs::remove_file(&part_path);
         let download_progress = |downloaded: u64, total: u64| {
@@ -438,7 +448,7 @@ fn download_and_stage_impl(
                 break;
             }
             Err(error) => {
-                if error == "已取消" {
+                if crate::is_cancelled_error(&error) {
                     let _ = fs::remove_file(&part_path);
                     return Err(error);
                 }
@@ -678,11 +688,7 @@ mod tests {
         );
     }
 
-    fn write_incremental_package(
-        dir: &Path,
-        version: &str,
-        files: &[(&str, &[u8])],
-    ) -> PathBuf {
+    fn write_incremental_package(dir: &Path, version: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let zip_path = dir.join(format!("update-{version}.zip"));
         let app_dir = dir.join(format!("source-{version}")).join("FrameShelf");
         fs::create_dir_all(&app_dir).unwrap();
@@ -817,8 +823,7 @@ mod tests {
         assert!(!staged.root_dir.join("old-marker.txt").exists());
         assert!(!staged.work_dir.join("update.zip").exists());
         assert!(last_total.load(Ordering::Relaxed) > 0);
-        let files_manifest =
-            fs::read_to_string(staged.root_dir.join("files.sha256")).unwrap();
+        let files_manifest = fs::read_to_string(staged.root_dir.join("files.sha256")).unwrap();
         assert!(files_manifest.contains("  lib.dat\n"));
     }
 
@@ -876,9 +881,54 @@ mod tests {
         assert_eq!(last.files_total, 2);
         assert_eq!(last.files_done, 2);
         assert!(last.incremental);
-        assert!(events
-            .iter()
-            .any(|event| event.phase == UpdatePhase::Staging));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.phase == UpdatePhase::Staging)
+        );
+    }
+
+    #[test]
+    fn cancelled_incremental_update_does_not_fall_back_to_full_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = write_incremental_package(
+            dir.path(),
+            "1.2.0",
+            &[
+                ("frameshelf.exe", b"new-exe"),
+                ("lib.dat", b"same-lib"),
+                ("extra.txt", b"new-extra"),
+            ],
+        );
+        let CheckOutcome::Available(info) =
+            check_for_update(&test_config(&manifest_path), Version::new(1, 1, 0)).unwrap()
+        else {
+            panic!("expected available update");
+        };
+
+        let install_dir = dir.path().join("install").join("FrameShelf");
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::write(install_dir.join("frameshelf.exe"), b"old-exe").unwrap();
+        fs::write(install_dir.join("lib.dat"), b"same-lib").unwrap();
+
+        let work_root = dir.path().join("updates");
+        let cancel = AtomicBool::new(false);
+        let result = download_and_stage_with_install_dir_and_progress(
+            &info,
+            &work_root,
+            Some(&install_dir),
+            &|update| {
+                if update.phase == UpdatePhase::Downloading {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+            &cancel,
+        );
+        let error = result.expect_err("cancelled incremental update must fail with cancellation");
+        assert!(is_cancelled_error(&error), "error={error}");
+        // Cancellation must not trigger the full-package fallback.
+        assert!(!work_root.join("1.2.0").join("update.zip").exists());
+        assert!(!work_root.join("1.2.0").join("stage").exists());
     }
 
     #[test]

@@ -284,7 +284,7 @@ fn winhttp_get_impl(
     sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<u64, String> {
     if cancel.load(Ordering::Relaxed) {
-        return Err("已取消".to_string());
+        return Err(crate::cancelled_error());
     }
     let agent = wide(&format!(
         "{AGENT}/{}",
@@ -369,12 +369,12 @@ fn winhttp_get_impl(
         return Err(last_error("无法发送更新请求"));
     }
     if cancel.load(Ordering::Relaxed) {
-        return Err("已取消".to_string());
+        return Err(crate::cancelled_error());
     }
     let received = unsafe { WinHttpReceiveResponse(request_handle.0, std::ptr::null_mut()) };
     if received == 0 {
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".to_string());
+            return Err(crate::cancelled_error());
         }
         return Err(last_error("更新服务器无响应"));
     }
@@ -396,7 +396,7 @@ fn winhttp_get_impl(
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".to_string());
+            return Err(crate::cancelled_error());
         }
         let mut available: u32 = 0;
         let ok = unsafe { WinHttpQueryDataAvailable(request_handle.0, &mut available) };
@@ -408,7 +408,7 @@ fn winhttp_get_impl(
         }
         while available > 0 {
             if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".to_string());
+                return Err(crate::cancelled_error());
             }
             let want = available.min(buffer.len() as u32);
             let mut read: u32 = 0;
@@ -660,7 +660,7 @@ pub fn download_to_file(
         let mut downloaded = 0u64;
         loop {
             if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".to_string());
+                return Err(crate::cancelled_error());
             }
             let read = input
                 .read(&mut buffer)
@@ -719,10 +719,7 @@ pub fn download_to_file(
             Ok(())
         },
     );
-    let total_downloaded = match result {
-        Ok(total) => total,
-        Err(error) => return Err(error),
-    };
+    let total_downloaded = result?;
     output
         .flush()
         .map_err(|error| format!("保存下载文件失败：{error}"))?;

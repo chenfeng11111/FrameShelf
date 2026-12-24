@@ -77,6 +77,12 @@ impl<'a> RemoteZipReader<'a> {
 
 impl Read for RemoteZipReader<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                crate::cancelled_error(),
+            ));
+        }
         if buf.is_empty() || self.pos >= self.size {
             return Ok(0);
         }
@@ -95,13 +101,8 @@ impl Read for RemoteZipReader<'_> {
             let block_start = block_index * BLOCK_SIZE;
             let block_len = (self.size - block_start).min(BLOCK_SIZE) as usize;
             if !self.cache.contains_key(&block_index) {
-                let data = http::fetch_range(
-                    &self.source,
-                    block_start,
-                    block_len,
-                    self.cancel,
-                )
-                .map_err(io::Error::other)?;
+                let data = http::fetch_range(&self.source, block_start, block_len, self.cancel)
+                    .map_err(io::Error::other)?;
                 {
                     let mut visited = self
                         .visited_blocks
@@ -132,6 +133,12 @@ impl Read for RemoteZipReader<'_> {
 
 impl Seek for RemoteZipReader<'_> {
     fn seek(&mut self, style: SeekFrom) -> io::Result<u64> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                crate::cancelled_error(),
+            ));
+        }
         let new_position = match style {
             SeekFrom::Start(offset) => i128::from(offset),
             SeekFrom::Current(offset) => i128::from(self.pos) + i128::from(offset),
@@ -156,15 +163,13 @@ fn link_or_copy(source: &Path, destination: &Path) -> Result<(), String> {
     if fs::hard_link(source, destination).is_ok() {
         return Ok(());
     }
-    fs::copy(source, destination)
-        .map(|_| ())
-        .map_err(|error| {
-            format!(
-                "无法复用文件 {} -> {}：{error}",
-                source.display(),
-                destination.display()
-            )
-        })
+    fs::copy(source, destination).map(|_| ()).map_err(|error| {
+        format!(
+            "无法复用文件 {} -> {}：{error}",
+            source.display(),
+            destination.display()
+        )
+    })
 }
 
 fn block_len(size: u64, index: u64) -> u64 {
@@ -197,11 +202,9 @@ fn download_changed_from_url(
     cancel: &AtomicBool,
 ) -> Result<(u64, u64), String> {
     if root.exists() {
-        fs::remove_dir_all(root)
-            .map_err(|error| format!("无法清理旧的更新暂存目录：{error}"))?;
+        fs::remove_dir_all(root).map_err(|error| format!("无法清理旧的更新暂存目录：{error}"))?;
     }
-    fs::create_dir_all(root)
-        .map_err(|error| format!("无法创建更新暂存目录：{error}"))?;
+    fs::create_dir_all(root).map_err(|error| format!("无法创建更新暂存目录：{error}"))?;
 
     let downloaded = Arc::new(AtomicU64::new(0));
     let visited_blocks = Arc::new(Mutex::new(BTreeSet::new()));
@@ -214,8 +217,8 @@ fn download_changed_from_url(
     )?;
     let package_size = reader.size;
     let is_local = reader.is_local();
-    let mut archive = zip::ZipArchive::new(reader)
-        .map_err(|error| format!("更新包不是有效的 zip：{error}"))?;
+    let mut archive =
+        zip::ZipArchive::new(reader).map_err(|error| format!("更新包不是有效的 zip：{error}"))?;
 
     let mut entry_indices = BTreeMap::new();
     for index in 0..archive.len() {
@@ -315,7 +318,7 @@ fn download_changed_from_url(
     let mut local_done = 0u64;
     for (file_index, file) in changed.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".to_string());
+            return Err(crate::cancelled_error());
         }
         let name = format!("{APP_DIR_NAME}/{}", file.path);
         let index = entry_indices[&file.path];
@@ -345,7 +348,7 @@ fn download_changed_from_url(
         );
         loop {
             if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".to_string());
+                return Err(crate::cancelled_error());
             }
             let read = entry
                 .read(&mut buffer)
@@ -430,6 +433,23 @@ pub fn stage_incremental_with_progress(
     progress: &(dyn Fn(UpdateProgress) + Send + Sync),
     cancel: &AtomicBool,
 ) -> Result<PathBuf, String> {
+    let result = stage_incremental_impl(info, install_dir, work_dir, progress, cancel);
+    // Errors produced by the zip reader / HTTP layer may wrap the original cancellation
+    // message; map them back to the canonical cancellation error so the caller does not
+    // mistake a cancelled incremental attempt for a failure and re-download the full zip.
+    if result.is_err() && cancel.load(Ordering::Relaxed) {
+        return Err(crate::cancelled_error());
+    }
+    result
+}
+
+fn stage_incremental_impl(
+    info: &UpdateInfo,
+    install_dir: &Path,
+    work_dir: &Path,
+    progress: &(dyn Fn(UpdateProgress) + Send + Sync),
+    cancel: &AtomicBool,
+) -> Result<PathBuf, String> {
     if !install_dir.is_dir() {
         return Err("安装目录不存在".to_string());
     }
@@ -452,10 +472,9 @@ pub fn stage_incremental_with_progress(
 
     let mut reused = Vec::new();
     let mut changed = Vec::new();
-    let mut checked = 0usize;
-    for (path, file) in &targets {
+    for (checked, (path, file)) in targets.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".to_string());
+            return Err(crate::cancelled_error());
         }
         progress(UpdateProgress {
             phase: UpdatePhase::Preparing,
@@ -480,7 +499,6 @@ pub fn stage_incremental_with_progress(
         } else {
             changed.push(file.clone());
         }
-        checked += 1;
     }
     progress(UpdateProgress {
         phase: UpdatePhase::Preparing,
@@ -498,8 +516,7 @@ pub fn stage_incremental_with_progress(
             .map_err(|error| format!("无法清理旧的更新暂存目录：{error}"))?;
     }
     let root = stage_root.join(APP_DIR_NAME);
-    fs::create_dir_all(&root)
-        .map_err(|error| format!("无法创建更新暂存目录：{error}"))?;
+    fs::create_dir_all(&root).map_err(|error| format!("无法创建更新暂存目录：{error}"))?;
 
     let mut final_bytes = (1u64, 1u64);
     if changed.is_empty() {
@@ -517,7 +534,7 @@ pub fn stage_incremental_with_progress(
         let mut downloaded_ok = false;
         for source in &info.urls {
             if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".to_string());
+                return Err(crate::cancelled_error());
             }
             match download_changed_from_url(
                 info,
@@ -534,8 +551,10 @@ pub fn stage_incremental_with_progress(
                     break;
                 }
                 Err(error) => {
-                    if error == "已取消" {
-                        return Err(error);
+                    if crate::is_cancelled_error(&error)
+                        || cancel.load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        return Err(crate::cancelled_error());
                     }
                     errors.push(format!("{source}：{error}"));
                 }

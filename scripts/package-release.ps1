@@ -8,7 +8,7 @@
       - FrameShelf-<ver>-win64-update.zip   update payload (no sources/, includes files.sha256)
       - latest.json                         update manifest consumed by the client
       - latest.json.sig                     Ed25519 signature (when UPDATE_SIGNING_KEY is set)
-      - FrameShelf-<ver>-win64-setup.exe    per-user Inno Setup installer (if ISCC is available)
+      - FrameShelf-<ver>-win64-setup.exe    per-user Inno Setup installer (required unless -SkipInstaller)
       - FrameShelf-<ver>-win64.zip/.sha256  portable full package (copied from dist/, if built with -Zip)
       - FrameShelf-<ver>-sources.tar.gz     corresponding source bundle for GPL
 
@@ -39,6 +39,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'version.ps1')
 if ([string]::IsNullOrWhiteSpace($DistDir)) { $DistDir = Join-Path $RepoRoot 'dist\FrameShelf' }
 if ([string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir = Join-Path $RepoRoot 'publish' }
 $DistDir = [System.IO.Path]::GetFullPath($DistDir)
@@ -60,10 +61,8 @@ function Write-Utf8NoBom([string]$Path, [string]$Content) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $cargoToml = Get-Content -LiteralPath (Join-Path $RepoRoot 'Cargo.toml') -Raw -Encoding UTF8
-    $match = [regex]::Match($cargoToml, '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"')
-    if (-not $match.Success) { Stop-WithError 'Unable to read workspace version from Cargo.toml.' }
-    $Version = "$($match.Groups[1].Value).$($match.Groups[2].Value).$($match.Groups[3].Value)"
+    try { $Version = Get-FrameShelfVersion -RepoRoot $RepoRoot }
+    catch { Stop-WithError $_.Exception.Message }
 } else {
     $displayMatch = [regex]::Match($Version, '^(\d+)\.(\d+)\.(\d+)$')
     if (-not $displayMatch.Success) { Stop-WithError "Version must be three-part major.minor.patch (e.g. 1.0.0), got '$Version'." }
@@ -161,7 +160,19 @@ if (-not $SkipSign) {
     & $cargo.Source run --quiet --release -p frameshelf-release-signer -- sign $manifestPath $sigPath
     if ($LASTEXITCODE -ne 0) { Stop-WithError "Manifest signing failed with exit code $LASTEXITCODE." }
     if (-not (Test-Path -LiteralPath $sigPath -PathType Leaf)) { Stop-WithError 'Manifest signature file was not created.' }
-    Write-Info "Signature: $sigPath"
+
+    # Verify the signature against the public key embedded in the client: a mismatched
+    # key would otherwise produce a green CI release that every client rejects.
+    $updateLibPath = Join-Path $RepoRoot 'crates\frameshelf-update\src\lib.rs'
+    $updateLib = Get-Content -LiteralPath $updateLibPath -Raw -Encoding UTF8
+    $keyMatch = [regex]::Match($updateLib, 'UPDATE_PUBLIC_KEY_HEX:\s*&str\s*=\s*"([0-9a-fA-F]+)"')
+    if (-not $keyMatch.Success) { Stop-WithError 'Unable to read UPDATE_PUBLIC_KEY_HEX from frameshelf-update/src/lib.rs.' }
+    $embeddedPublicKey = $keyMatch.Groups[1].Value
+    & $cargo.Source run --quiet --release -p frameshelf-release-signer -- verify $manifestPath $sigPath $embeddedPublicKey
+    if ($LASTEXITCODE -ne 0) {
+        Stop-WithError "Manifest signature does not verify with the client's embedded public key ($embeddedPublicKey)."
+    }
+    Write-Info "Signature: $sigPath (verified against embedded public key)"
 } else {
     Write-Warn 'Skipping manifest signing (-SkipSign).'
 }
@@ -179,7 +190,7 @@ if (-not $SkipInstaller) {
     }
     $iscc = $isccCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
     if ($null -eq $iscc) {
-        Write-Warn 'ISCC.exe (Inno Setup 6) not found; skipping installer build.'
+        Stop-WithError 'ISCC.exe (Inno Setup 6) not found; cannot build the installer (use -SkipInstaller for local tests).'
     } else {
         $iss = Join-Path $RepoRoot 'scripts\installer.iss'
         $icon = Join-Path $RepoRoot 'crates\frameshelf-app\assets\FrameShelf.ico'
@@ -199,31 +210,29 @@ if (-not $SkipInstaller) {
 # 4. Portable full zip + corresponding sources archive
 # ---------------------------------------------------------------------------
 $portableZip = Join-Path $RepoRoot "dist\FrameShelf-$Version-win64.zip"
-if (Test-Path -LiteralPath $portableZip -PathType Leaf) {
-    Copy-Item -LiteralPath $portableZip -Destination (Join-Path $OutputDir (Split-Path -Leaf $portableZip)) -Force
-    $portableSha = "$portableZip.sha256"
-    if (Test-Path -LiteralPath $portableSha -PathType Leaf) {
-        Copy-Item -LiteralPath $portableSha -Destination (Join-Path $OutputDir (Split-Path -Leaf $portableSha)) -Force
-    }
-    Write-Info "Copied portable zip: $(Split-Path -Leaf $portableZip)"
-} else {
-    Write-Warn "Portable zip not found: $portableZip (run scripts\build.ps1 -Zip)."
+if (-not (Test-Path -LiteralPath $portableZip -PathType Leaf)) {
+    Stop-WithError "Portable zip not found: $portableZip (run scripts\build.ps1 -Zip first)."
 }
+Copy-Item -LiteralPath $portableZip -Destination (Join-Path $OutputDir (Split-Path -Leaf $portableZip)) -Force
+$portableSha = "$portableZip.sha256"
+if (-not (Test-Path -LiteralPath $portableSha -PathType Leaf)) {
+    Stop-WithError "Portable zip checksum not found: $portableSha (run scripts\build.ps1 -Zip first)."
+}
+Copy-Item -LiteralPath $portableSha -Destination (Join-Path $OutputDir (Split-Path -Leaf $portableSha)) -Force
+Write-Info "Copied portable zip: $(Split-Path -Leaf $portableZip)"
 
 $sourcesDir = Join-Path $RepoRoot 'dist\sources'
-if (Test-Path -LiteralPath $sourcesDir -PathType Container) {
-    $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
-    if ($null -ne $tar) {
-        $sourcesTar = Join-Path $OutputDir "FrameShelf-$Version-sources.tar.gz"
-        & $tar.Source -czf $sourcesTar -C (Join-Path $RepoRoot 'dist') sources
-        if ($LASTEXITCODE -ne 0) { Stop-WithError "Failed to archive sources with tar (exit $LASTEXITCODE)." }
-        Write-Info "Sources archive: $(Split-Path -Leaf $sourcesTar)"
-    } else {
-        Write-Warn 'tar.exe not found; skipping separate sources archive.'
-    }
-} else {
-    Write-Warn "dist\sources not found; skipping separate sources archive."
+if (-not (Test-Path -LiteralPath $sourcesDir -PathType Container)) {
+    Stop-WithError "dist\sources not found (run scripts\package-sources.ps1 and scripts\build.ps1 first)."
 }
+$tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+if ($null -eq $tar) {
+    Stop-WithError 'tar.exe not found; cannot build the corresponding sources archive.'
+}
+$sourcesTar = Join-Path $OutputDir "FrameShelf-$Version-sources.tar.gz"
+& $tar.Source -czf $sourcesTar -C (Join-Path $RepoRoot 'dist') sources
+if ($LASTEXITCODE -ne 0) { Stop-WithError "Failed to archive sources with tar (exit $LASTEXITCODE)." }
+Write-Info "Sources archive: $(Split-Path -Leaf $sourcesTar)"
 
 # ---------------------------------------------------------------------------
 # 5. Summary

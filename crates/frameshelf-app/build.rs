@@ -97,6 +97,9 @@ fn main() {
     fs::write(&rc_path, rc_text).expect("write generated version resource script");
 
     let Some(rc_exe) = find_rc_exe() else {
+        if env::var("PROFILE").as_deref() == Ok("release") {
+            panic!("rc.exe not found; release build requires embedded icon/version resource");
+        }
         println!("cargo:warning=rc.exe not found; skipping icon/version resource embedding");
         return;
     };
@@ -119,11 +122,17 @@ fn main() {
             println!("cargo:rustc-link-arg-bins={res_arg}");
         }
         Ok(status) => {
+            if env::var("PROFILE").as_deref() == Ok("release") {
+                panic!("rc.exe failed with status {status}; cannot embed icon/version resource");
+            }
             println!(
                 "cargo:warning=rc.exe failed with status {status}; skipping icon/version resource embedding"
             );
         }
         Err(error) => {
+            if env::var("PROFILE").as_deref() == Ok("release") {
+                panic!("failed to run rc.exe ({error}); cannot embed icon/version resource");
+            }
             println!(
                 "cargo:warning=failed to run rc.exe ({error}); skipping icon/version resource embedding"
             );

@@ -51,7 +51,14 @@ pub fn button(
         .center()
         .radius(radius::SM)
         .fill(background)
-        .border(1.0, if primary && enabled { t.text } else { t.card_border });
+        .border(
+            1.0,
+            if primary && enabled {
+                t.text
+            } else {
+                t.card_border
+            },
+        );
     if enabled {
         base = if primary {
             base.hover_fill(hover_fill).press_fill(press_fill)
@@ -118,6 +125,7 @@ pub fn danger_button(
 ///
 /// Keeps dropdown triggers aligned with the neutral raised-button look: card surface,
 /// hairline border, trailing chevron, and the same hover/press/shadow feedback.
+#[allow(clippy::too_many_arguments)]
 pub fn dropdown_trigger(
     key: impl Into<String>,
     role: &'static str,
@@ -132,13 +140,7 @@ pub fn dropdown_trigger(
     let background = if active { accent.alpha(0.16) } else { t.card };
     let border = if active { accent } else { t.card_border };
     let foreground = if enabled { t.text } else { t.text_secondary };
-    let caret = if active {
-        accent
-    } else if enabled {
-        t.text_secondary
-    } else {
-        t.text_secondary
-    };
+    let caret = if active { accent } else { t.text_secondary };
     let mut base = el()
         .key(key.into())
         .role(role)
@@ -260,12 +262,7 @@ pub fn progress_bar(
         .h(8.0)
         .radius(4.0)
         .fill(t.control_track)
-        .child(
-            el().w(fill_width.max(2.0))
-                .h(8.0)
-                .radius(4.0)
-                .fill(accent),
-        )
+        .child(el().w(fill_width.max(2.0)).h(8.0).radius(4.0).fill(accent))
 }
 
 pub fn field_label(caption: impl Into<String>, t: Theme) -> El {
@@ -297,11 +294,7 @@ pub fn flat_button(
 ) -> El {
     let caption = caption.into();
     let label = label.into();
-    let foreground = if danger {
-        theme::danger(dark)
-    } else {
-        accent
-    };
+    let foreground = if danger { theme::danger(dark) } else { accent };
     el().key(key.into())
         .role("button")
         .label(label.to_string())
@@ -345,8 +338,8 @@ pub fn panel(key: &'static str, label: &str, t: Theme) -> El {
 /// 为滚动视口附加常显垂直滚动条：内容可滚动时始终显示，内容未溢出时自动隐藏。
 /// 滚动条使用独立占位的 gutter，并在右侧预留出轨道宽度，避免覆盖视口内容。
 pub fn with_scrollbar(viewport: El, dark: bool) -> El {
-    use rune_kit_core::{ScrollBar as _, ScrollBarStyle};
     use rune::tok;
+    use rune_kit_core::{ScrollBar as _, ScrollBarStyle};
 
     let t = tok::theme(dark);
     let style = ScrollBarStyle::native(t.text_secondary.alpha(0.35), t.text_secondary.alpha(0.65))

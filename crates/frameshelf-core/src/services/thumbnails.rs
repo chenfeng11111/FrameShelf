@@ -2787,13 +2787,7 @@ mod tests {
         let destination = workspace.path().join("capture.jpg");
 
         let captured = service
-            .capture_cover_frame(
-                &library,
-                &record,
-                2345,
-                &destination,
-                &CancelToken::new(),
-            )
+            .capture_cover_frame(&library, &record, 2345, &destination, &CancelToken::new())
             .unwrap();
 
         assert!(captured);

@@ -39,7 +39,7 @@ VALUES (0, '旧文件夹\a.jpg', '旧文件夹', 'a.jpg', 0, 123,
 "#;
 
 #[test]
-fn migration_from_old_schema_preserves_data_and_keeps_version_one() {
+fn migration_from_old_schema_preserves_data_and_upgrades_to_current_version() {
     let test = TestLibrary::new();
     fs::create_dir_all(test.library().data_directory()).unwrap();
 
@@ -103,7 +103,7 @@ fn migration_from_old_schema_preserves_data_and_keeps_version_one() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "1");
+    assert_eq!(version, "2");
 
     let unknown: String = connection
         .query_row(
@@ -124,7 +124,7 @@ fn migration_from_old_schema_preserves_data_and_keeps_version_one() {
 }
 
 #[test]
-fn missing_schema_version_is_inserted_as_one() {
+fn missing_schema_version_is_migrated_to_current_version() {
     let test = TestLibrary::new();
     fs::create_dir_all(test.library().data_directory()).unwrap();
 
@@ -147,7 +147,7 @@ fn missing_schema_version_is_inserted_as_one() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "1");
+    assert_eq!(version, "2");
 }
 
 fn create_library_and_set_schema_version(value: &str) -> TestLibrary {
@@ -167,7 +167,7 @@ fn create_library_and_set_schema_version(value: &str) -> TestLibrary {
 
 #[test]
 fn open_rejects_newer_schema_version() {
-    let test = create_library_and_set_schema_version("2");
+    let test = create_library_and_set_schema_version("3");
     let error = SqliteLibraryStore::open_library(test.library()).unwrap_err();
     assert!(
         matches!(error, Error::Unsupported(_)),

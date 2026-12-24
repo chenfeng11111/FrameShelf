@@ -913,11 +913,7 @@ fn build_candidate_row(
                 .radius(4.0)
                 .fill(crate::theme::danger_bg(dark))
                 .border(1.0, crate::theme::danger_border(dark))
-                .child(
-                    text("画面不同")
-                        .font(crate::theme::MICRO_STRONG)
-                        .color(red),
-                ),
+                .child(text("画面不同").font(crate::theme::MICRO_STRONG).color(red)),
         );
     }
 
@@ -946,12 +942,8 @@ fn build_candidate_row(
         folder_text(candidate),
         relative_size_text(group, candidate)
     );
-    let similarity_line = similarity_text(
-        group,
-        candidate,
-        similarity,
-        dup.picture_tolerance_percent,
-    );
+    let similarity_line =
+        similarity_text(group, candidate, similarity, dup.picture_tolerance_percent);
 
     let mut info = col()
         .grow(1.0)
@@ -1081,7 +1073,7 @@ fn build_preview_pane(
                         tx.focus("preview-pane", true);
                     },
                 );
-            })
+            }),
         )
     } else {
         None

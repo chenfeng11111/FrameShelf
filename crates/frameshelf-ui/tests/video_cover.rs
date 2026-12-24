@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use frameshelf_core::cancel::CancelToken;
-use frameshelf_core::models::{
-    Library, MediaKind, MediaLocationKind, MediaRecord,
-};
+use frameshelf_core::models::{Library, MediaKind, MediaLocationKind, MediaRecord};
 use frameshelf_core::rules::natural_sort::PortableNaturalComparer;
 use frameshelf_core::services::playback::MediaPlaybackCoordinator;
 use frameshelf_core::traits::{LibraryBackend, ThumbnailProvider};
@@ -109,7 +107,10 @@ impl PlaybackController for FakePlayer {
     }
 
     fn capture_frame(&self, destination: &Path) -> Result<(), String> {
-        self.captured.lock().unwrap().push(destination.to_path_buf());
+        self.captured
+            .lock()
+            .unwrap()
+            .push(destination.to_path_buf());
         fs::write(destination, b"fake-current-frame-jpeg").map_err(|e| e.to_string())
     }
 
@@ -188,11 +189,9 @@ fn set_cover_button_captures_current_frame_into_separate_covers_directory() {
     let temp = unique_temp_dir();
     let root = temp.join("Library");
     fs::create_dir_all(&root).unwrap();
-    let library = frameshelf_core::services::library::create(
-        root.to_string_lossy().as_ref(),
-        "测试库",
-    )
-    .unwrap();
+    let library =
+        frameshelf_core::services::library::create(root.to_string_lossy().as_ref(), "测试库")
+            .unwrap();
     let store = frameshelf_core::services::library::open_store(&library).unwrap();
 
     let relative = "视频/clip.mp4";
@@ -261,7 +260,9 @@ fn set_cover_button_captures_current_frame_into_separate_covers_directory() {
         s.preview.show_video && s.preview.file_loaded && s.preview.player.is_some()
     });
     player.set_time(3.25);
-    wait_until(&mut rt, "position polled", |s| s.preview.position_ms == 3_250);
+    wait_until(&mut rt, "position polled", |s| {
+        s.preview.position_ms == 3_250
+    });
 
     rt.click("set-cover");
     let cover_path = frameshelf_core::services::covers::cover_path(&library, media_id);
@@ -276,7 +277,9 @@ fn set_cover_button_captures_current_frame_into_separate_covers_directory() {
     );
     assert_eq!(
         cover_path,
-        root.join(".frameshelf").join("covers").join(format!("{media_id}.jpg"))
+        root.join(".frameshelf")
+            .join("covers")
+            .join(format!("{media_id}.jpg"))
     );
     assert!(
         !library

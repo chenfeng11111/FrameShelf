@@ -12,6 +12,8 @@
 
 mod update_backend;
 
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -36,7 +38,7 @@ use frameshelf_ui::app_state::AppState;
 use frameshelf_ui::services::{
     AnimatedBitmap, AppServices, ImageBitmapLoader, LibraryFactory, LibraryServices,
     OpenLibraryOutcome, PlaybackBackend, PlaybackController, PlayerEvent, PlayerSnapshot,
-    ThumbnailBitmapLoader, WindowActivator,
+    ShellActions, ThumbnailBitmapLoader, WindowActivator,
 };
 use frameshelf_ui::thumbs::RgbaBitmap;
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -44,6 +46,18 @@ use update_backend::AppUpdateBackend;
 
 struct AppPlaybackBackend {
     api: Result<Arc<MpvApi>, String>,
+}
+
+struct AppShellActions;
+
+impl ShellActions for AppShellActions {
+    fn open_path(&self, path: &Path) -> Result<(), String> {
+        frameshelf_platform_win::open_path(path).map_err(|error| error.to_string())
+    }
+
+    fn reveal_path(&self, path: &Path) -> Result<(), String> {
+        frameshelf_platform_win::reveal_path(path).map_err(|error| error.to_string())
+    }
 }
 
 struct AppMpvController {
@@ -455,6 +469,63 @@ fn flag_value(args: &[String], flag: &str) -> Option<String> {
     None
 }
 
+/// Install a panic hook that appends diagnostics to `%LOCALAPPDATA%\FrameShelf\logs\panic.log`.
+///
+/// The app uses the Windows GUI subsystem, where stderr is invisible; without a log file a
+/// panic in a background thread (or during startup) leaves no trace for troubleshooting.
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = if let Some(text) = info.payload().downcast_ref::<&str>() {
+            (*text).to_string()
+        } else if let Some(text) = info.payload().downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "unknown panic payload".to_string()
+        };
+        let location = info
+            .location()
+            .map(|location| {
+                format!(
+                    "{}:{}:{}",
+                    location.file(),
+                    location.line(),
+                    location.column()
+                )
+            })
+            .unwrap_or_else(|| "unknown location".to_string());
+        let message = format!(
+            "[{}] panic at {location}: {payload}\n{}\n",
+            frameshelf_core::services::library::format_utc_now(),
+            std::backtrace::Backtrace::force_capture()
+        );
+        if let Some(directory) = panic_log_directory() {
+            let _ = std::fs::create_dir_all(&directory);
+            if let Ok(mut file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(directory.join("panic.log"))
+            {
+                let _ = file.write_all(message.as_bytes());
+                let _ = file.flush();
+            }
+        }
+        eprintln!("{message}");
+        default_hook(info);
+    }));
+}
+
+fn panic_log_directory() -> Option<std::path::PathBuf> {
+    if let Some(base) = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()) {
+        return Some(
+            std::path::PathBuf::from(base)
+                .join("FrameShelf")
+                .join("logs"),
+        );
+    }
+    None
+}
+
 fn run_auto_update(
     manifest_override: Option<String>,
     restart_args: &[String],
@@ -483,11 +554,10 @@ fn run_auto_update(
                 &info,
                 &frameshelf_update::apply::updates_root(),
                 &|downloaded, total| {
-                    let percent = if total > 0 {
-                        downloaded.saturating_mul(100) / total
-                    } else {
-                        0
-                    };
+                    let percent = downloaded
+                        .saturating_mul(100)
+                        .checked_div(total)
+                        .unwrap_or(0);
                     if let Ok(mut guard) = last_printed.lock()
                         && (*guard != percent || percent == 100)
                     {
@@ -506,6 +576,7 @@ fn run_auto_update(
 }
 
 fn main() {
+    install_panic_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     // Early CLI modes that must run before UI/single-instance initialization.
@@ -606,6 +677,7 @@ fn main() {
         window_activator: Some(Arc::new(AppWindowActivator {
             hwnd: Arc::clone(&main_hwnd),
         })),
+        shell_actions: Some(Arc::new(AppShellActions)),
         update_backend: Some(Arc::new(AppUpdateBackend::new(
             update_config,
             frameshelf_update::filter_restart_args(&args),

@@ -538,7 +538,7 @@ pub fn remove_recent_library(settings: &mut AppSettings, root_path: &str) {
 /// 近似旧版 `StringComparison.OrdinalIgnoreCase`：按 Unicode 大写映射比较。
 /// 对常用路径（含 ASCII 与中文）与旧版一致，极端 Unicode 字符可能有细微差异。
 fn equals_ignore_case(left: &str, right: &str) -> bool {
-    left.to_uppercase() == right.to_uppercase()
+    left.to_lowercase() == right.to_lowercase()
 }
 
 fn is_blank_path(path: &Path) -> bool {

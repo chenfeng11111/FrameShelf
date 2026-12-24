@@ -1359,9 +1359,7 @@ impl AppState {
             return;
         };
         let path = record.resolve_path(services.library.root_path());
-        if path.is_file() {
-            let _ = tx.open_path(&path);
-        }
+        self.open_path_with_shell(path, tx);
     }
 
     pub fn handle_duplicate_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {

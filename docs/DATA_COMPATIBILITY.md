@@ -229,11 +229,11 @@
      - `version > 1` → 抛“该资源库由更新版本的 FrameShelf 创建，无法打开。”（`185-188`）。
      - `version < 1` → 抛“该资源库的格式版本不受支持。”（`190-193`）。
    - `library.json` 的 `formatVersion` 在 `LibraryService.OpenAsync` 中同样校验：只接受 `1`，`> 1` 与 `< 1` 均为拒绝错误（`App/Services/LibraryService.cs:124-132`）。
-3. **实际迁移路径**：当前**没有**按版本号逐步执行的迁移脚本（因为只有版本 1）。后加的表/列都以“不提升 `schema_version`、可重复执行”的方式补齐，使旧库能被新版自动补齐并正常读写：
-   - `tag_groups` 表与 `tags.group_id` 列：`CREATE TABLE IF NOT EXISTS tag_groups` + 检测缺列后 `ALTER TABLE tags ADD COLUMN group_id …`（`App/Services/SqliteLibraryStore.cs:58-66,196-234`；`docs/ARCHITECTURE.md:466`）。
-   - `media_markers` 表：`CREATE TABLE IF NOT EXISTS`（`App/Services/SqliteLibraryStore.cs:72-78`；`docs/ARCHITECTURE.md:467`）。
-   - `folder_order` 表与 `library_info.folder_sort_mode`：`CREATE TABLE IF NOT EXISTS`；缺键时按 `name` 处理（`App/Services/SqliteLibraryStore.cs:79-82,767-790`；`docs/ARCHITECTURE.md:468`）。
-4. **版本约束**：新实现必须保持“版本 1 + 幂等补表/补列”的现状以兼容读取旧库；若要提升 `schema_version`，必须提供旧库读取/迁移方案并在本契约与夹具中更新，确保新版仍能正确读取全部旧版资源库。兼容方向为**单向**（新版读旧版），不要求旧版回读新版。
+3. **实际迁移路径**：
+   - 旧版 WPF 与 FrameShelf 1.x 早期版本使用 `schema_version = 1`，通过“幂等建表 + 补列”追加 `tag_groups` / `tags.group_id`、`media_markers`、`folder_order` 等结构（`App/Services/SqliteLibraryStore.cs:58-88,196-234`；`docs/ARCHITECTURE.md:466-468`）。
+   - 当前 Rust 实现使用版本化迁移列表（`crates/frameshelf-core/src/store/schema.rs` 的 `MIGRATIONS`）：建表后读取 `schema_version`，缺失按版本 1 处理并写入；随后在事务中按版本顺序执行尚未应用的迁移并更新 `schema_version`。版本 2 为标签分组（补齐 `tags.group_id`）；版本号高于当前版本时拒绝打开。旧版 `schema_version = 1` 资源库打开后自动升级到版本 2，`library.json` 的 `formatVersion` 仍保持为 `1`。
+   - 后续新增表/列必须以追加迁移步骤的方式实现，并保持迁移幂等，以兼容读取旧版夹具与已发布版本资源库。
+4. **版本约束**：兼容方向为**单向**（新版读旧版），不要求旧版回读新版；新版必须能正确读取并迁移全部旧版资源库（含 `schema_version = 1` 的夹具）。
 
 ---
 

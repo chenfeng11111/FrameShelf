@@ -862,9 +862,7 @@ impl AppState {
                 let viewport_h = self.scroll_probe.viewport_h.get();
                 let max_y = self.scroll_probe.max_y.get().max(0.0) as f32;
                 if viewport_h > 0.0 {
-                    let target_y = if row_top < current_y
-                        || row_bottom - row_top > viewport_h
-                    {
+                    let target_y = if row_top < current_y || row_bottom - row_top > viewport_h {
                         row_top
                     } else if row_bottom > current_y + viewport_h {
                         row_bottom - viewport_h
@@ -977,12 +975,13 @@ impl AppState {
         let Some(path) = self.current_record_path(&item.record) else {
             return;
         };
-        if tx.open_path(&path).is_ok() {
-            self.set_status(format!(
-                "已用默认程序打开：{}",
-                path.file_name().and_then(|n| n.to_str()).unwrap_or("")
-            ));
-        }
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        self.open_path_with_shell(path, tx);
+        self.set_status(format!("已用默认程序打开：{file_name}"));
     }
 
     pub fn open_item_external(&mut self, id: i64, tx: &mut Tx) {
@@ -994,8 +993,59 @@ impl AppState {
             return;
         }
         if let Some(path) = self.current_record_path(&item.record) {
-            let _ = tx.open_path(&path);
+            self.open_path_with_shell(path, tx);
         }
+    }
+
+    /// 通过注入的平台 Shell 动作在后台打开路径，避免在 UI 线程做文件系统检查；
+    /// 无平台实现（无头测试）时回退到 Rune 的打开能力。
+    pub(super) fn open_path_with_shell(&mut self, path: std::path::PathBuf, tx: &mut Tx) {
+        let Some(shell) = self.app_services.shell_actions.clone() else {
+            let _ = tx.open_path(&path);
+            return;
+        };
+        let tx_poster = self.make_poster();
+        self.spawn_task("frameshelf-open-path", move || {
+            let result = shell.open_path(&path);
+            let _ = tx_poster.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                if let Err(error) = result {
+                    s.show_error("无法打开文件", error);
+                }
+            })));
+        });
+    }
+
+    /// 在资源管理器中定位并选中指定媒体文件。
+    pub fn reveal_record_in_explorer(&mut self, id: i64) {
+        let Some(item) = self.item_by_id(id) else {
+            return;
+        };
+        if item.is_missing {
+            self.set_status("文件不存在。");
+            return;
+        }
+        let Some(path) = self.current_record_path(&item.record) else {
+            return;
+        };
+        let Some(shell) = self.app_services.shell_actions.clone() else {
+            self.set_status("当前环境不支持在资源管理器中显示。");
+            return;
+        };
+        let label = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let tx_poster = self.make_poster();
+        self.spawn_task("frameshelf-reveal-path", move || {
+            let result = shell.reveal_path(&path);
+            let _ = tx_poster.send(UiMessage::Apply(Box::new(
+                move |s: &mut AppState| match result {
+                    Ok(()) => s.set_status(format!("已在资源管理器中显示：{label}")),
+                    Err(error) => s.show_error("无法在资源管理器中显示", error),
+                },
+            )));
+        });
     }
 
     pub fn request_remove_selected(&mut self) {
@@ -1099,6 +1149,7 @@ impl AppState {
     pub fn open_card_menu(&self, id: i64, press: PointerPress, tx: &mut Tx) {
         let menu = PopupMenu::new()
             .item(PopupItem::new("open", "打开"))
+            .item(PopupItem::new("reveal_explorer", "在资源管理器中显示"))
             .item(PopupItem::new("rename", "重命名"))
             .item(PopupItem::new("move", "移动到…"))
             .separator()
@@ -1108,13 +1159,10 @@ impl AppState {
             press,
             move |s: &mut AppState, picked, tx| match picked {
                 Some("open") => {
-                    if let Some(path) = s
-                        .item_by_id(id)
-                        .and_then(|item| s.current_record_path(&item.record))
-                        && path.is_file()
-                    {
-                        let _ = tx.open_path(&path);
-                    }
+                    s.open_item_external(id, tx);
+                }
+                Some("reveal_explorer") => {
+                    s.reveal_record_in_explorer(id);
                 }
                 Some("rename") => {
                     if !s.browse.selection.selected.contains(&id) {

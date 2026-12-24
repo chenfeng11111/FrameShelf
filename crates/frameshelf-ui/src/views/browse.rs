@@ -358,6 +358,7 @@ fn sort_display_label(field: MediaSortField, descending: bool) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn radio_option(
     key: impl Into<String>,
     label: impl Into<String>,
@@ -863,11 +864,7 @@ fn build_card(
                 .radius(4.0)
                 .fill(t.card.alpha(0.9))
                 .border(1.0, t.card_border)
-                .child(
-                    text("引用")
-                        .font(crate::theme::MICRO)
-                        .color(t.text),
-                ),
+                .child(text("引用").font(crate::theme::MICRO).color(t.text)),
         );
     }
     if item.is_missing {
@@ -900,11 +897,7 @@ fn build_card(
                     .radius(4.0)
                     .fill(t.card.alpha(0.9))
                     .border(1.0, t.card_border)
-                    .child(
-                        text(kind_label)
-                            .font(crate::theme::MICRO)
-                            .color(t.text),
-                    ),
+                    .child(text(kind_label).font(crate::theme::MICRO).color(t.text)),
             ),
         );
     thumb_content = thumb_content.child(overlays);

@@ -61,7 +61,7 @@ fn initialize_rejects_newer_schema_version() {
         let connection = Connection::open(test.database_path()).unwrap();
         connection
             .execute(
-                "UPDATE library_info SET value = '2' WHERE key = 'schema_version';",
+                "UPDATE library_info SET value = '3' WHERE key = 'schema_version';",
                 [],
             )
             .unwrap();

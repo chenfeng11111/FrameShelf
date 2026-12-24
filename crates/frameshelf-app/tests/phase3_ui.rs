@@ -493,6 +493,7 @@ fn rating_tag_picker_and_rating_note_flow() {
         factory: state.app_services.factory.clone(),
         playback_backend: None,
         window_activator: None,
+        shell_actions: None,
         update_backend: None,
     };
     let mut rt = runtime_with(state);
@@ -1459,6 +1460,7 @@ fn settings_and_folders_order_persist_and_recent_libraries_update() {
         factory: state.app_services.factory.clone(),
         playback_backend: None,
         window_activator: None,
+        shell_actions: None,
         update_backend: None,
     };
     // Sort top-level folders manually and pin B to top.
@@ -1886,8 +1888,14 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
         + frameshelf_ui::layout::CARD_TEXT_H;
     assert!((metrics.card_height - expected_h).abs() < 0.01);
 
-    let short = rt.presented(&format!("card-{short_id}")).expect("short card").0;
-    let long = rt.presented(&format!("card-{long_id}")).expect("long card").0;
+    let short = rt
+        .presented(&format!("card-{short_id}"))
+        .expect("short card")
+        .0;
+    let long = rt
+        .presented(&format!("card-{long_id}"))
+        .expect("long card")
+        .0;
     assert!(
         (short[2] - expected_w).abs() < 0.5,
         "short card width {} != {expected_w}",
@@ -1916,7 +1924,10 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
         expected_w > narrow_w,
         "card width should grow with the wider window: {narrow_w} -> {expected_w}"
     );
-    let short = rt.presented(&format!("card-{short_id}")).expect("short card after resize").0;
+    let short = rt
+        .presented(&format!("card-{short_id}"))
+        .expect("short card after resize")
+        .0;
     assert!(
         (short[2] - expected_w).abs() < 0.5,
         "card width must fill the resized grid: {} != {expected_w}",
@@ -2073,11 +2084,7 @@ fn reordering_grid_keeps_scroll_offset() {
 fn switching_folder_returns_browse_scroll_to_top() {
     let mut fx = Fixture::new("切换文件夹回到顶部");
     for index in 0..60 {
-        fx.add_file(
-            &format!("A/img{index:02}.jpg"),
-            MediaKind::Image,
-            b"x",
-        );
+        fx.add_file(&format!("A/img{index:02}.jpg"), MediaKind::Image, b"x");
     }
     fx.add_file("B/only.jpg", MediaKind::Image, b"x");
     let mut rt = runtime_with(fx.state());

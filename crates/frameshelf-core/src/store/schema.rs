@@ -1,4 +1,4 @@
-//! SQLite schema DDL、幂等补列与 `schema_version` 校验。
+//! SQLite schema DDL、版本化迁移与 `schema_version` 校验。
 //!
 //! 与旧版 `Services/SqliteLibraryStore.cs:29-88,160-234` 逐列一致。
 
@@ -6,7 +6,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::Error;
 use crate::error::Result;
-use crate::models::Library;
 
 /// 新建资源库数据库的完整 DDL（8 张业务表 + 5 个索引）。
 pub(crate) const CREATE_SCHEMA_SQL: &str = r#"
@@ -70,17 +69,65 @@ CREATE INDEX IF NOT EXISTS ix_media_tags_tag ON media_tags(tag_id);
 CREATE INDEX IF NOT EXISTS ix_media_markers_media ON media_markers(media_id, position_ms);
 "#;
 
-/// 初始化数据库：建表/建索引、幂等补列、校验或写入 `schema_version`。
+/// 当前数据库 schema 版本。
 ///
-/// 迁移不提升 `schema_version`（保持为 `'1'`），以幂等补表/补列方式兼容读取旧库。
-pub(crate) fn initialize(connection: &mut Connection) -> Result<()> {
-    connection.execute_batch(CREATE_SCHEMA_SQL)?;
-    ensure_tag_group_column(connection)?;
-    ensure_schema_version(connection)
+/// 版本 1 对应旧版 WPF 与早期 Rust 实现的基础表结构；版本 2 增加 `tag_groups` 与
+/// `tags.group_id`（旧库通过 [`MIGRATIONS`] 自动升级）。新增结构时只能在列表末尾追加迁移，
+/// 不得修改已发布迁移的含义。
+pub(crate) const CURRENT_SCHEMA_VERSION: i32 = 2;
+
+/// 按版本顺序执行的迁移步骤；`apply` 必须幂等（早期版本可能已经以幂等补列方式建过新列）。
+struct Migration {
+    version: i32,
+    apply: fn(&Connection) -> Result<()>,
 }
 
-/// 为在标签分组功能出现之前创建的资源库补上 `tags.group_id` 列。
-fn ensure_tag_group_column(connection: &Connection) -> Result<()> {
+const MIGRATIONS: &[Migration] = &[Migration {
+    version: 2,
+    apply: migrate_v1_to_v2_add_tag_groups,
+}];
+
+/// 初始化数据库：建表/建索引、按版本顺序执行迁移、校验或写入 `schema_version`。
+pub(crate) fn initialize(connection: &mut Connection) -> Result<()> {
+    connection.execute_batch(CREATE_SCHEMA_SQL)?;
+    let existing = read_schema_version(connection)?;
+    let mut version = match existing {
+        Some(version) => version,
+        None => {
+            // 旧版资源库或刚建好的库没有版本记录：按基础版本 1 处理，随后执行待升级迁移。
+            connection.execute(
+                "INSERT INTO library_info (key, value) VALUES ('schema_version', '1');",
+                [],
+            )?;
+            1
+        }
+    };
+
+    for migration in MIGRATIONS {
+        if migration.version <= version {
+            continue;
+        }
+        let transaction = connection.transaction()?;
+        (migration.apply)(&transaction)?;
+        transaction.execute(
+            "UPDATE library_info SET value = ? WHERE key = 'schema_version';",
+            params![migration.version.to_string()],
+        )?;
+        transaction.commit()?;
+        version = migration.version;
+    }
+
+    if version != CURRENT_SCHEMA_VERSION {
+        return Err(Error::Unsupported(
+            "该资源库的格式版本不受支持。".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+/// 版本 2：标签分组支持（`tag_groups` 表由建表语句补齐，这里补 `tags.group_id` 列）。
+fn migrate_v1_to_v2_add_tag_groups(connection: &Connection) -> Result<()> {
     let mut statement = connection.prepare("PRAGMA table_info(tags);")?;
     let columns = statement.query_map([], |row| row.get::<_, String>(1))?;
     let mut has_column = false;
@@ -103,8 +150,8 @@ fn ensure_tag_group_column(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// 读取并校验 `library_info.schema_version`；缺失时写入当前版本 `1`。
-fn ensure_schema_version(connection: &Connection) -> Result<()> {
+/// 读取并校验 `library_info.schema_version`；缺失返回 `None`，无法解析或高于当前版本报错。
+fn read_schema_version(connection: &Connection) -> Result<Option<i32>> {
     let version_text: Option<String> = connection
         .query_row(
             "SELECT value FROM library_info WHERE key = 'schema_version';",
@@ -114,11 +161,7 @@ fn ensure_schema_version(connection: &Connection) -> Result<()> {
         .optional()?;
 
     let Some(version_text) = version_text else {
-        connection.execute(
-            "INSERT INTO library_info (key, value) VALUES ('schema_version', ?);",
-            params![Library::CURRENT_FORMAT_VERSION.to_string()],
-        )?;
-        return Ok(());
+        return Ok(None);
     };
 
     let Ok(version) = version_text.trim().parse::<i32>() else {
@@ -127,17 +170,17 @@ fn ensure_schema_version(connection: &Connection) -> Result<()> {
         ));
     };
 
-    if version > Library::CURRENT_FORMAT_VERSION {
+    if version > CURRENT_SCHEMA_VERSION {
         return Err(Error::Unsupported(
             "该资源库由更新版本的 FrameShelf 创建，无法打开。".to_string(),
         ));
     }
 
-    if version < Library::CURRENT_FORMAT_VERSION {
+    if version < 1 {
         return Err(Error::Unsupported(
             "该资源库的格式版本不受支持。".to_string(),
         ));
     }
 
-    Ok(())
+    Ok(Some(version))
 }

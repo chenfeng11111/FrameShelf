@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::services::{UpdateCheck, UpdatePhase, UpdateProgress};
+use crate::services::{UpdateBackendError, UpdateCheck, UpdatePhase, UpdateProgress};
 
 use super::{AppState, DialogState, UiMessage, UiPoster};
 
@@ -81,24 +81,13 @@ impl Default for UpdateDownloadDetail {
     }
 }
 
+#[derive(Default)]
 pub struct UpdateUiState {
     pub auto_check_done: bool,
     pub auto_check_deadline: Option<f64>,
     pub checking: bool,
     pub cancel: Option<Arc<AtomicBool>>,
     pub download_detail: UpdateDownloadDetail,
-}
-
-impl Default for UpdateUiState {
-    fn default() -> Self {
-        Self {
-            auto_check_done: false,
-            auto_check_deadline: None,
-            checking: false,
-            cancel: None,
-            download_detail: UpdateDownloadDetail::default(),
-        }
-    }
 }
 
 struct ProgressTracker {
@@ -154,7 +143,11 @@ impl AppState {
         });
     }
 
-    fn apply_update_check_result(&mut self, result: Result<UpdateCheck, String>, manual: bool) {
+    fn apply_update_check_result(
+        &mut self,
+        result: Result<UpdateCheck, UpdateBackendError>,
+        manual: bool,
+    ) {
         match result {
             Ok(UpdateCheck::UpToDate { latest }) => {
                 if manual
@@ -192,7 +185,7 @@ impl AppState {
                 if manual {
                     self.dialog = Some(DialogState::Update(UpdateDialogState::Error {
                         info: None,
-                        message: error,
+                        message: error.to_string(),
                     }));
                 }
             }
@@ -308,18 +301,22 @@ impl AppState {
         });
     }
 
-    fn apply_update_download_result(&mut self, result: Result<(), String>, info: UpdateInfoState) {
+    fn apply_update_download_result(
+        &mut self,
+        result: Result<(), UpdateBackendError>,
+        info: UpdateInfoState,
+    ) {
         match result {
             Ok(()) => {
                 self.dialog = Some(DialogState::Update(UpdateDialogState::Ready { info }));
             }
-            Err(error) if error == "已取消" => {
+            Err(UpdateBackendError::Cancelled) => {
                 self.dialog = Some(DialogState::Update(UpdateDialogState::Available { info }));
             }
-            Err(error) => {
+            Err(UpdateBackendError::Failed(message)) => {
                 self.dialog = Some(DialogState::Update(UpdateDialogState::Error {
                     info: Some(info),
-                    message: error,
+                    message,
                 }));
             }
         }
@@ -390,7 +387,7 @@ impl AppState {
             Err(error) => {
                 self.dialog = Some(DialogState::Update(UpdateDialogState::Error {
                     info: Some(info),
-                    message: error,
+                    message: error.to_string(),
                 }));
             }
         }

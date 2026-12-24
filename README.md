@@ -18,8 +18,7 @@ FrameShelf/
 │  ├─ frameshelf-ui/              # Rune 界面层：AppState、主题、组件、视图、弹窗、快捷键
 │  └─ frameshelf-app/             # 可执行入口与组合根
 ├─ tests/
-│  ├─ fixtures/                   # 旧版资源库与 settings.json 兼容性夹具
-│  └─ ui/                         # Rune headless 界面测试
+│  └─ fixtures/                   # 旧版资源库与 settings.json 兼容性夹具
 ├─ scripts/                       # 构建、运行、预编译 libmpv 获取与发布校验脚本
 ├─ third_party/                   # 第三方预编译 libmpv 的版本锁定与依赖清单
 ├─ licenses/                      # 随包分发的第三方许可证文本

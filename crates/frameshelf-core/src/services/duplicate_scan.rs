@@ -572,7 +572,7 @@ fn manual_rank(group: &DuplicateGroup) -> u8 {
 /// 对应旧版 `StringComparer.OrdinalIgnoreCase`。与规则模块保持同一实现：按 Unicode 大写映射后
 /// 的序数比较；对常用文件名（包括 ASCII）与 .NET 一致。
 fn compare_file_names(left: &str, right: &str) -> std::cmp::Ordering {
-    left.to_uppercase().cmp(&right.to_uppercase())
+    left.to_lowercase().cmp(&right.to_lowercase())
 }
 
 /// 该行与所属分组保留项的画面相似百分比。

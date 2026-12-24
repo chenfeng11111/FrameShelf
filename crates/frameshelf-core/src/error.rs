@@ -23,6 +23,12 @@ pub enum Error {
     /// 输入不合法（名称、路径、参数等）。
     #[error("invalid input: {0}")]
     Invalid(String),
+    /// 数据确认损坏（资源库清单/设置文件无法解析、数据库不是 SQLite 或已损坏）。
+    ///
+    /// 与 [`Error::Io`] / [`Error::Sqlite`] 区分开：只有确认损坏才允许进入备份并重建流程，
+    /// 暂时性的读取失败、占用或磁盘错误必须原样返回。
+    #[error("corrupt: {0}")]
+    Corrupt(String),
     /// 目标不存在（资源库、媒体、标签等）。
     #[error("not found: {0}")]
     NotFound(String),

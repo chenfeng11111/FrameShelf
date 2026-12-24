@@ -69,8 +69,7 @@ pub fn resolve_picture_tolerance(percent: i32) -> PictureToleranceOption {
     let mut best: Option<PictureToleranceOption> = None;
 
     for option in PICTURE_TOLERANCE_OPTIONS {
-        if option.percent <= percent
-            && best.map_or(true, |current| option.percent > current.percent)
+        if option.percent <= percent && best.is_none_or(|current| option.percent > current.percent)
         {
             best = Some(option);
         }

@@ -45,10 +45,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $cargoToml = Get-Content -LiteralPath Cargo.toml -Raw -Encoding UTF8
-          $match = [regex]::Match($cargoToml, '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"')
-          if (-not $match.Success) { throw 'Unable to read three-part workspace version from Cargo.toml.' }
-          $version = "$($match.Groups[1].Value).$($match.Groups[2].Value).$($match.Groups[3].Value)"
+          . ./scripts/version.ps1
+          $version = Get-FrameShelfVersion -RepoRoot (Get-Location).Path
           $tag = "v$version"
 
           $remote = "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git"
@@ -141,11 +139,30 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           $tagExists = @(& git tag --list $tag).Count -gt 0
-          if (-not $tagExists) {
+          if ($tagExists) {
+            $tagCommit = ((& git rev-list -n 1 $tag) | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
+              throw "Tag $tag already exists at $tagCommit (expected $env:GITHUB_SHA); refusing to attach new artifacts to an older tag."
+            }
+          } else {
             git tag -a $tag -m "FrameShelf $version"
             if ($LASTEXITCODE -ne 0) { throw "Failed to create tag $tag." }
             git push "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git" $tag
             if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $tag." }
+          }
+          $expectedAssets = @(
+            'latest.json',
+            'latest.json.sig',
+            "FrameShelf-$version-win64-update.zip",
+            "FrameShelf-$version-win64-setup.exe",
+            "FrameShelf-$version-win64.zip",
+            "FrameShelf-$version-win64.zip.sha256",
+            "FrameShelf-$version-sources.tar.gz"
+          )
+          foreach ($name in $expectedAssets) {
+            if (-not (Test-Path -LiteralPath (Join-Path 'publish' $name) -PathType Leaf)) {
+              throw "Missing required release asset: $name"
+            }
           }
           $assets = @(Get-ChildItem -LiteralPath publish -File | ForEach-Object { $_.FullName })
           if ($assets.Count -eq 0) { throw 'No release assets found in publish/.' }

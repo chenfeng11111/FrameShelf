@@ -1450,6 +1450,7 @@ fn error_text(error: &Error) -> String {
         Error::Sqlite(error) => error.to_string(),
         Error::Invalid(message)
         | Error::NotFound(message)
+        | Error::Corrupt(message)
         | Error::Unsupported(message)
         | Error::Other(message) => message.clone(),
         Error::Cancelled => "已取消。".to_string(),

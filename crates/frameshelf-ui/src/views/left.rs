@@ -98,17 +98,13 @@ fn build_folder_tree(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
         );
 
     // Header row: title + sort mode + folder actions (legacy 资源库文件夹).
-    let mut header = row()
-        .w_full()
-        .items_center()
-        .gap(6.0)
-        .child(
-            components::section_heading("资源库文件夹", t)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate()
-                .help("F2 重命名文件夹 · Delete 删除文件夹 · 右键可置顶、重命名或删除"),
-        );
+    let mut header = row().w_full().items_center().gap(6.0).child(
+        components::section_heading("资源库文件夹", t)
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate()
+            .help("F2 重命名文件夹 · Delete 删除文件夹 · 右键可置顶、重命名或删除"),
+    );
     if s.folder_tree.has_folders {
         header = header.child(
             components::dropdown_trigger(
@@ -136,16 +132,14 @@ fn build_folder_tree(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                     "folder-sort-combo",
                     |s: &mut AppState, picked, _| {
                         let mode = match picked {
-                            Some("manual") => {
-                                frameshelf_core::models::FolderSortMode::Manual
-                            }
+                            Some("manual") => frameshelf_core::models::FolderSortMode::Manual,
                             Some("name") => frameshelf_core::models::FolderSortMode::Name,
                             _ => return,
                         };
                         s.set_folder_sort_mode(mode);
                     },
                 );
-            })
+            }),
         );
     }
     header = header
@@ -511,7 +505,7 @@ fn build_tag_manager(s: &AppState, height: f32, t: Theme, accent: Color, dark: b
                         }
                     },
                 );
-            })
+            }),
         );
     }
     panel = panel.child(new_row);

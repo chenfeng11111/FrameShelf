@@ -161,8 +161,7 @@ mod tests {
             std::thread::current().id()
         ));
         std::fs::create_dir_all(&directory).unwrap();
-        let store =
-            Arc::new(AppSettingsService::new(directory.join("settings.json")).unwrap());
+        let store = Arc::new(AppSettingsService::new(directory.join("settings.json")).unwrap());
         let saver = SettingsSaver::new(poster());
 
         // 连续提交多个快照：中间版本可以整批被覆盖，但最终落盘的必须是最后一个。

@@ -396,9 +396,7 @@ fn nuget_mediainfo_candidates() -> Vec<PathBuf> {
     if let Some(profile) = std::env::var_os("USERPROFILE")
         && !profile.is_empty()
     {
-        let default_root = PathBuf::from(profile)
-            .join(".nuget")
-            .join("packages");
+        let default_root = PathBuf::from(profile).join(".nuget").join("packages");
         if !roots.contains(&default_root) {
             roots.push(default_root);
         }

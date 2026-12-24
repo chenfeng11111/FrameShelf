@@ -151,7 +151,7 @@ fn write_manifest_atomically(path: &Path, manifest: &LibraryManifest) -> Result<
 ///
 /// - 该处不存在资源库清单时返回 [`Error::NotFound`]；
 /// - 清单读取失败（权限、共享冲突等 IO 错误）时原样返回 [`Error::Io`]，**不**视为损坏；
-/// - 清单解析失败或内容为 JSON `null`/非对象时返回 [`Error::Invalid`]（“资源库标识文件已损坏。”）；
+/// - 清单解析失败或内容为 JSON `null`/非对象时返回 [`Error::Corrupt`]（“资源库标识文件已损坏。”）；
 /// - 格式版本高于当前版本或低于当前版本时返回 [`Error::Invalid`]；
 /// - 清单名称为空白时回退为根文件夹名；
 /// - 与旧版 `OpenAsync` 一致，这里只校验清单，不打开数据库；数据库在 [`open_store`] 时打开并应用迁移。
@@ -171,14 +171,14 @@ pub fn open(root_path: &str) -> Result<Library> {
     // 读取失败是瞬时/环境问题（文件被占用、权限不足、网络盘抖动），只有解析失败才说明内容损坏。
     let json = fs::read_to_string(&manifest_path)?;
     let value: serde_json::Value = serde_json::from_str(&json)
-        .map_err(|_| Error::Invalid(CORRUPT_MANIFEST_MESSAGE.to_string()))?;
+        .map_err(|_| Error::Corrupt(CORRUPT_MANIFEST_MESSAGE.to_string()))?;
 
     if !value.is_object() {
-        return Err(Error::Invalid(CORRUPT_MANIFEST_MESSAGE.to_string()));
+        return Err(Error::Corrupt(CORRUPT_MANIFEST_MESSAGE.to_string()));
     }
 
     let manifest: LibraryManifest = serde_json::from_value(value)
-        .map_err(|_| Error::Invalid(CORRUPT_MANIFEST_MESSAGE.to_string()))?;
+        .map_err(|_| Error::Corrupt(CORRUPT_MANIFEST_MESSAGE.to_string()))?;
 
     if manifest.format_version > Library::CURRENT_FORMAT_VERSION {
         return Err(Error::Invalid(NEWER_FORMAT_VERSION_MESSAGE.to_string()));
@@ -313,7 +313,7 @@ pub fn recreate_after_corruption(root_path: &str) -> Result<OpenedLibrary> {
 /// 是否为“确认损坏”：只有内容本身无法解析才允许走丢弃/重建流程。
 fn is_confirmed_corruption(error: &Error) -> bool {
     match error {
-        Error::Invalid(message) => message == CORRUPT_MANIFEST_MESSAGE,
+        Error::Corrupt(_) => true,
         Error::Sqlite(error) => matches!(
             error.sqlite_error_code(),
             Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
@@ -324,7 +324,7 @@ fn is_confirmed_corruption(error: &Error) -> bool {
 
 fn describe_corruption(error: &Error) -> String {
     match error {
-        Error::Invalid(message) => message.clone(),
+        Error::Corrupt(message) => message.clone(),
         Error::Sqlite(error) => format!("资源库数据库已损坏：{error}"),
         other => other.to_string(),
     }
@@ -562,6 +562,13 @@ mod tests {
         }
     }
 
+    fn assert_corrupt_message<T: std::fmt::Debug>(result: Result<T>, expected: &str) {
+        match result {
+            Err(Error::Corrupt(message)) => assert_eq!(message, expected),
+            other => panic!("expected Corrupt({expected}), got {other:?}"),
+        }
+    }
+
     fn assert_not_found_message<T: std::fmt::Debug>(result: Result<T>, expected: &str) {
         match result {
             Err(Error::NotFound(message)) => assert_eq!(message, expected),
@@ -711,7 +718,7 @@ mod tests {
 
         fs::write(library.manifest_path(), "{ this is not json").unwrap();
 
-        assert_invalid_message(open(library.root_path()), "资源库标识文件已损坏。");
+        assert_corrupt_message(open(library.root_path()), "资源库标识文件已损坏。");
     }
 
     #[test]
@@ -721,7 +728,7 @@ mod tests {
 
         for content in ["null", "[]", "\"text\"", "123"] {
             fs::write(library.manifest_path(), content).unwrap();
-            assert_invalid_message(open(library.root_path()), "资源库标识文件已损坏。");
+            assert_corrupt_message(open(library.root_path()), "资源库标识文件已损坏。");
         }
     }
 

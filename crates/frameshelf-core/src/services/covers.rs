@@ -19,9 +19,7 @@ static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// 某个媒体记录的自定义封面路径：`<根>/.frameshelf/covers/<media_id>.jpg`。
 pub fn cover_path(library: &Library, media_id: i64) -> PathBuf {
-    library
-        .cover_directory()
-        .join(format!("{media_id}.jpg"))
+    library.cover_directory().join(format!("{media_id}.jpg"))
 }
 
 /// 某个媒体记录是否存在自定义封面文件。

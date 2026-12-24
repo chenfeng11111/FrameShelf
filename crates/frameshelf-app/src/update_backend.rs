@@ -3,7 +3,17 @@
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
-use frameshelf_ui::services::{UpdateBackend, UpdateCheck, UpdatePhase, UpdateProgress};
+use frameshelf_ui::services::{
+    UpdateBackend, UpdateBackendError, UpdateCheck, UpdatePhase, UpdateProgress,
+};
+
+fn map_update_error(error: String) -> UpdateBackendError {
+    if frameshelf_update::is_cancelled_error(&error) {
+        UpdateBackendError::Cancelled
+    } else {
+        UpdateBackendError::Failed(error)
+    }
+}
 
 pub struct AppUpdateBackend {
     config: frameshelf_update::UpdateConfig,
@@ -37,9 +47,11 @@ impl UpdateBackend for AppUpdateBackend {
         frameshelf_update::current_version_text()
     }
 
-    fn check(&self) -> Result<UpdateCheck, String> {
+    fn check(&self) -> Result<UpdateCheck, UpdateBackendError> {
         let current = frameshelf_update::current_version();
-        match frameshelf_update::check_for_update(&self.config, current)? {
+        match frameshelf_update::check_for_update(&self.config, current)
+            .map_err(map_update_error)?
+        {
             frameshelf_update::CheckOutcome::UpToDate { latest } => Ok(UpdateCheck::UpToDate {
                 latest: latest.to_string(),
             }),
@@ -63,10 +75,13 @@ impl UpdateBackend for AppUpdateBackend {
         version: &str,
         progress: &(dyn Fn(u64, u64) + Send + Sync),
         cancel: &AtomicBool,
-    ) -> Result<(), String> {
-        let info = self.pending_update(version)?;
+    ) -> Result<(), UpdateBackendError> {
+        let info = self
+            .pending_update(version)
+            .map_err(UpdateBackendError::Failed)?;
         let work_root = frameshelf_update::apply::updates_root();
-        let staged = frameshelf_update::download_and_stage(&info, &work_root, progress, cancel)?;
+        let staged = frameshelf_update::download_and_stage(&info, &work_root, progress, cancel)
+            .map_err(map_update_error)?;
         if let Ok(mut guard) = self.staged.lock() {
             *guard = Some(staged);
         }
@@ -78,8 +93,10 @@ impl UpdateBackend for AppUpdateBackend {
         version: &str,
         progress: &(dyn Fn(UpdateProgress) + Send + Sync),
         cancel: &AtomicBool,
-    ) -> Result<(), String> {
-        let info = self.pending_update(version)?;
+    ) -> Result<(), UpdateBackendError> {
+        let info = self
+            .pending_update(version)
+            .map_err(UpdateBackendError::Failed)?;
         let work_root = frameshelf_update::apply::updates_root();
         let forward = |update: frameshelf_update::UpdateProgress| {
             progress(UpdateProgress {
@@ -101,22 +118,26 @@ impl UpdateBackend for AppUpdateBackend {
         };
         let staged = frameshelf_update::download_and_stage_with_progress(
             &info, &work_root, &forward, cancel,
-        )?;
+        )
+        .map_err(map_update_error)?;
         if let Ok(mut guard) = self.staged.lock() {
             *guard = Some(staged);
         }
         Ok(())
     }
 
-    fn launch_apply(&self, version: &str) -> Result<(), String> {
+    fn launch_apply(&self, version: &str) -> Result<(), UpdateBackendError> {
         let staged = self
             .staged
             .lock()
             .ok()
             .and_then(|guard| guard.clone())
             .filter(|staged| staged.version.to_string() == version)
-            .ok_or_else(|| "更新尚未准备完成，请重新下载".to_string())?;
-        frameshelf_update::launch_apply_helper(&staged, &self.restart_args)?;
+            .ok_or_else(|| {
+                UpdateBackendError::Failed("更新尚未准备完成，请重新下载".to_string())
+            })?;
+        frameshelf_update::launch_apply_helper(&staged, &self.restart_args)
+            .map_err(map_update_error)?;
         if let Ok(mut guard) = self.staged.lock() {
             *guard = None;
         }
