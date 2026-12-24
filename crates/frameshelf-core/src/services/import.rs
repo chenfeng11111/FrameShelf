@@ -31,16 +31,19 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
 
 use crate::cancel::CancelToken;
 use crate::error::{Error, Result};
 use crate::models::{
     ImportMode, ImportProgress, ImportRequest, ImportResult, Library, MediaItem, MediaKind,
-    MediaLocationKind, MediaRecord,
+    MediaLocationKind, MediaQuery, MediaRecord,
 };
 use crate::rules::media_formats;
 use crate::services::path_guard;
@@ -133,6 +136,7 @@ pub fn import(
         .map(|plan| plan.item.size_bytes)
         .sum();
     let total_files = plans.len() as i32;
+    let mut journal = ImportJournal::create(library)?;
     let mut batch: Vec<PendingRecord> = Vec::with_capacity(BATCH_SIZE);
     let mut errors: Vec<String> = Vec::new();
     let mut processed_files: i32 = 0;
@@ -162,6 +166,7 @@ pub fn import(
             &file_name,
             &mut errors,
             &mut copied_bytes,
+            &mut journal,
             cancel,
         );
 
@@ -177,6 +182,8 @@ pub fn import(
                     &mut skipped_count,
                     &mut failed_count,
                 )?;
+                // 取消时可能处于传输中途，日志保留给下次打开检查并清理未登记文件。
+                journal.preserve_for_recovery();
                 return Err(Error::Cancelled);
             }
             Err(Error::Io(io_error)) => {
@@ -195,6 +202,9 @@ pub fn import(
                     &mut skipped_count,
                     &mut failed_count,
                 )?;
+                if !errors.is_empty() {
+                    journal.preserve_for_recovery();
+                }
                 return Err(other);
             }
         };
@@ -230,6 +240,10 @@ pub fn import(
         remove_empty_source_directories(library, &candidates);
     }
 
+    if !errors.is_empty() || failed_count > 0 {
+        journal.preserve_for_recovery();
+    }
+
     Ok(ImportResult {
         imported_count,
         skipped_count,
@@ -248,6 +262,7 @@ fn process_plan(
     file_name: &str,
     errors: &mut Vec<String>,
     copied_bytes: &mut i64,
+    journal: &mut ImportJournal,
     cancel: &CancelToken,
 ) -> Result<PendingRecord> {
     cancel.check()?;
@@ -259,6 +274,9 @@ fn process_plan(
         let target_path = Path::new(&plan.full_path);
 
         if request.mode == ImportMode::Move {
+            journal
+                .record(request.mode, source_path, &plan.stored_path)
+                .map_err(Error::Io)?;
             move_file(source_path, target_path, cancel)?;
             transfer = Some(Transfer {
                 source: source_path.to_path_buf(),
@@ -273,6 +291,9 @@ fn process_plan(
                 ))
             })?;
 
+            journal
+                .record(request.mode, source_path, &plan.stored_path)
+                .map_err(Error::Io)?;
             file_ops::copy_file(source_path, target_path, timestamp, cancel)?;
             transfer = Some(Transfer {
                 source: source_path.to_path_buf(),
@@ -1063,6 +1084,235 @@ struct ImportPlan {
     needs_transfer: bool,
     /// 当因资源库中已存在相同文件而跳过移动时为 `true`。
     source_left_in_place: bool,
+}
+
+/// 导入日志文件名前缀/后缀；每条已开始但尚未确认落库传输都会在传输前追加并落盘。
+const IMPORT_JOURNAL_PREFIX: &str = "import-";
+const IMPORT_JOURNAL_SUFFIX: &str = ".jsonl";
+
+static IMPORT_JOURNAL_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// 导入日志中的一条记录：记录传输的源路径、资源库内相对路径与模式，供崩溃后回滚。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ImportJournalEntry {
+    mode: String,
+    source: String,
+    stored_path: String,
+}
+
+/// 单次导入的追加日志；正常结束且无遗留错误时删除，进程崩溃时保留供下次打开恢复。
+struct ImportJournal {
+    path: PathBuf,
+    file: Option<File>,
+    preserve: bool,
+}
+
+impl ImportJournal {
+    fn create(library: &Library) -> Result<Self> {
+        let directory = library.data_directory();
+        fs::create_dir_all(&directory)?;
+        for _ in 0..16 {
+            let sequence = IMPORT_JOURNAL_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or(0);
+            let path = directory.join(format!(
+                "{IMPORT_JOURNAL_PREFIX}{}-{millis}-{sequence}{IMPORT_JOURNAL_SUFFIX}",
+                std::process::id()
+            ));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => {
+                    return Ok(Self {
+                        path,
+                        file: Some(file),
+                        preserve: false,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(Error::Io(error)),
+            }
+        }
+        Err(Error::Other("无法创建导入恢复日志".to_string()))
+    }
+
+    fn record(&mut self, mode: ImportMode, source: &Path, stored_path: &str) -> io::Result<()> {
+        if !matches!(mode, ImportMode::Copy | ImportMode::Move) {
+            return Ok(());
+        }
+        let entry = ImportJournalEntry {
+            mode: mode.as_str().to_string(),
+            source: source.to_string_lossy().into_owned(),
+            stored_path: stored_path.to_string(),
+        };
+        let mut line =
+            serde_json::to_string(&entry).map_err(|error| io::Error::other(error.to_string()))?;
+        line.push('\n');
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("导入日志文件不可用"))?;
+        file.write_all(line.as_bytes())?;
+        file.flush()?;
+        file.sync_data()?;
+        Ok(())
+    }
+
+    fn preserve_for_recovery(&mut self) {
+        self.preserve = true;
+    }
+}
+
+impl Drop for ImportJournal {
+    fn drop(&mut self) {
+        self.file.take();
+        if !self.preserve {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// 在打开资源库时检查并恢复上次中断导入遗留的传输。
+///
+/// 只有数据库中尚未登记的传输才会被回滚：复制模式删除库内副本，移动模式把文件移回原处
+/// （原位置已有文件时只删除库内副本）。已登记的记录保持不动。返回遇到的错误说明；
+/// 存在错误的日志文件会保留以便下次打开继续重试。
+pub fn recover_pending_imports(library: &Library, store: &dyn LibraryBackend) -> Vec<String> {
+    let directory = library.data_directory();
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return Vec::new();
+    };
+    let mut journals: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .map(|name| {
+                        let name = name.to_string_lossy();
+                        name.starts_with(IMPORT_JOURNAL_PREFIX)
+                            && name.ends_with(IMPORT_JOURNAL_SUFFIX)
+                    })
+                    .unwrap_or(false)
+        })
+        .collect();
+    journals.sort();
+    if journals.is_empty() {
+        return Vec::new();
+    }
+
+    let committed_records = match store.query_media(&MediaQuery {
+        location_kind: Some(MediaLocationKind::Library),
+        ..MediaQuery::default()
+    }) {
+        Ok(records) => records,
+        Err(error) => {
+            return vec![format!(
+                "无法检查导入恢复日志（{error}），日志已保留待下次打开重试"
+            )];
+        }
+    };
+    let committed: HashSet<String> = committed_records
+        .iter()
+        .map(|record| path_key(&record.stored_path))
+        .collect();
+
+    let mut results = Vec::new();
+    for journal in journals {
+        let had_errors = recover_import_journal(library, &committed, &journal, &mut results);
+        if !had_errors {
+            let _ = fs::remove_file(&journal);
+        }
+    }
+    results
+}
+
+fn recover_import_journal(
+    library: &Library,
+    committed: &HashSet<String>,
+    journal: &Path,
+    errors: &mut Vec<String>,
+) -> bool {
+    let text = match fs::read_to_string(journal) {
+        Ok(text) => text,
+        Err(error) => {
+            errors.push(format!(
+                "无法读取导入恢复日志 {}：{error}",
+                journal.display()
+            ));
+            return true;
+        }
+    };
+    let mut had_errors = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let entry: ImportJournalEntry = match serde_json::from_str(line) {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(format!("导入恢复日志包含无法解析的记录：{error}"));
+                had_errors = true;
+                continue;
+            }
+        };
+        if let Err(error) = recover_import_entry(library, committed, &entry) {
+            errors.push(error);
+            had_errors = true;
+        }
+    }
+    had_errors
+}
+
+fn recover_import_entry(
+    library: &Library,
+    committed: &HashSet<String>,
+    entry: &ImportJournalEntry,
+) -> std::result::Result<(), String> {
+    if !path_guard::is_safe_stored_path(&entry.stored_path) {
+        return Err(format!("导入恢复日志包含不安全路径：{}", entry.stored_path));
+    }
+    if committed.contains(&path_key(&entry.stored_path)) {
+        return Ok(());
+    }
+
+    let target = Path::new(library.root_path()).join(&entry.stored_path);
+    if fs::symlink_metadata(&target).is_err() {
+        return Ok(());
+    }
+
+    let source = PathBuf::from(&entry.source);
+    if source.as_os_str().is_empty() {
+        return Err(format!("导入恢复日志缺少源路径：{}", entry.stored_path));
+    }
+    if path_guard::is_within_library(library, &source) {
+        return Err(format!(
+            "导入恢复日志的源路径位于资源库内：{}",
+            source.display()
+        ));
+    }
+
+    match entry.mode.as_str() {
+        "copy" => fs::remove_file(&target)
+            .map_err(|error| format!("无法回滚未登记的副本 {}：{error}", target.display())),
+        "move" => {
+            if fs::symlink_metadata(&source).is_ok() {
+                // 原位置仍在（硬链接/复制后尚未删除源文件，或回滚完成了一半）：只清理库内副本。
+                return fs::remove_file(&target).map_err(|error| {
+                    format!("无法清理重复的库内文件 {}：{error}", target.display())
+                });
+            }
+            if let Some(parent) = source.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("无法恢复源文件夹 {}：{error}", parent.display()))?;
+            }
+            file_ops::move_file_no_replace(&target, &source, &CancelToken::new())
+                .map_err(|error| format!("无法把未登记文件移回 {}：{error}", source.display()))
+        }
+        other => Err(format!("导入恢复日志包含未知模式：{other}")),
+    }
 }
 
 /// 一次已完成的文件传输；写库失败或无法登记时用于把文件恢复原状。
@@ -2548,5 +2798,87 @@ mod tests {
 
         assert!(matches!(result, Err(Error::Invalid(_))), "{result:?}");
         assert!(media_files(&library).is_empty());
+    }
+
+    #[test]
+    fn recovery_journal_rolls_back_unregistered_imports_and_keeps_committed_ones() {
+        let workspace = tempfile::tempdir().unwrap();
+        let library = create_test_library(&workspace);
+        let store = open_test_store(&library);
+
+        // 已成功导入并登记的库存文件：恢复时绝不能被删除。
+        let committed_source = create_file(&workspace, r"来源\committed.jpg", b"committed", None);
+        let result = import(
+            &library,
+            store.as_ref(),
+            &ImportRequest {
+                source_paths: vec![path_text(&committed_source)],
+                mode: ImportMode::Copy,
+                target_folder: None,
+                recursive: true,
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(result.imported_count, 1);
+        let committed = single_record(store.as_ref());
+        let committed_target = committed.resolve_path(library.root_path());
+        assert!(committed_target.is_file());
+
+        // 未登记且留在库内的副本。
+        let copy_source = create_file(&workspace, r"来源\copy.jpg", b"copy-source", None);
+        let copy_target = Path::new(library.root_path())
+            .join("rollback")
+            .join("copy.jpg");
+        fs::create_dir_all(copy_target.parent().unwrap()).unwrap();
+        fs::write(&copy_target, b"unregistered-copy").unwrap();
+
+        // 已被移走、但尚未写入记录的源文件。
+        let moved_source = workspace_path(&workspace, r"来源\moved.jpg");
+        let moved_target = Path::new(library.root_path())
+            .join("rollback")
+            .join("moved.jpg");
+        fs::write(&moved_target, b"moved-bytes").unwrap();
+
+        let journal_path = library.data_directory().join("import-test-recovery.jsonl");
+        let entries = [
+            ImportJournalEntry {
+                mode: "copy".to_string(),
+                source: path_text(&committed_source),
+                stored_path: committed.stored_path.clone(),
+            },
+            ImportJournalEntry {
+                mode: "copy".to_string(),
+                source: path_text(&copy_source),
+                stored_path: Path::new("rollback")
+                    .join("copy.jpg")
+                    .to_string_lossy()
+                    .into_owned(),
+            },
+            ImportJournalEntry {
+                mode: "move".to_string(),
+                source: path_text(&moved_source),
+                stored_path: Path::new("rollback")
+                    .join("moved.jpg")
+                    .to_string_lossy()
+                    .into_owned(),
+            },
+        ];
+        let text = entries
+            .iter()
+            .map(|entry| serde_json::to_string(entry).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&journal_path, format!("{text}\n")).unwrap();
+
+        let errors = recover_pending_imports(&library, store.as_ref());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(committed_target.is_file(), "已登记文件必须保留");
+        assert!(!copy_target.exists(), "未登记的复制副本必须删除");
+        assert!(!moved_target.exists(), "未登记的移动目标必须移走");
+        assert_eq!(fs::read(&moved_source).unwrap(), b"moved-bytes");
+        assert_eq!(query_all(store.as_ref()).len(), 1);
+        assert!(!journal_path.exists(), "恢复成功后应删除日志");
     }
 }

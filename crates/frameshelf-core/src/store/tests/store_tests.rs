@@ -1516,6 +1516,76 @@ fn rating_note_is_stored_per_library_and_normalized() {
 }
 
 #[test]
+fn query_supports_limit_and_offset_for_pagination() {
+    let test = TestLibrary::new();
+    let store = test.open_store();
+    let records: Vec<_> = (1..=5)
+        .map(|index| {
+            let name = format!("f{index}.jpg");
+            library_record(&name, &name)
+        })
+        .collect();
+    store.add_media(&records).unwrap();
+
+    let names = |query: MediaQuery| {
+        store
+            .query_media(&query)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.file_name)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        names(MediaQuery {
+            limit: Some(2),
+            offset: 1,
+            ..Default::default()
+        }),
+        vec!["f2.jpg", "f3.jpg"]
+    );
+    assert_eq!(
+        names(MediaQuery {
+            limit: Some(2),
+            offset: 4,
+            ..Default::default()
+        }),
+        vec!["f5.jpg"]
+    );
+    assert_eq!(
+        names(MediaQuery {
+            offset: 3,
+            ..Default::default()
+        }),
+        vec!["f4.jpg", "f5.jpg"]
+    );
+
+    let full_random = names(MediaQuery {
+        sort_field: MediaSortField::Random,
+        random_seed: 42,
+        ..Default::default()
+    });
+    let paged_random = names(MediaQuery {
+        sort_field: MediaSortField::Random,
+        random_seed: 42,
+        limit: Some(3),
+        offset: 1,
+        ..Default::default()
+    });
+    assert_eq!(paged_random, full_random[1..4]);
+    assert_eq!(
+        store
+            .count_media(&MediaQuery {
+                limit: Some(1),
+                offset: 4,
+                ..Default::default()
+            })
+            .unwrap(),
+        5
+    );
+}
+
+#[test]
 fn open_treats_a_missing_dotted_path_as_a_library_root() {
     let test = TestLibrary::new();
 

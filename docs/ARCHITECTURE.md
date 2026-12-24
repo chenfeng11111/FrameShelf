@@ -31,7 +31,8 @@ crates/
 ### 2.2 存储（SQLite）
 
 - 使用 `rusqlite`（bundled SQLite）。
-- 所有数据库操作经单一工作线程/通道串行执行；SQL 与主要磁盘 IO 在后台任务中执行，UI 线程不做阻塞式数据库访问。
+- 所有数据库写操作经单一有界工作线程/通道串行执行；读查询走独立的只读连接（WAL），互不阻塞。SQL 与主要磁盘 IO 在后台任务中执行，UI 线程不做阻塞式数据库访问。
+- `MediaQuery` 支持 `limit` / `offset` 分页（未设置时保持全量兼容行为）。
 - 数据布局与旧版兼容契约见 `docs/DATA_COMPATIBILITY.md`：`.frameshelf/library.json`、`library.db`（WAL、外键开启）。
 - 表包括 `library_info`、`media`、`media_metadata`、`tag_groups`、`tags`、`media_tags`、`media_markers`、`folder_order`；存储层使用版本化迁移（`store/schema.rs` 的 `MIGRATIONS`），旧版 `schema_version = 1` 数据库打开时自动升级到当前版本（版本 2 增加标签分组支持）。
 - 旧版资源库/设置可尝试读取；只有**确认损坏**（清单/设置 JSON 无法解析、数据库不是 SQLite 或已损坏）才允许丢弃旧数据：提示用户并在其显式确认后把 `.frameshelf` 改名为 `.frameshelf.discarded-<时间戳>`（绝不覆盖或删除已有备份），损坏的设置改名为 `settings.json.bad-<唯一标识>`，然后按新版格式重建。IO 错误、数据库被占用、格式版本不受支持等一律原样报错，不丢弃数据。
@@ -40,7 +41,7 @@ crates/
 
 - `services::library`：创建、打开与校验资源库。
 - `services::settings`：`%LOCALAPPDATA%\FrameShelf\settings.json` 读写、字段清洗、旧字段换算与原子保存。
-- `services::scanner` / `services::import`：按受支持扩展名枚举媒体，支持复制、剪切、仅引用三种导入方式，处理重名冲突、取消与空目录清理。
+- `services::scanner` / `services::import`：按受支持扩展名枚举媒体，支持复制、剪切、仅引用三种导入方式，处理重名冲突、取消与空目录清理；传输前写入并落盘导入恢复日志（`.frameshelf/import-*.jsonl`），异常退出后打开资源库时自动回滚未登记文件。
 - `services::organizer`：文件夹新建/重命名/删除、单文件与批量重命名、移动、移出（经平台回收站 trait）。
 - `services::thumbnails`：缩略图生成、资源库内 `<id>.jpg` 缓存、单飞去重、LRU 容量清理与播放占用协调。
 - `services::metadata` / `services::metadata_indexer`：视频时长/编码等元数据读取与后台补齐。
@@ -90,7 +91,7 @@ crates/
 - `scripts/verify-release.ps1` / `verify-clean-package.ps1` / `smoke-package.ps1`：校验发布物、许可证材料与干净环境启动。
 - `scripts/benchmark-10k.ps1` 与 `scripts/benchmark-ui-10k.ps1`：10k 媒体库核心层与无头界面性能基准。
 
-应用内更新系统见 `docs/UPDATES.md`：版本号采用三段式 `major.minor.patch`（如 `1.0.0`、`1.1.0`）；`frameshelf-update` 通过 WinHTTP 检查 GitHub Release 的 `latest.json`（Ed25519 签名）并在应用内下载、校验、退出后由更新助手替换安装目录并重启。`.github/workflows/release.yml` 在 `main` 版本号提交时按 Release 是否存在判断走发布或仅预热缓存。
+应用内更新系统见 `docs/UPDATES.md`：版本号采用三段式 `major.minor.patch`（如 `1.0.0`、`1.1.0`）；`frameshelf-update` 通过 WinHTTP 检查 GitHub Release 的 `latest.json`（Ed25519 签名）并在应用内下载、校验、退出后由更新助手替换安装目录并重启；助手会核对目标目录正是发起更新的 `frameshelf.exe` 所在目录并在握手成功后才允许主程序退出。`.github/workflows/release.yml` 在 `main` 版本号提交时按 Release 是否存在判断走发布或仅预热缓存。
 
 ## 7. 测试分层
 

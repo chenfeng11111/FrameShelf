@@ -59,6 +59,8 @@ impl AppState {
                 frameshelf_core::models::SortDirection::Descending
             },
             random_seed: self.browse.random_seed,
+            limit: None,
+            offset: 0,
         }
     }
 

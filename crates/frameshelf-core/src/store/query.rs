@@ -31,7 +31,7 @@ pub(crate) fn query_media(
     connection: &mut Connection,
     query: &MediaQuery,
 ) -> Result<Vec<MediaRecord>> {
-    let filter = build_filter(query);
+    let mut filter = build_filter(query);
 
     let sql = if query.sort_field == MediaSortField::Random {
         format!(
@@ -49,8 +49,23 @@ pub(crate) fn query_media(
         } else {
             ""
         };
+        let pagination = if query.limit.is_some() || query.offset > 0 {
+            if let Some(limit) = query.limit {
+                filter
+                    .params
+                    .push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+            } else {
+                filter.params.push(Value::Integer(-1));
+            }
+            filter.params.push(Value::Integer(
+                i64::try_from(query.offset).unwrap_or(i64::MAX),
+            ));
+            " LIMIT ? OFFSET ?"
+        } else {
+            ""
+        };
         format!(
-            "SELECT {MEDIA_COLUMNS} FROM media{join} {} ORDER BY {sort_column} {direction}, file_name ASC, id ASC;",
+            "SELECT {MEDIA_COLUMNS} FROM media{join} {} ORDER BY {sort_column} {direction}, file_name ASC, id ASC{pagination};",
             filter.clause
         )
     };
@@ -65,7 +80,12 @@ pub(crate) fn query_media(
     if query.sort_field == MediaSortField::Random {
         let mut records = records;
         shuffle(&mut records, query.random_seed);
-        return Ok(records);
+        let start = query.offset.min(records.len());
+        let end = match query.limit {
+            Some(limit) => start.saturating_add(limit).min(records.len()),
+            None => records.len(),
+        };
+        return Ok(records[start..end].to_vec());
     }
 
     Ok(records)

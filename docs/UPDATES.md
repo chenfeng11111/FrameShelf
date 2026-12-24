@@ -96,8 +96,8 @@ cargo run -q --release -p frameshelf-release-signer -- sign publish\latest.json 
    - 若清单的 `assets[].files` 提供目标版本完整文件列表（路径、大小、SHA-256），客户端优先走增量更新：对照当前安装目录逐文件校验，未变化的文件直接硬链接/复制到暂存目录，只通过 HTTP Range 从更新 zip 中读取变化的条目（见下节）。
    - 增量下载失败（例如服务器/镜像不支持 Range、更新包缺少条目或哈希不匹配）时自动回退为完整 zip 下载。
 5. 解压到 `updates\<version>\stage\FrameShelf\`，校验 `files.sha256` 逐文件哈希，拒绝未登记文件、路径穿越与符号链接。
-6. 用户点击「重启并安装」：暂存的新版 `frameshelf.exe` 复制到 `updates\<version>\apply\frameshelf.exe` 作为更新助手，以 `--apply-update` 启动。目标目录与暂存目录不通过命令行传递，而是写入 `updates\apply-request.json`（助手用一次性令牌读取）。
-7. 主程序同步保存设置后退出；助手等待旧进程退出后先在安装目录旁准备 `FrameShelf.new-<时间戳>`（载荷副本 + 安装目录中载荷之外内容的副本，载荷按 `files.sha256` 重新校验），再把安装目录改名为 `FrameShelf.old-<时间戳>`、新目录改名为安装目录，随后启动新版并观察 10 秒；若新版立即异常退出则把旧目录改回原位并重启旧版。
+6. 用户点击「重启并安装」：暂存的新版 `frameshelf.exe` 复制到 `updates\<version>\apply\frameshelf.exe` 作为更新助手，以 `--apply-update` 启动。目标目录与暂存目录不通过命令行传递，而是写入 `updates\apply-request.json`（助手用一次性令牌读取）；助手先核对请求目标正是发起更新的 `frameshelf.exe` 所在目录并写入 `updates\apply-ready` 握手文件，主程序确认握手成功后才同步保存设置并退出。
+7. 主程序握手成功后保存设置并退出；助手等待旧进程退出后先在安装目录旁准备 `FrameShelf.new-<时间戳>`（载荷副本 + 安装目录中载荷之外内容的副本，载荷按 `files.sha256` 重新校验），再把安装目录改名为 `FrameShelf.old-<时间戳>`、新目录改名为安装目录，随后启动新版并观察 10 秒；若新版立即异常退出则把旧目录改回原位并重启旧版。
    - 安装目录里**不在载荷中的内容一律保留**（卸载程序 `unins000.*`、`sources/`、用户自建文件与目录），同名目录逐项合并，载荷文件优先。
    - 目录联接与符号链接不会被跟随复制，链接本身保留在 `.old-*` 备份里，并在 `apply.log` 中记录。
 8. 旧版本目录 `FrameShelf.old-*` 在更新成功后**保留 7 天**（新版有问题时可手动回退：把当前安装目录移走，再把 `FrameShelf.old-<时间戳>` 改名为 `FrameShelf`），到期后由启动清理删除。启动时若发现安装目录缺失而存在 `.old-*`（助手在两次改名之间中断），会自动把旧版本改回原位；残留的 `.new-*` / `.failed-*` 只是副本，会被清理。

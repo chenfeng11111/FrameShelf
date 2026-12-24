@@ -26,7 +26,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    QueryFullProcessImageNameW, WaitForSingleObject,
 };
 
 use crate::package::{APP_EXE_NAME, verify_staged_directory};
@@ -51,6 +52,10 @@ const APPLY_REQUEST_NAME: &str = "apply-request.json";
 
 /// 记录正在运行的更新助手进程号的文件名。
 const APPLY_LOCK_NAME: &str = "apply.lock";
+
+/// 助手完成请求校验后写入的握手文件；主程序确认后才允许自身退出，避免校验时
+/// 发起更新的进程已经结束而无法核对安装目录。
+const APPLY_READY_NAME: &str = "apply-ready";
 
 /// 更新助手从命令行接收的参数（目录路径全部来自请求文件，而不是命令行）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,10 +232,20 @@ fn remove_apply_request(control_dir: &Path) {
     let _ = fs::remove_file(control_dir.join(APPLY_REQUEST_NAME));
 }
 
-/// 校验请求中的路径：暂存目录必须位于受控更新目录内，安装目录必须是绝对路径。
+pub(crate) fn apply_ready_path(control_dir: &Path) -> PathBuf {
+    control_dir.join(APPLY_READY_NAME)
+}
+
+fn mark_apply_ready(control_dir: &Path, token: &str) -> Result<(), String> {
+    crate::verify::write_atomic(&apply_ready_path(control_dir), token.as_bytes())
+}
+
+/// 校验请求中的路径：暂存目录必须位于受控更新目录内，安装目录必须与发起更新的
+/// 进程（`frameshelf.exe`）所在目录一致，避免本机任意进程借助手替换任意可写目录。
 fn validate_request(
     control_dir: &Path,
     request: &ApplyRequest,
+    expected_install_dir: &Path,
 ) -> Result<(PathBuf, PathBuf), String> {
     let root = fs::canonicalize(control_dir)
         .map_err(|error| format!("更新目录不可用（{}）：{error}", control_dir.display()))?;
@@ -246,7 +261,22 @@ fn validate_request(
     if !target.is_absolute() {
         return Err(format!("安装目录必须是绝对路径：{}", target.display()));
     }
-    Ok((source, target))
+    let canonical_target = fs::canonicalize(&target)
+        .map_err(|error| format!("安装目录不可用（{}）：{error}", target.display()))?;
+    let canonical_expected = fs::canonicalize(expected_install_dir).map_err(|error| {
+        format!(
+            "无法确认发起更新的安装目录（{}）：{error}",
+            expected_install_dir.display()
+        )
+    })?;
+    if canonical_target != canonical_expected {
+        return Err(format!(
+            "拒绝更新安装目录之外的路径：{}（发起更新的安装目录为 {}）",
+            canonical_target.display(),
+            canonical_expected.display()
+        ));
+    }
+    Ok((source, canonical_target))
 }
 
 /// 标记更新助手正在运行的锁；助手退出（含 panic 展开）时删除。
@@ -297,6 +327,36 @@ fn process_is_alive(pid: u32) -> bool {
         CloseHandle(handle as HANDLE);
         wait == WAIT_TIMEOUT
     }
+}
+
+/// 查询指定进程可执行文件路径；用于确认更新目标就是发起更新的那个安装目录。
+fn process_image_path(pid: u32) -> Result<PathBuf, String> {
+    if pid == 0 {
+        return Err("缺少发起更新的进程号".to_string());
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return Err(format!(
+            "无法查询发起更新的进程（PID {pid}）：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let mut buffer = vec![0u16; 32_768];
+    let mut length = buffer.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length) };
+    let last_error = std::io::Error::last_os_error();
+    unsafe { CloseHandle(handle) };
+    if ok == 0 {
+        return Err(format!(
+            "无法读取发起更新进程的可执行文件路径（PID {pid}）：{last_error}"
+        ));
+    }
+    if length == 0 {
+        return Err(format!("发起更新进程的可执行文件路径为空（PID {pid}）"));
+    }
+    Ok(PathBuf::from(String::from_utf16_lossy(
+        &buffer[..length as usize],
+    )))
 }
 
 /// Wait until `pid` exits or the timeout expires. Returns `Ok(true)` on exit.
@@ -784,13 +844,29 @@ pub fn run_apply_update_in(args: &ApplyArgs, control_dir: &Path) -> Result<(), S
         Err(error) => append_log_to(control_dir, &format!("apply abort: {error}")),
     }
     remove_apply_request(control_dir);
+    let _ = fs::remove_file(apply_ready_path(control_dir));
     drop(lock);
     result
 }
 
 fn apply_locked(args: &ApplyArgs, control_dir: &Path) -> Result<(), String> {
     let request = read_apply_request(control_dir, &args.token)?;
-    let (source, target) = validate_request(control_dir, &request)?;
+    let old_exe = process_image_path(args.wait_pid)?;
+    if !old_exe
+        .file_name()
+        .map(|name| name.to_string_lossy().eq_ignore_ascii_case(APP_EXE_NAME))
+        .unwrap_or(false)
+    {
+        return Err(format!(
+            "发起更新的进程不是 {APP_EXE_NAME}：{}",
+            old_exe.display()
+        ));
+    }
+    let expected_install_dir = old_exe
+        .parent()
+        .ok_or_else(|| format!("无法确定发起更新的安装目录：{}", old_exe.display()))?;
+    let (source, target) = validate_request(control_dir, &request, expected_install_dir)?;
+    mark_apply_ready(control_dir, &args.token)?;
     append_log_to(
         control_dir,
         &format!(
@@ -1053,8 +1129,35 @@ mod tests {
             source: source.to_string_lossy().into_owned(),
             version: "9.9.9".to_string(),
         };
-        let error = validate_request(&control, &request).unwrap_err();
+        let expected = dir.path().join("install");
+        let error = validate_request(&control, &request, &expected).unwrap_err();
         assert!(error.contains("受控更新目录"), "{error}");
+    }
+
+    #[test]
+    fn helper_rejects_target_outside_running_install_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = dir.path().join("updates");
+        let install = dir.path().join("FrameShelf");
+        let other = dir.path().join("Other");
+        let source = dir.path().join("updates").join("stage").join("FrameShelf");
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        write_staged_payload(&source);
+        let request = ApplyRequest {
+            token: "t".to_string(),
+            target: other.to_string_lossy().into_owned(),
+            source: source.to_string_lossy().into_owned(),
+            version: "9.9.9".to_string(),
+        };
+        let error = validate_request(&control, &request, &install).unwrap_err();
+        assert!(error.contains("拒绝更新"), "{error}");
+
+        let matching = ApplyRequest {
+            target: install.to_string_lossy().into_owned(),
+            ..request
+        };
+        assert!(validate_request(&control, &matching, &install).is_ok());
     }
 
     #[test]

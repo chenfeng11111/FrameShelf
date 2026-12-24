@@ -25,8 +25,12 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 
-use crate::error::Result;
+use rusqlite::{Connection, OpenFlags};
+
+use crate::error::{Error, Result};
 use crate::models::{
     FolderEntry, FolderOrderState, Library, MediaMarker, MediaMetadata, MediaQuery, MediaRecord,
     Tag, TagGroup, VideoDurationEntry,
@@ -41,6 +45,8 @@ use worker::Worker;
 pub struct SqliteLibraryStore {
     library: Library,
     worker: Worker,
+    /// 独立的只读连接：读查询不再排队等待写任务，也不与写事务互相阻塞（WAL 模式）。
+    reader: Mutex<Connection>,
 }
 
 impl std::fmt::Debug for SqliteLibraryStore {
@@ -118,8 +124,25 @@ impl SqliteLibraryStore {
             std::fs::create_dir_all(parent)?;
         }
 
-        let worker = Worker::spawn(database_path)?;
-        Ok(Self { library, worker })
+        let worker = Worker::spawn(database_path.clone())?;
+        let reader = open_reader_connection(&database_path)?;
+        Ok(Self {
+            library,
+            worker,
+            reader: Mutex::new(reader),
+        })
+    }
+
+    fn read<T, F>(&self, job: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        let mut connection = self
+            .reader
+            .lock()
+            .map_err(|_| Error::Other("store reader lock poisoned".to_string()))?;
+        job(&mut connection)
     }
 
     /// 幂等初始化入口（对应旧版 `InitializeAsync`）。
@@ -133,6 +156,14 @@ impl SqliteLibraryStore {
     pub fn database_path(&self) -> PathBuf {
         self.library.database_path()
     }
+}
+
+/// 打开独立的只读连接供查询使用；宿主进程仍是主写入者，读连接启用 `query_only` 防误写。
+fn open_reader_connection(database_path: &Path) -> Result<Connection> {
+    let connection = Connection::open_with_flags(database_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA query_only = ON;")?;
+    Ok(connection)
 }
 
 /// 判断 `path` 是否应按 SQLite 数据库文件解释（见 [`SqliteLibraryStore::open`]）。
@@ -168,14 +199,12 @@ impl LibraryBackend for SqliteLibraryStore {
 
     fn query_media(&self, query: &MediaQuery) -> Result<Vec<MediaRecord>> {
         let query = query.clone();
-        self.worker
-            .run(move |connection| query::query_media(connection, &query))
+        self.read(move |connection| query::query_media(connection, &query))
     }
 
     fn count_media(&self, query: &MediaQuery) -> Result<usize> {
         let query = query.clone();
-        self.worker
-            .run(move |connection| query::count_media(connection, &query))
+        self.read(move |connection| query::count_media(connection, &query))
     }
 
     fn query_videos_without_metadata(
@@ -185,21 +214,19 @@ impl LibraryBackend for SqliteLibraryStore {
         limit: i64,
     ) -> Result<Vec<MediaRecord>> {
         let scope = scope.clone();
-        self.worker.run(move |connection| {
+        self.read(move |connection| {
             query::query_videos_without_metadata(connection, &scope, after_id, limit)
         })
     }
 
     fn count_videos_without_metadata(&self, scope: &MediaQuery) -> Result<usize> {
         let scope = scope.clone();
-        self.worker
-            .run(move |connection| query::count_videos_without_metadata(connection, &scope))
+        self.read(move |connection| query::count_videos_without_metadata(connection, &scope))
     }
 
     fn query_video_durations(&self, scope: &MediaQuery) -> Result<Vec<VideoDurationEntry>> {
         let scope = scope.clone();
-        self.worker
-            .run(move |connection| query::query_video_durations(connection, &scope))
+        self.read(move |connection| query::query_video_durations(connection, &scope))
     }
 
     fn add_media(&self, records: &[MediaRecord]) -> Result<Vec<MediaRecord>> {
@@ -255,11 +282,11 @@ impl LibraryBackend for SqliteLibraryStore {
     }
 
     fn get_folders(&self) -> Result<Vec<FolderEntry>> {
-        self.worker.run(folders::get_folders)
+        self.read(folders::get_folders)
     }
 
     fn get_folder_order(&self) -> Result<FolderOrderState> {
-        self.worker.run(folders::get_folder_order)
+        self.read(folders::get_folder_order)
     }
 
     fn save_folder_order(&self, state: &FolderOrderState) -> Result<()> {
@@ -269,7 +296,7 @@ impl LibraryBackend for SqliteLibraryStore {
     }
 
     fn get_rating_note(&self) -> Result<String> {
-        self.worker.run(info::get_rating_note)
+        self.read(info::get_rating_note)
     }
 
     fn save_rating_note(&self, note: &str) -> Result<()> {
@@ -285,7 +312,7 @@ impl LibraryBackend for SqliteLibraryStore {
     }
 
     fn get_tags(&self) -> Result<Vec<Tag>> {
-        self.worker.run(tags::get_tags)
+        self.read(tags::get_tags)
     }
 
     fn create_tag(&self, name: &str, group_id: Option<i64>) -> Result<Tag> {
@@ -306,7 +333,7 @@ impl LibraryBackend for SqliteLibraryStore {
     }
 
     fn get_tag_groups(&self) -> Result<Vec<TagGroup>> {
-        self.worker.run(tags::get_tag_groups)
+        self.read(tags::get_tag_groups)
     }
 
     fn create_tag_group(&self, name: &str) -> Result<TagGroup> {
@@ -332,7 +359,7 @@ impl LibraryBackend for SqliteLibraryStore {
     }
 
     fn get_all_media_tags(&self) -> Result<HashMap<i64, Vec<Tag>>> {
-        self.worker.run(tags::get_all_media_tags)
+        self.read(tags::get_all_media_tags)
     }
 
     fn add_tag_to_media(&self, media_ids: &[i64], tag_id: i64) -> Result<()> {
@@ -348,8 +375,7 @@ impl LibraryBackend for SqliteLibraryStore {
     }
 
     fn get_metadata(&self, media_id: i64) -> Result<Option<MediaMetadata>> {
-        self.worker
-            .run(move |connection| metadata::get_metadata(connection, media_id))
+        self.read(move |connection| metadata::get_metadata(connection, media_id))
     }
 
     fn save_metadata(&self, media_id: i64, metadata: &MediaMetadata) -> Result<()> {
@@ -359,8 +385,7 @@ impl LibraryBackend for SqliteLibraryStore {
     }
 
     fn get_markers(&self, media_id: i64) -> Result<Vec<MediaMarker>> {
-        self.worker
-            .run(move |connection| markers::get_markers(connection, media_id))
+        self.read(move |connection| markers::get_markers(connection, media_id))
     }
 
     fn add_marker(

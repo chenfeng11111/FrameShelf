@@ -183,6 +183,16 @@ pub struct MediaQuery {
     pub sort_direction: SortDirection,
     /// `Random` 随机顺序的种子；相同种子总是产生相同的顺序。
     pub random_seed: i32,
+    /// 返回结果的最大条数；`None` 表示不限制（供分页/虚拟加载使用）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// 跳过的结果条数；与 [`Self::limit`] 一起用于分页。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 impl Default for MediaQuery {
@@ -199,6 +209,8 @@ impl Default for MediaQuery {
             sort_field: MediaSortField::FileName,
             sort_direction: SortDirection::Ascending,
             random_seed: 0,
+            limit: None,
+            offset: 0,
         }
     }
 }
@@ -222,6 +234,8 @@ mod tests {
         assert_eq!(query.sort_field, MediaSortField::FileName);
         assert_eq!(query.sort_direction, SortDirection::Ascending);
         assert_eq!(query.random_seed, 0);
+        assert_eq!(query.limit, None);
+        assert_eq!(query.offset, 0);
     }
 
     #[test]
@@ -275,6 +289,8 @@ mod tests {
             sort_field: MediaSortField::LastWriteTime,
             sort_direction: SortDirection::Descending,
             random_seed: 99,
+            limit: None,
+            offset: 0,
         };
         let value = serde_json::to_value(&query).unwrap();
         assert_eq!(

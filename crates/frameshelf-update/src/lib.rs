@@ -512,8 +512,9 @@ pub fn filter_restart_args(args: &[String]) -> Vec<String> {
 /// Spawn the staged executable in helper mode and let it replace the running
 /// installation after this process exits.
 ///
-/// 目标目录与暂存目录不通过命令行传递，而是写入受控更新目录的请求文件；
-/// 助手用一次性令牌读取它，因此本机其他进程无法借助手替换或删除任意目录。
+/// 目标目录与暂存目录不通过命令行传递，而是写入受控更新目录的请求文件；助手用一次性
+/// 令牌读取请求，并在退出前核对“目标目录 == 发起更新的进程所在目录”后写入握手文件。
+/// 主程序等到握手成功才返回并退出，因此任意本机进程无法再让助手替换或删除任意目录。
 pub fn launch_apply_helper(staged: &StagedUpdate, restart_args: &[String]) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let current_exe =
@@ -540,6 +541,8 @@ pub fn launch_apply_helper(staged: &StagedUpdate, restart_args: &[String]) -> Re
 
     let control_dir = apply::updates_root();
     let token = apply::generate_token()?;
+    let ready_path = apply::apply_ready_path(&control_dir);
+    let _ = fs::remove_file(&ready_path);
     apply::write_apply_request(
         &control_dir,
         &token,
@@ -564,13 +567,50 @@ pub fn launch_apply_helper(staged: &StagedUpdate, restart_args: &[String]) -> Re
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let spawned = command
-        .spawn()
-        .map_err(|error| format!("无法启动更新助手：{error}"));
-    if spawned.is_err() {
-        let _ = fs::remove_file(control_dir.join("apply-request.json"));
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = fs::remove_file(control_dir.join("apply-request.json"));
+            return Err(format!("无法启动更新助手：{error}"));
+        }
+    };
+
+    // 等待助手确认请求（此时本进程仍存活，助手可核对目标目录确实是本进程所在目录）。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if let Ok(text) = fs::read_to_string(&ready_path)
+            && text.trim() == token
+        {
+            break;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let _ = fs::remove_file(control_dir.join("apply-request.json"));
+                let _ = fs::remove_file(&ready_path);
+                return Err(format!(
+                    "更新助手在确认更新请求前退出（{status}），请查看 apply.log"
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(control_dir.join("apply-request.json"));
+                let _ = fs::remove_file(&ready_path);
+                return Err(format!("无法确认更新助手状态：{error}"));
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_file(control_dir.join("apply-request.json"));
+            let _ = fs::remove_file(&ready_path);
+            return Err("等待更新助手确认请求超时".to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    spawned.map(|_| ())
+    let _ = fs::remove_file(&ready_path);
+    Ok(())
 }
 
 #[cfg(test)]
