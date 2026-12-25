@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::models::{
     ImportMode, ImportProgress, ImportRequest, MediaLocationKind, MediaOperationProgress,
-    MediaRecord,
+    MediaQuery, MediaRecord,
 };
 use frameshelf_core::rules::format as format_rules;
 use rune::{TextEdit, Tx};
@@ -48,6 +48,20 @@ impl AppState {
             return;
         };
         if message.kind == MessageKind::Error {
+            return;
+        }
+        if matches!(
+            message.action,
+            MessageAction::ConfirmCutImport
+                | MessageAction::DeleteFolder { .. }
+                | MessageAction::RemoveMedia { .. }
+                | MessageAction::RecreateCorruptLibrary { .. }
+        ) && self.is_busy()
+        {
+            self.show_error(
+                "无法执行",
+                "有操作正在进行（打开、刷新、移动、重命名、删除或导入），请等待完成后再试。",
+            );
             return;
         }
         match message.action {
@@ -190,7 +204,7 @@ impl AppState {
     // ── Import dialog ───────────────────────────────────────────────────────
 
     pub fn open_import_dialog(&mut self, sources: Vec<String>) {
-        if !self.has_library() {
+        if !self.has_library() || self.is_busy() {
             return;
         }
         let target = self.drop_target_folder();
@@ -345,6 +359,10 @@ impl AppState {
     }
 
     pub fn confirm_import(&mut self) {
+        if self.is_busy() {
+            self.show_error("无法导入", "有文件操作正在进行，请等待完成后再导入。");
+            return;
+        }
         let Some(DialogState::Import(state)) = self.dialog.as_ref() else {
             return;
         };
@@ -373,6 +391,9 @@ impl AppState {
     }
 
     fn start_import(&mut self, mode: ImportMode) {
+        if self.is_busy() {
+            return;
+        }
         let Some(services) = self.services() else {
             return;
         };
@@ -543,6 +564,10 @@ impl AppState {
     // ── Move-to dialog ──────────────────────────────────────────────────────
 
     pub fn open_move_to_dialog(&mut self) {
+        if self.is_busy() {
+            self.set_status("有文件操作正在进行，请等待完成后再操作。");
+            return;
+        }
         let selected = self.selected_ids_in_display_order();
         if selected.is_empty() {
             return;
@@ -618,6 +643,12 @@ impl AppState {
     }
 
     pub fn confirm_move_to(&mut self) {
+        if self.is_busy() {
+            if let Some(DialogState::MoveTo(state)) = self.dialog.as_mut() {
+                state.error_text = Some("有文件操作正在进行，请等待完成后再试。".to_string());
+            }
+            return;
+        }
         let Some(DialogState::MoveTo(state)) = self.dialog.as_ref() else {
             return;
         };
@@ -719,6 +750,10 @@ impl AppState {
     }
 
     pub fn open_new_folder_dialog(&mut self) {
+        if self.is_busy() {
+            self.set_status("有文件操作正在进行，请等待完成后再操作。");
+            return;
+        }
         let parent = self
             .folder_tree
             .selected
@@ -734,6 +769,10 @@ impl AppState {
     }
 
     pub fn open_rename_folder_dialog(&mut self) {
+        if self.is_busy() {
+            self.set_status("有文件操作正在进行，请等待完成后再操作。");
+            return;
+        }
         let selected = &self.folder_tree.selected;
         if selected.location_kind != Some(MediaLocationKind::Library)
             || selected.folder.as_deref().is_none_or(|f| f.is_empty())
@@ -758,6 +797,10 @@ impl AppState {
     }
 
     pub fn open_delete_folder_confirm(&mut self) {
+        if self.is_busy() {
+            self.set_status("有文件操作正在进行，请等待完成后再操作。");
+            return;
+        }
         let selected = &self.folder_tree.selected;
         if selected.location_kind != Some(MediaLocationKind::Library)
             || selected.folder.as_deref().is_none_or(|f| f.is_empty())
@@ -793,6 +836,16 @@ impl AppState {
         let Some(DialogState::TextPrompt(state)) = self.dialog.as_ref() else {
             return;
         };
+        let file_purpose = matches!(
+            state.purpose,
+            TextPromptPurpose::NewFolder { .. }
+                | TextPromptPurpose::RenameFolder { .. }
+                | TextPromptPurpose::RenameMedia { .. }
+        );
+        if file_purpose && self.is_busy() {
+            self.set_text_prompt_error("有文件操作正在进行，请等待完成后再试。".to_string());
+            return;
+        }
         let text = state.edit.text.trim().to_string();
         let purpose_is_note = matches!(
             state.purpose,
@@ -1147,6 +1200,10 @@ impl AppState {
     }
 
     pub fn start_rename_media_dialog(&mut self) {
+        if self.is_busy() {
+            self.set_status("有文件操作正在进行，请等待完成后再操作。");
+            return;
+        }
         let ids = self.selected_ids_in_display_order();
         if ids.is_empty() {
             return;
@@ -1179,6 +1236,10 @@ impl AppState {
     // ── Folder / media file operations ──────────────────────────────────────
 
     pub fn execute_delete_folder(&mut self, folder: String) {
+        if self.is_busy() {
+            self.show_error("无法删除文件夹", "有文件操作正在进行，请等待完成后再试。");
+            return;
+        }
         let Some(services) = self.services() else {
             return;
         };
@@ -1219,6 +1280,13 @@ impl AppState {
     }
 
     pub fn execute_remove_media(&mut self, ids: Vec<i64>) {
+        if self.is_busy() {
+            self.show_error("无法移出资源库", "有文件操作正在进行，请等待完成后再试。");
+            return;
+        }
+        if ids.is_empty() {
+            return;
+        }
         let Some(services) = self.services() else {
             return;
         };
@@ -1227,16 +1295,6 @@ impl AppState {
             return;
         };
         let id_set: HashSet<i64> = ids.iter().copied().collect();
-        let records: Vec<MediaRecord> = self
-            .browse
-            .items
-            .iter()
-            .filter(|item| id_set.contains(&item.record.id))
-            .map(|item| item.record.clone())
-            .collect();
-        if records.is_empty() {
-            return;
-        }
         let library = services.library.clone();
         let backend = services.backend.clone();
         // Stop playback before moving files to the recycle bin.
@@ -1244,13 +1302,33 @@ impl AppState {
         self.progress.operation = Some(super::StatusProgress::determined(
             "正在移出",
             0,
-            records.len() as i32,
+            ids.len() as i32,
         ));
         let tx = self.make_poster();
         let tx_progress = Arc::new(Mutex::new(tx.clone()));
         let file_op = self.begin_file_op();
         self.spawn_task("frameshelf-remove-media", move || {
             let _file_op = file_op;
+            let records: Vec<MediaRecord> = match backend.query_media(&MediaQuery::default()) {
+                Ok(records) => records
+                    .into_iter()
+                    .filter(|record| id_set.contains(&record.id))
+                    .collect(),
+                Err(error) => {
+                    let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                        s.progress.operation = None;
+                        s.show_error("移出资源库失败", format!("无法读取媒体记录：{error}"));
+                    })));
+                    return;
+                }
+            };
+            if records.is_empty() {
+                let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
+                    s.progress.operation = None;
+                    s.set_status("未找到要移出的媒体记录");
+                })));
+                return;
+            }
             let cancel = CancelToken::new();
             let progress = {
                 let tx_progress = tx_progress.clone();
@@ -1268,6 +1346,7 @@ impl AppState {
                     })));
                 }
             };
+            progress(MediaOperationProgress::new(records.len() as i32, 0));
             let result = frameshelf_core::services::organizer::delete_media_files(
                 &library,
                 backend.as_ref(),

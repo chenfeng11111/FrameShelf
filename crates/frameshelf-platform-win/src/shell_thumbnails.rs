@@ -33,7 +33,7 @@
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -68,6 +68,33 @@ const JPEG_QUALITY: u8 = 85;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// 等待结果时轮询取消令牌与超时的间隔。
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// 允许同时存在的 Shell STA 工作线程上限（含已超时但卡在 COM 调用的线程）。
+const MAX_SHELL_WORKERS: usize = 8;
+/// Shell 返回位图的尺寸硬上限。
+const MAX_BITMAP_EDGE: u32 = 8192;
+/// Shell 返回位图的像素总数上限。
+const MAX_BITMAP_PIXELS: u64 = 16 * 1024 * 1024;
+
+static ACTIVE_SHELL_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+struct WorkerSlot;
+
+impl WorkerSlot {
+    fn acquire() -> Option<Self> {
+        ACTIVE_SHELL_WORKERS
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+                (count < MAX_SHELL_WORKERS).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        ACTIVE_SHELL_WORKERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// 基于 Windows Shell `IShellItemImageFactory` 的缩略图生成器。
 ///
@@ -117,6 +144,10 @@ impl ThumbnailGenerator for ShellThumbnailGenerator {
 
     fn try_generate(&self, request: &ThumbnailRequest, cancel: &CancelToken) -> Result<bool> {
         cancel.check()?;
+        // 卡在 COM 调用的超时线程不会退出，必须限制同时存在的 STA 工作线程总数。
+        let Some(slot) = WorkerSlot::acquire() else {
+            return Ok(false);
+        };
 
         let abandoned = Arc::new(AtomicBool::new(false));
         let deadline = Instant::now() + REQUEST_TIMEOUT;
@@ -133,7 +164,7 @@ impl ThumbnailGenerator for ShellThumbnailGenerator {
         // 超时或取消后直接放弃它，后续请求照常得到新的线程。
         if thread::Builder::new()
             .name("FrameShelf.ShellThumbnails.STA".to_string())
-            .spawn(move || worker_main(job))
+            .spawn(move || worker_main(job, slot))
             .is_err()
         {
             return Ok(false);
@@ -169,7 +200,7 @@ impl ThumbnailGenerator for ShellThumbnailGenerator {
 }
 
 /// 单个请求专用的 STA 线程入口：处理一个请求后退出。
-fn worker_main(job: Job) {
+fn worker_main(job: Job, _slot: WorkerSlot) {
     // SAFETY: 当前是专用后台线程，在进入任何 Shell/COM 调用前显式初始化 STA。
     let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let initialized = init.is_ok();
@@ -350,9 +381,14 @@ fn read_hbitmap_rgba(bitmap: HBITMAP) -> std::result::Result<DecodedBitmap, Stri
     }
     let width = bm.bmWidth as u32;
     let height = bm.bmHeight as u32;
-    if width > 16_384 || height > 16_384 {
-        return Err(format!("HBITMAP 过大：{width}x{height}"));
+    let pixels = u64::from(width) * u64::from(height);
+    if width > MAX_BITMAP_EDGE || height > MAX_BITMAP_EDGE || pixels > MAX_BITMAP_PIXELS {
+        return Err(format!("HBITMAP 过大：{width}x{height}（{pixels} 像素）"));
     }
+    let byte_len = usize::try_from(pixels)
+        .ok()
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| "HBITMAP 缓冲大小溢出".to_string())?;
 
     // 请求 top-down 32bpp BGRA 副本：负的 biHeight 直接得到顶行在前的扫描线。
     let mut bmi = BITMAPINFO {
@@ -375,7 +411,11 @@ fn read_hbitmap_rgba(bitmap: HBITMAP) -> std::result::Result<DecodedBitmap, Stri
         return Err(format!("GetDC 失败：{}", std::io::Error::last_os_error()));
     }
 
-    let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(byte_len)
+        .map_err(|error| format!("HBITMAP 缓冲分配失败：{error}"))?;
+    buffer.resize(byte_len, 0);
     // SAFETY: `hdc` 有效，`bitmap` 有效，`buffer` 足够容纳 width*height*4 字节，`bmi` 描述匹配的
     // 32bpp top-down 格式。
     let scanlines = unsafe {

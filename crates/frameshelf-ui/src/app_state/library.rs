@@ -161,7 +161,9 @@ impl AppState {
             "正在打开资源库…"
         });
         let tx = self.make_poster();
+        let file_op = self.begin_file_op();
         self.spawn_task("frameshelf-open-library", move || {
+            let _file_op = file_op;
             let result = open_with_factory(&factory, &root_path, name.as_deref(), &settings);
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                 if s.library.generation != generation {
@@ -308,10 +310,19 @@ impl AppState {
         let same_library =
             previous_library_root.as_deref() == Some(services.library.root_path.as_str());
         if !same_library {
+            self.library_session = self.library_session.wrapping_add(1);
+            if let Some(previous) = self.preview.image_cancel.take() {
+                previous.cancel();
+            }
+            if let Some(previous) = self.browse.metadata_cancel.take() {
+                previous.cancel();
+            }
+            self.browse.metadata_generation = self.browse.metadata_generation.wrapping_add(1);
+            self.close_duplicate_for_library_change();
+            let poster = self.make_poster();
+            self.preview.shutdown_player(Some(&poster));
             self.thumbs.clear();
             self.preview = super::PreviewState::new(true);
-            self.duplicate = None;
-            self.duplicate_handle.handle = None;
             self.catalog.collapsed_sections.clear();
             self.catalog.selected_target_group = None;
         }
@@ -487,7 +498,19 @@ impl AppState {
             );
             return;
         }
+        self.library.generation = self.library.generation.wrapping_add(1);
+        self.library.is_busy = false;
+        self.library_session = self.library_session.wrapping_add(1);
+        if let Some(previous) = self.preview.image_cancel.take() {
+            previous.cancel();
+        }
+        if let Some(previous) = self.browse.metadata_cancel.take() {
+            previous.cancel();
+        }
         self.stop_metadata_indexing();
+        self.close_duplicate_for_library_change();
+        let poster = self.make_poster();
+        self.preview.shutdown_player(Some(&poster));
         self.library.services = None;
         self.library.display_name.clear();
         self.library.total_media_count = 0;
@@ -495,8 +518,6 @@ impl AppState {
         self.catalog = Default::default();
         self.browse = Default::default();
         self.preview = super::PreviewState::new(true);
-        self.duplicate = None;
-        self.duplicate_handle.handle = None;
         self.thumbs.clear();
         self.set_status("已关闭资源库");
     }

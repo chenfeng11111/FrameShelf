@@ -1200,6 +1200,8 @@ pub struct AppState {
     pub duplicate_counters: DuplicateCounters,
     pub last_window_title: String,
     pub update: UpdateUiState,
+    /// 资源库会话代数：切换/关闭资源库时递增，旧会话的后台回写据此丢弃。
+    pub library_session: u64,
     /// 进行中的文件操作计数（退出/安装更新/关窗前必须为 0）。
     pub file_ops: FileOpTracker,
 }
@@ -1268,6 +1270,7 @@ impl AppState {
             duplicate_counters: DuplicateCounters::default(),
             last_window_title: "FrameShelf".to_string(),
             update: UpdateUiState::default(),
+            library_session: 0,
             file_ops: FileOpTracker::new(),
         }
     }
@@ -1674,7 +1677,7 @@ impl AppState {
             if now >= due {
                 self.browse.drop_due_at = None;
                 let sources = std::mem::take(&mut self.browse.pending_drop_sources);
-                if !sources.is_empty() && self.has_library() {
+                if !sources.is_empty() && self.has_library() && !self.is_busy() {
                     // Bring the main window to the front in the turn after the
                     // drop event returned, then open the import dialog.
                     if let Some(activator) = self.app_services.window_activator.clone() {

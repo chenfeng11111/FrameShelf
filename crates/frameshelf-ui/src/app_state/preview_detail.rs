@@ -302,6 +302,7 @@ impl AppState {
         let thumbnail_provider = services.thumbnails.clone();
         let thumbnail_loader = services.thumbnail_loader.clone();
         let library = services.library.clone();
+        let session = self.library_session;
         let token = self.preview.load_token;
         let media_id = record.id;
         // 内置解码器只覆盖部分格式；其余格式（WebP / AVIF / HEIC / TIFF）回退到缩略图。
@@ -353,7 +354,10 @@ impl AppState {
             };
 
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
-                if s.preview.media_id != Some(media_id) || s.preview.load_token != token {
+                if s.library_session != session
+                    || s.preview.media_id != Some(media_id)
+                    || s.preview.load_token != token
+                {
                     return;
                 }
                 s.preview.is_loading = false;
@@ -418,12 +422,14 @@ impl AppState {
         };
         self.preview.marker_load_token = self.preview.marker_load_token.wrapping_add(1);
         let token = self.preview.marker_load_token;
+        let session = self.library_session;
         let backend = services.backend.clone();
         let tx = self.make_poster();
         self.spawn_task("frameshelf-load-markers", move || {
             let markers = backend.get_markers(media_id).unwrap_or_default();
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
-                if s.preview.media_id == Some(media_id)
+                if s.library_session == session
+                    && s.preview.media_id == Some(media_id)
                     && s.preview.marker_load_token == token
                     && s.preview.marker_editing_enabled
                 {
@@ -479,6 +485,7 @@ impl AppState {
         let kind = item.record.kind;
         self.browse.metadata_generation = self.browse.metadata_generation.wrapping_add(1);
         let token = self.browse.metadata_generation;
+        let session = self.library_session;
         self.browse.metadata_loading = Some(primary_id);
         let cancel = CancelToken::new();
         self.browse.metadata_cancel = Some(cancel.clone());
@@ -520,7 +527,7 @@ impl AppState {
                 }
             };
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
-                if s.browse.metadata_generation != token {
+                if s.library_session != session || s.browse.metadata_generation != token {
                     return;
                 }
                 s.browse.metadata_loading = None;

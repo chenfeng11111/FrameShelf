@@ -29,7 +29,9 @@ use skia_safe::{
     surfaces,
 };
 
-use crate::image::open_codec_from_path;
+use crate::image::{
+    MAX_SOURCE_PIXELS, checked_info_buffer, open_codec_from_path, source_dimensions_allowed,
+};
 
 /// 解码缩略图并计算 dHash 指纹（查重时的画面比对）。
 ///
@@ -55,14 +57,13 @@ impl ThumbnailFingerprinter for SkiaThumbnailFingerprinter {
         let codec_info = codec.info();
         let width = codec_info.width();
         let height = codec_info.height();
-        if width <= 0 || height <= 0 {
+        if !source_dimensions_allowed(width, height, MAX_SOURCE_PIXELS) {
             return None;
         }
 
         // 等价于旧版 SKBitmap.Decode(codec)：按编解码器原生尺寸与颜色类型解码。
         let row_bytes = codec_info.min_row_bytes();
-        let byte_size = codec_info.compute_byte_size(row_bytes);
-        let mut source_pixels = vec![0u8; byte_size];
+        let mut source_pixels = checked_info_buffer(&codec_info, row_bytes)?;
         let result =
             codec.get_pixels_with_options(&codec_info, &mut source_pixels, row_bytes, None);
         if !matches!(result, CodecResult::Success | CodecResult::IncompleteInput) {
@@ -318,6 +319,47 @@ mod tests {
         assert!(!is_similar(left, right));
         assert!(distance(left, right) > 10);
         assert!(similarity_percent(left, right) < 84);
+    }
+
+    fn png_crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFF_u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    #[test]
+    fn oversized_image_header_is_rejected_before_allocation() {
+        let workspace = tempdir().unwrap();
+        let fingerprinter = SkiaThumbnailFingerprinter::new();
+        let path = workspace.path().join("oversized.png");
+        let dimension: u32 = 60_000;
+        let info = ImageInfo::new((1, 1), ColorType::RGBA8888, AlphaType::Opaque, None);
+        let mut surface = surfaces::raster(&info, None, None).unwrap();
+        surface.canvas().clear(Color::from_rgb(10, 20, 30));
+        let encoded = surface
+            .image_snapshot()
+            .encode(None, EncodedImageFormat::PNG, 100)
+            .unwrap();
+        let mut png = encoded.as_bytes().to_vec();
+        png[16..20].copy_from_slice(&dimension.to_be_bytes());
+        png[20..24].copy_from_slice(&dimension.to_be_bytes());
+        let crc = png_crc32(&png[12..29]);
+        png[29..33].copy_from_slice(&crc.to_be_bytes());
+        std::fs::write(&path, png).unwrap();
+
+        let codec = open_codec_from_path(&path).expect("应能解析 PNG 尺寸头");
+        assert_eq!(codec.info().width(), dimension as i32);
+        assert_eq!(codec.info().height(), dimension as i32);
+        assert_eq!(fingerprinter.fingerprint(&path), None);
     }
 
     #[test]

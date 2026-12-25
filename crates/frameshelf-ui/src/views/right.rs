@@ -1216,8 +1216,10 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
 }
 
 fn short_timestamp(value: &str) -> String {
-    if value.len() >= 16 && value.as_bytes().get(10) == Some(&b'T') {
-        format!("{} {}", &value[..10], &value[11..16])
+    if value.as_bytes().get(10) == Some(&b'T')
+        && let (Some(date), Some(time)) = (value.get(..10), value.get(11..16))
+    {
+        format!("{date} {time}")
     } else {
         value.to_string()
     }

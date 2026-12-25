@@ -461,7 +461,7 @@ impl AppState {
     pub fn can_find_duplicates(&self) -> bool {
         let selected = &self.folder_tree.selected;
         self.has_library()
-            && !self.library.is_busy
+            && !self.is_busy()
             && selected.location_kind == Some(MediaLocationKind::Library)
             && selected
                 .folder
@@ -522,8 +522,30 @@ impl AppState {
             None => spec.centered(),
         };
         let handle = tx.open_shared_window(spec);
+        if handle.is_closed() || handle.failure().is_some() {
+            self.duplicate = None;
+            self.duplicate_handle.handle = None;
+            self.set_status("查重窗口打开失败，请关闭后重试");
+            return;
+        }
         self.duplicate_handle.handle = Some(handle);
         self.start_duplicate_scan();
+    }
+
+    /// 切换或关闭资源库时彻底停止查重状态、取消扫描并关闭共享窗口。
+    pub(super) fn close_duplicate_for_library_change(&mut self) {
+        self.duplicate_thumb_generation = self.duplicate_thumb_generation.wrapping_add(1);
+        self.duplicate_scan_generation = self.duplicate_scan_generation.wrapping_add(1);
+        if let Some(mut duplicate) = self.duplicate.take() {
+            if let Some(cancel) = duplicate.cancel.take() {
+                cancel.cancel();
+            }
+            let poster = self.make_poster();
+            duplicate.preview.shutdown_player(Some(&poster));
+        }
+        if let Some(handle) = self.duplicate_handle.handle.take() {
+            handle.close();
+        }
     }
 
     pub fn on_duplicate_window_closed(&mut self) {
@@ -1038,6 +1060,10 @@ impl AppState {
     }
 
     pub fn duplicate_remove_checked(&mut self, tx: &mut Tx) {
+        if self.is_busy() {
+            self.set_status("有文件操作正在进行，请等待完成后再移出。");
+            return;
+        }
         let Some(duplicate) = self.duplicate.as_mut() else {
             return;
         };

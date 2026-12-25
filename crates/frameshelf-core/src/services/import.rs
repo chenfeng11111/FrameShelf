@@ -465,7 +465,8 @@ fn enumerate_candidates_core(
             let items = match scanner::scan_folder(&full_path, recursive, cancel) {
                 Ok(items) => items,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
-                Err(_) => continue,
+                Err(Error::NotFound(_)) | Err(Error::Invalid(_)) => continue,
+                Err(error) => return Err(error),
             };
 
             cancel.check()?;
@@ -1351,7 +1352,12 @@ fn recover_import_entry(
         return Ok(());
     }
 
-    let target = Path::new(library.root_path()).join(&entry.stored_path);
+    let Some(target) = path_guard::resolve_library_record_path(library, &entry.stored_path) else {
+        return Err(format!(
+            "导入恢复日志的目标路径不在资源库内：{}",
+            entry.stored_path
+        ));
+    };
     if fs::symlink_metadata(&target).is_err() {
         return Ok(());
     }
@@ -1377,7 +1383,15 @@ fn recover_import_entry(
             .map_err(|error| format!("无法回滚未登记的副本 {}：{error}", target.display())),
         ImportMode::Move => {
             if fs::symlink_metadata(&source).is_ok() {
-                // 原位置仍在（硬链接/复制后尚未删除源文件，或回滚完成了一半）：只清理库内副本。
+                if !entry.matches_target(&source) {
+                    return Err(format!(
+                        "原位置存在同名但内容不同的文件，库内文件保留在 {}（源位置：{}）",
+                        target.display(),
+                        source.display()
+                    ));
+                }
+                // 原位置仍在且与原文件元数据一致（硬链接/复制后尚未删除源文件，或回滚完成了一半）：
+                // 只清理库内副本。
                 return fs::remove_file(&target).map_err(|error| {
                     format!("无法清理重复的库内文件 {}：{error}", target.display())
                 });

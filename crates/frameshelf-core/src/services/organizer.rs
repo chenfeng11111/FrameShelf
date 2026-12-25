@@ -440,6 +440,7 @@ pub fn rename_folder(
         old_folder: relative.clone(),
         new_folder: renamed.clone(),
         phase: FolderRenamePhase::Prepared,
+        temporary_folder: None,
     };
     if let Err(error) = write_pending_rename(library, &pending) {
         return Err(Error::Other(format!(
@@ -451,20 +452,21 @@ pub fn rename_folder(
         Ok(()) => {
             pending.phase = FolderRenamePhase::Renamed;
             if let Err(error) = write_pending_rename(library, &pending) {
-                return Err(Error::Other(format!(
-                    "无法把重命名日志标记为已改名：{error}"
-                )));
+                eprintln!("FrameShelf: failed to mark folder rename journal as renamed: {error}");
             }
         }
-        Err(Error::Io(error)) => {
+        Err(DirectoryMoveError::Io(error)) => {
             clear_pending_rename(library);
             return Err(Error::Other(format!(
                 "无法重命名文件夹“{relative}”：{error}"
             )));
         }
-        Err(error) => {
-            clear_pending_rename(library);
-            return Err(error);
+        Err(DirectoryMoveError::StuckAt(temporary_path, message)) => {
+            pending.temporary_folder = library.try_get_relative_path(&path_text(&temporary_path));
+            if let Err(error) = write_pending_rename(library, &pending) {
+                eprintln!("FrameShelf: failed to save stuck folder rename journal: {error}");
+            }
+            return Err(Error::Other(message));
         }
     }
 
@@ -528,8 +530,22 @@ pub fn recover_pending_folder_renames(
 
     // “新名存在且旧名不存在”说明磁盘改名已完成；旧名又被别处创建时，只有日志已明确
     // 进入“已改名”阶段才认定改名完成（否则视为尚未改名）。
-    let renamed_on_disk =
+    let mut renamed_on_disk =
         new_exists && (!old_exists || pending.phase == FolderRenamePhase::Renamed);
+
+    if !renamed_on_disk && let Some(temporary_folder) = pending.temporary_folder.as_deref() {
+        if !path_guard::is_safe_stored_path(temporary_folder)
+            || !is_case_rename_temporary(temporary_folder, &pending.new_folder)
+        {
+            clear_pending_rename(library);
+            return Ok(false);
+        }
+        let temporary_path = Path::new(library.root_path()).join(temporary_folder);
+        if !old_exists && directory_exists_with_exact_name(&temporary_path) {
+            fs::rename(&temporary_path, &new_path)?;
+            renamed_on_disk = directory_exists_with_exact_name(&new_path);
+        }
+    }
 
     if !renamed_on_disk {
         clear_pending_rename(library);
@@ -559,6 +575,24 @@ struct PendingFolderRename {
     old_folder: String,
     new_folder: String,
     phase: FolderRenamePhase,
+    /// 仅大小写重命名第二次改名与回滚都失败时目录停留的临时相对路径。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temporary_folder: Option<String>,
+}
+
+fn is_case_rename_temporary(temporary_folder: &str, new_folder: &str) -> bool {
+    let temporary = Path::new(temporary_folder);
+    let new = Path::new(new_folder);
+    if temporary.parent() != new.parent() {
+        return false;
+    }
+    let (Some(temporary_name), Some(new_name)) = (
+        temporary.file_name().and_then(|name| name.to_str()),
+        new.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return false;
+    };
+    temporary_name.starts_with(&format!("{new_name}.frameshelf-rename-"))
 }
 
 fn pending_rename_path(library: &Library) -> PathBuf {
@@ -961,6 +995,11 @@ pub fn rename_media_batch(
     })
 }
 
+/// 路径是否已从磁盘消失（仅 NotFound 视为消失，权限等错误保守视为仍存在）。
+fn path_is_gone(path: &Path) -> bool {
+    matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
+}
+
 /// 删除资源库文件夹及其内部的所有内容（文件和子文件夹），并移除其中媒体的记录。
 ///
 /// 外部引用文件永远不会被触碰。已从磁盘上消失的文件夹也会从资源库中移除（不再触碰磁盘）。
@@ -1001,7 +1040,10 @@ pub fn delete_folder(
         cancel.check()?;
 
         journal.record_folder(&relative)?;
-        if let Err(error) = recycle_bin.send_to_recycle_bin(&full_path, cancel) {
+        if let Err(error) = recycle_bin.send_to_recycle_bin(&full_path, cancel)
+            && !path_is_gone(&full_path)
+        {
+            journal.preserve = true;
             if matches!(error, Error::Cancelled) {
                 return Err(Error::Cancelled);
             }
@@ -1020,8 +1062,7 @@ pub fn delete_folder(
 
     // 先删除文件夹：之后若记录无法移除，它们会以「丢失」条目的
     // 形式继续显示；而如果先移除记录，磁盘上会留下
-    // 已不属于资源库的文件。
-    cancel.check()?;
+    // 已不属于资源库的文件。回收已完成时不能再因取消而丢弃记录。
     let removed_ids = match store.remove_media_in_folder(&relative) {
         Ok(ids) => ids,
         Err(error) => {
@@ -1077,14 +1118,20 @@ pub fn delete_media_files(
                         journal.record_media(record.id, &record.stored_path)?;
                         match recycle_bin.send_to_recycle_bin(&path, cancel) {
                             Ok(_) => {}
-                            // 文件在存在性检查与删除之间消失了。
+                            // 文件在存在性检查与删除之间消失。
                             Err(Error::NotFound(_)) => {}
                             Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
+                            Err(Error::Cancelled) if path_is_gone(&path) => {}
                             Err(Error::Cancelled) => {
+                                journal.preserve = true;
                                 report_progress(progress, total, completed + 1);
                                 return Err(Error::Cancelled);
                             }
+                            Err(error) if path_is_gone(&path) => {
+                                let _ = error;
+                            }
                             Err(error) => {
+                                journal.preserve = true;
                                 failures.push(format!(
                                     "{}：{}",
                                     record.file_name,
@@ -1577,9 +1624,20 @@ fn list_entry_names(directory: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
+/// 目录移动失败：普通 I/O 错误表示目录未动或已恢复；`StuckAt` 表示目录停留在临时名，
+/// 必须保留重命名日志供下次打开恢复。
+#[derive(Debug)]
+enum DirectoryMoveError {
+    Io(io::Error),
+    StuckAt(PathBuf, String),
+}
+
 /// 移动目录。Windows 会拒绝目标仅大小写不同的移动，因此这种重命名会先经由同一父目录下的
 /// 临时文件夹中转。
-fn move_directory(source_path: &Path, target_path: &Path) -> Result<()> {
+fn move_directory(
+    source_path: &Path,
+    target_path: &Path,
+) -> std::result::Result<(), DirectoryMoveError> {
     let source_text = path_text(source_path);
     let target_text = path_text(target_path);
 
@@ -1588,7 +1646,7 @@ fn move_directory(source_path: &Path, target_path: &Path) -> Result<()> {
     }
 
     if !eq_ignore_case(&source_text, &target_text) {
-        fs::rename(source_path, target_path)?;
+        fs::rename(source_path, target_path).map_err(DirectoryMoveError::Io)?;
         return Ok(());
     }
 
@@ -1596,17 +1654,18 @@ fn move_directory(source_path: &Path, target_path: &Path) -> Result<()> {
         "{target_text}.frameshelf-rename-{}",
         unique_suffix()
     ));
-    fs::rename(source_path, &temporary_path)?;
+    fs::rename(source_path, &temporary_path).map_err(DirectoryMoveError::Io)?;
 
     if let Err(error) = fs::rename(&temporary_path, target_path) {
         if !try_move_directory_back(&temporary_path, source_path) {
-            return Err(Error::Other(format!(
+            let message = format!(
                 "无法重命名文件夹，并且无法恢复原名；文件夹现在位于“{}”。",
                 path_text(&temporary_path)
-            )));
+            );
+            return Err(DirectoryMoveError::StuckAt(temporary_path, message));
         }
 
-        return Err(Error::Io(error));
+        return Err(DirectoryMoveError::Io(error));
     }
 
     Ok(())
@@ -3231,6 +3290,7 @@ mod tests {
                 old_folder: old_folder.to_string(),
                 new_folder: new_folder.to_string(),
                 phase,
+                temporary_folder: None,
             },
         )
         .unwrap();

@@ -100,6 +100,7 @@ struct State {
 /// 当前仍然可以接收停止或改派请求的运行。
 struct ActiveRun {
     id: u64,
+    scope: MediaQuery,
     cancel: CancelToken,
 }
 
@@ -199,7 +200,17 @@ impl MetadataIndexer {
                 return;
             }
 
-            if state.active.is_some() || state.running > 0 {
+            if let Some(active) = state.active.as_ref() {
+                if is_same_scope(&active.scope, &scope) && state.pending_scope.is_none() {
+                    return;
+                }
+                let cancel = active.cancel.clone();
+                state.pending_scope = Some(scope);
+                drop(state);
+                cancel.cancel();
+                return;
+            }
+            if state.running > 0 {
                 // 正在运行的循环会在下一轮迭代时切换到新文件夹；上一个循环即使已被 stop()
                 // 取消、仍在收尾，也由它接手这个范围——绝不同时启动第二个线程。
                 state.pending_scope = Some(scope);
@@ -213,6 +224,7 @@ impl MetadataIndexer {
             let cancel = CancelToken::new();
             state.active = Some(ActiveRun {
                 id: run_id,
+                scope: scope.clone(),
                 cancel: cancel.clone(),
             });
             state.running += 1;
@@ -344,8 +356,15 @@ impl Drop for MetadataIndexer {
 }
 
 impl Shared {
-    fn take_scope(&self) -> Option<MediaQuery> {
-        lock_or_recover(&self.state).pending_scope.take()
+    fn take_scope(&self, run_id: u64) -> Option<MediaQuery> {
+        let mut state = lock_or_recover(&self.state);
+        let requested = state.pending_scope.take()?;
+        if let Some(active) = state.active.as_mut()
+            && active.id == run_id
+        {
+            active.scope = requested.clone();
+        }
+        Some(requested)
     }
 
     /// 当存在等待处理的另一个文件夹请求时为 `true`。
@@ -394,14 +413,19 @@ fn run(shared: Arc<Shared>, initial_scope: MediaQuery, cancel: CancelToken, run_
             &shared,
             &mut scope,
             &cancel,
+            run_id,
             &mut total,
             &mut completed,
             &mut indexed,
         );
 
         let progress = MetadataIndexProgress::new(total.max(completed), completed, indexed);
+        let superseded = lock_or_recover(&shared.state)
+            .pending_scope
+            .as_ref()
+            .is_some_and(|pending| !is_same_scope(pending, &scope));
 
-        if let Some(callback) = &shared.on_finished {
+        if !superseded && let Some(callback) = &shared.on_finished {
             callback(progress);
         }
 
@@ -429,6 +453,7 @@ fn run(shared: Arc<Shared>, initial_scope: MediaQuery, cancel: CancelToken, run_
                     let next_cancel = CancelToken::new();
                     state.active = Some(ActiveRun {
                         id: next_id,
+                        scope: next_scope.clone(),
                         cancel: next_cancel.clone(),
                     });
                     Some((next_scope, next_cancel, next_id))
@@ -463,6 +488,7 @@ fn run_walk(
     shared: &Shared,
     scope: &mut MediaQuery,
     cancel: &CancelToken,
+    run_id: u64,
     total: &mut usize,
     completed: &mut usize,
     indexed: &mut usize,
@@ -477,7 +503,7 @@ fn run_walk(
     loop {
         cancel.check()?;
 
-        if let Some(requested) = shared.take_scope()
+        if let Some(requested) = shared.take_scope(run_id)
             && !is_same_scope(&requested, scope)
         {
             // 打开了另一个文件夹：这个文件夹剩下的部分不再需要处理。

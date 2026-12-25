@@ -90,7 +90,12 @@ pub fn is_within_library(library: &Library, path: &Path) -> bool {
     else {
         return false;
     };
-    starts_with_ignore_case(&real, &real_root)
+    if !starts_with_ignore_case(&real, &real_root) {
+        return false;
+    }
+    let root_components = real_root.components().count();
+    let real_relative: PathBuf = real.components().skip(root_components).collect();
+    !has_data_directory_component(&real_relative)
 }
 
 /// 库内记录对应的、确认位于资源库内的磁盘路径；记录路径畸形或经真实路径逃逸时返回 `None`。

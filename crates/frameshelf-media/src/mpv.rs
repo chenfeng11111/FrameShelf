@@ -101,6 +101,7 @@ type SetPropertyFn = unsafe extern "C" fn(MpvHandle, *const c_char, c_int, *mut 
 type GetPropertyStringFn = unsafe extern "C" fn(MpvHandle, *const c_char) -> *mut c_char;
 type GetPropertyFn = unsafe extern "C" fn(MpvHandle, *const c_char, c_int, *mut c_void) -> c_int;
 type CommandFn = unsafe extern "C" fn(MpvHandle, *const *const c_char) -> c_int;
+type CommandAsyncFn = unsafe extern "C" fn(MpvHandle, u64, *const *const c_char) -> c_int;
 type RequestLogMessagesFn = unsafe extern "C" fn(MpvHandle, *const c_char) -> c_int;
 type ObservePropertyFn = unsafe extern "C" fn(MpvHandle, u64, *const c_char, c_int) -> c_int;
 type WaitEventFn = unsafe extern "C" fn(MpvHandle, c_double) -> *mut MpvEvent;
@@ -124,6 +125,7 @@ pub struct MpvApi {
     get_property_string: GetPropertyStringFn,
     get_property: GetPropertyFn,
     command: CommandFn,
+    command_async: CommandAsyncFn,
     request_log_messages: RequestLogMessagesFn,
     observe_property: ObservePropertyFn,
     wait_event: WaitEventFn,
@@ -164,6 +166,7 @@ impl MpvApi {
             load_sym!(library, "mpv_get_property_string", GetPropertyStringFn);
         let get_property = load_sym!(library, "mpv_get_property", GetPropertyFn);
         let command = load_sym!(library, "mpv_command", CommandFn);
+        let command_async = load_sym!(library, "mpv_command_async", CommandAsyncFn);
         let request_log_messages =
             load_sym!(library, "mpv_request_log_messages", RequestLogMessagesFn);
         let observe_property = load_sym!(library, "mpv_observe_property", ObservePropertyFn);
@@ -188,6 +191,7 @@ impl MpvApi {
             get_property_string,
             get_property,
             command,
+            command_async,
             request_log_messages,
             observe_property,
             wait_event,
@@ -361,6 +365,8 @@ struct State {
     /// Serial of the file whose `START_FILE` was seen last. `END_FILE` and
     /// `FILE_LOADED` belong to it.
     playing_serial: u64,
+    /// Serials of `loadfile` commands whose `START_FILE` event has not arrived yet.
+    pending_load_serials: VecDeque<u64>,
 }
 
 /// Diagnostics kept for troubleshooting: observe failures, mpv error-level log
@@ -498,6 +504,7 @@ impl MpvPlayer {
             state: Mutex::new(State {
                 snapshot: PlayerState::default(),
                 playing_serial: 0,
+                pending_load_serials: VecDeque::new(),
             }),
             events: Mutex::new(VecDeque::new()),
             diagnostics: Mutex::new(VecDeque::new()),
@@ -594,15 +601,31 @@ impl MpvPlayer {
     }
 
     pub fn loadfile(&self, path: &str) -> Result<(), String> {
-        self.shared.with_state(|state| {
+        let serial = self.shared.with_state(|state| {
             state.snapshot.load_serial += 1;
+            let serial = state.snapshot.load_serial;
+            state.pending_load_serials.push_back(serial);
             state.snapshot.error = None;
             state.snapshot.eof_reached = Some(false);
             state.snapshot.time_pos = None;
             state.snapshot.duration = None;
             state.snapshot.loaded = false;
+            serial
         });
-        self.with_handle(|api, handle| command(api, handle, &["loadfile", path, "replace"]))
+        let result =
+            self.with_handle(|api, handle| command(api, handle, &["loadfile", path, "replace"]));
+        if result.is_err() {
+            self.shared.with_state(|state| {
+                if let Some(index) = state
+                    .pending_load_serials
+                    .iter()
+                    .rposition(|pending| *pending == serial)
+                {
+                    state.pending_load_serials.remove(index);
+                }
+            });
+        }
+        result
     }
 
     pub fn stop(&self) -> Result<(), String> {
@@ -637,30 +660,42 @@ impl MpvPlayer {
     /// so callers should use a `.jpg` path.
     pub fn screenshot_to_file(&self, destination: &Path) -> Result<(), String> {
         let destination_text = destination.to_string_lossy().into_owned();
-        let _ = fs::remove_file(destination);
-        // The command is issued under the handle lock; the wait below runs
-        // without it so other commands and `destroy` are not blocked for
-        // seconds by a screenshot that never lands.
+        match fs::remove_file(destination) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "无法清理旧的封面临时文件 {}：{error}",
+                    destination.display()
+                ));
+            }
+        }
+        // 截图命令用异步发送，避免同步 mpv_command 在 handle 锁内等待编码完成而阻塞
+        // UI 的状态查询与销毁；下方轮询文件生成并校验非空且大小稳定。
         self.with_handle(|api, handle| {
-            command(
+            command_async(
                 api,
                 handle,
                 &["screenshot-to-file", &destination_text, "video"],
             )
         })?;
 
-        // `screenshot-to-file` can complete asynchronously on the video output
-        // thread; wait briefly for the file to appear and become non-empty.
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut last_len = 0u64;
         loop {
-            if fs::metadata(destination)
-                .map(|metadata| metadata.is_file() && metadata.len() > 0)
-                .unwrap_or(false)
-            {
+            let len = fs::metadata(destination)
+                .ok()
+                .filter(|metadata| metadata.is_file() && metadata.len() > 0)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0);
+            if len > 0 && len == last_len {
                 return Ok(());
             }
             if Instant::now() >= deadline {
                 return Err("截取当前画面超时".to_string());
+            }
+            if len > 0 {
+                last_len = len;
             }
             thread::sleep(Duration::from_millis(20));
         }
@@ -799,8 +834,11 @@ fn process_event(shared: &Shared, event: &MpvEvent, describe_error: impl Fn(c_in
         }
         MPV_EVENT_START_FILE => {
             shared.with_state(|state| {
-                // 从此刻起，文件事件归属最近一次 loadfile。
-                state.playing_serial = state.snapshot.load_serial;
+                // 按 loadfile 顺序消费等待中的 serial，避免连续加载时旧文件的
+                // START_FILE 被记到新 serial 上。
+                if let Some(serial) = state.pending_load_serials.pop_front() {
+                    state.playing_serial = serial;
+                }
                 state.snapshot.loaded = false;
                 state.snapshot.error = None;
                 state.snapshot.eof_reached = Some(false);
@@ -1032,6 +1070,21 @@ fn command(api: &MpvApi, handle: MpvHandle, args: &[&str]) -> Result<(), String>
     let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
     ptrs.push(ptr::null());
     let rc = unsafe { (api.command)(handle, ptrs.as_ptr()) };
+    if rc < 0 {
+        Err(api.error_string(rc))
+    } else {
+        Ok(())
+    }
+}
+
+fn command_async(api: &MpvApi, handle: MpvHandle, args: &[&str]) -> Result<(), String> {
+    let owned: Vec<CString> = args
+        .iter()
+        .map(|arg| CString::new(*arg).map_err(|_| format!("argument contains NUL: {arg:?}")))
+        .collect::<Result<_, _>>()?;
+    let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
+    ptrs.push(ptr::null());
+    let rc = unsafe { (api.command_async)(handle, 0, ptrs.as_ptr()) };
     if rc < 0 {
         Err(api.error_string(rc))
     } else {
@@ -1325,6 +1378,7 @@ mod tests {
             state: Mutex::new(State {
                 snapshot: PlayerState::default(),
                 playing_serial: 0,
+                pending_load_serials: VecDeque::new(),
             }),
             events: Mutex::new(VecDeque::new()),
             diagnostics: Mutex::new(VecDeque::new()),
@@ -1365,6 +1419,9 @@ mod tests {
     fn begin_load(shared: &Shared) {
         shared.with_state(|state| {
             state.snapshot.load_serial += 1;
+            state
+                .pending_load_serials
+                .push_back(state.snapshot.load_serial);
             state.snapshot.error = None;
             state.snapshot.eof_reached = Some(false);
             state.snapshot.time_pos = None;
@@ -1427,6 +1484,27 @@ mod tests {
         let state = shared.lock_state();
         assert_eq!(state.snapshot.eof_reached, Some(true));
         assert!(!state.snapshot.loaded);
+    }
+
+    #[test]
+    fn queued_loads_receive_their_own_serials_in_order() {
+        let shared = test_shared();
+        begin_load(&shared);
+        begin_load(&shared);
+
+        process_event(&shared, &plain_event(MPV_EVENT_START_FILE), describe);
+        assert_eq!(shared.lock_state().playing_serial, 1);
+        process_event(&shared, &plain_event(MPV_EVENT_FILE_LOADED), describe);
+        deliver_end_file(&shared, END_FILE_REASON_STOP, -20);
+
+        process_event(&shared, &plain_event(MPV_EVENT_START_FILE), describe);
+        assert_eq!(shared.lock_state().playing_serial, 2);
+        process_event(&shared, &plain_event(MPV_EVENT_FILE_LOADED), describe);
+
+        assert_eq!(
+            drain_current_events(&shared),
+            [PlayerEvent::FileLoaded { serial: 2 }]
+        );
     }
 
     #[test]

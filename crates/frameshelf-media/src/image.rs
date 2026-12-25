@@ -59,7 +59,7 @@ const ANIMATION_WORKING_BUFFER_COPIES: usize = 5;
 const MAX_DECODE_BUFFER_BYTES: usize = 256 * 1024 * 1024;
 
 /// 源尺寸是否在硬上限之内。
-fn source_dimensions_allowed(width: i32, height: i32, max_pixels: u64) -> bool {
+pub(crate) fn source_dimensions_allowed(width: i32, height: i32, max_pixels: u64) -> bool {
     if width <= 0 || height <= 0 || width > MAX_SOURCE_EDGE || height > MAX_SOURCE_EDGE {
         return false;
     }
@@ -93,7 +93,7 @@ fn checked_buffer(len: usize) -> Option<Vec<u8>> {
 }
 
 /// 按 `ImageInfo` 计算缓冲大小并分配；溢出（`usize::MAX`）或超限时返回 `None`。
-fn checked_info_buffer(info: &ImageInfo, row_bytes: usize) -> Option<Vec<u8>> {
+pub(crate) fn checked_info_buffer(info: &ImageInfo, row_bytes: usize) -> Option<Vec<u8>> {
     let byte_size = info.compute_byte_size(row_bytes);
     if byte_size == usize::MAX {
         return None;

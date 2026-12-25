@@ -825,7 +825,9 @@ impl AppState {
         if (ev.mods.ctrl || ev.mods.cmd)
             && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("m"))
         {
-            self.open_move_to_dialog();
+            if !self.is_busy() {
+                self.open_move_to_dialog();
+            }
             return true;
         }
         match &ev.key {
@@ -892,13 +894,13 @@ impl AppState {
                 true
             }
             Key::Delete => {
-                if !self.browse.selection.selected.is_empty() {
+                if !self.is_busy() && !self.browse.selection.selected.is_empty() {
                     self.request_remove_selected();
                 }
                 true
             }
             Key::Function(2) => {
-                if !self.browse.selection.selected.is_empty() {
+                if !self.is_busy() && !self.browse.selection.selected.is_empty() {
                     self.start_rename_media_dialog();
                 }
                 true
@@ -1062,6 +1064,10 @@ impl AppState {
     }
 
     pub fn request_remove_selected(&mut self) {
+        if self.is_busy() {
+            self.set_status("有文件操作正在进行，请等待完成后再操作。");
+            return;
+        }
         let ids = self.selected_ids_in_display_order();
         if ids.is_empty() {
             return;
@@ -1080,7 +1086,7 @@ impl AppState {
     // ── Drag and drop ───────────────────────────────────────────────────────
 
     pub fn accepts_drop(&self, paths: &[std::path::PathBuf]) -> bool {
-        if !self.has_library() || self.library.is_busy {
+        if !self.has_library() || self.is_busy() {
             return false;
         }
         let strings: Vec<String> = paths
@@ -1120,7 +1126,7 @@ impl AppState {
         self.browse.drop_over = false;
         self.browse.drop_rejected = false;
         self.browse.drop_hide_due = None;
-        if !self.has_library() || self.library.is_busy {
+        if !self.has_library() || self.is_busy() {
             return;
         }
         let strings: Vec<String> = paths

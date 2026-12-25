@@ -356,6 +356,9 @@ fn download_changed_from_url(
             if read == 0 {
                 break;
             }
+            if written.saturating_add(read as u64) > file.size {
+                return Err(format!("更新文件解压后大小超过清单声明：{}", file.path));
+            }
             output
                 .write_all(&buffer[..read])
                 .map_err(|error| format!("写入更新文件 {} 失败：{error}", destination.display()))?;

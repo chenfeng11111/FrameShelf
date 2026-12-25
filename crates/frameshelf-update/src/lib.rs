@@ -557,9 +557,34 @@ pub fn launch_apply_helper(staged: &StagedUpdate, restart_args: &[String]) -> Re
     }
     let apply_dir = staged.work_dir.join("apply");
     fs::create_dir_all(&apply_dir).map_err(|error| format!("无法创建更新助手目录：{error}"))?;
+    // 助手进程本身也依赖随包分发的原生 DLL（VC 运行库等），复制暂存目录顶层的全部文件，
+    // 而不只是 frameshelf.exe，避免干净系统上助手因缺少 DLL 无法启动。
+    let mut copied_exe = false;
+    for entry in fs::read_dir(&staged.root_dir)
+        .map_err(|error| format!("无法读取暂存目录 {}：{error}", staged.root_dir.display()))?
+    {
+        let entry = entry.map_err(|error| format!("读取暂存目录失败：{error}"))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("读取暂存文件类型失败：{error}"))?;
+        if !file_type.is_file() {
+            continue;
+        }
+        let destination = apply_dir.join(entry.file_name());
+        fs::copy(entry.path(), &destination)
+            .map_err(|error| format!("无法复制更新助手文件 {}：{error}", entry.path().display()))?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(APP_EXE_NAME)
+        {
+            copied_exe = true;
+        }
+    }
+    if !copied_exe {
+        return Err(format!("暂存的程序不存在：{}", staged_exe.display()));
+    }
     let helper_exe = apply_dir.join(APP_EXE_NAME);
-    let _ = fs::remove_file(&helper_exe);
-    fs::copy(&staged_exe, &helper_exe).map_err(|error| format!("无法复制更新助手：{error}"))?;
 
     let control_dir = apply::updates_root();
     let token = apply::generate_token()?;

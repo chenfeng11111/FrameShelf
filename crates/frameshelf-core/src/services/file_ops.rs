@@ -5,7 +5,7 @@
 //!
 //! - [`copy_file`]：以 `create_new` 打开目标（已存在时原子失败），复制完成后落盘；
 //! - [`move_file_no_replace`]：同卷先建立硬链接再删除源文件（目标已存在时原子失败），
-//!   不支持硬链接的文件系统退回“检查后重命名”，跨卷退回“复制 + 落盘 + 删除源文件”。
+//!   不支持硬链接的文件系统与跨卷都退回“复制 + 落盘 + 删除源文件”。
 //!
 //! 任何一步失败时源文件都保持完好，不会出现“文件已离开原位置却没有登记”的状态。
 
@@ -19,9 +19,6 @@ use crate::error::{Error, Result};
 
 /// 复制文件时使用的缓冲区大小。
 pub(crate) const COPY_BUFFER_SIZE: usize = 1024 * 1024;
-
-/// Windows `ERROR_NOT_SAME_DEVICE`：源与目标不在同一个卷上。
-const ERROR_NOT_SAME_DEVICE: i32 = 17;
 
 /// 复制文件并把最后修改时间设为 `last_write_time`。
 ///
@@ -88,42 +85,50 @@ pub(crate) fn move_file_no_replace(
     }
 
     match fs::hard_link(source_path, target_path) {
-        Ok(()) => {
-            // 源文件删除失败时撤销刚建立的链接，绝不留下两份。
-            return match fs::remove_file(source_path) {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    let _ = fs::remove_file(target_path);
-                    Err(Error::Io(error))
-                }
-            };
-        }
+        Ok(()) => match remove_source_file(source_path) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = fs::remove_file(target_path);
+                Err(Error::Io(error))
+            }
+        },
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(already_exists(target_path));
+            Err(already_exists(target_path))
         }
-        Err(error) if is_cross_device(&error) => {
-            return copy_then_remove_source(source_path, target_path, cancel);
-        }
-        // 其它失败（不支持硬链接、权限等）交给重命名路径：它可能成功，也可能给出更准确的错误。
-        Err(_) => {}
-    }
-
-    cancel.check()?;
-
-    if fs::symlink_metadata(target_path).is_ok() {
-        return Err(already_exists(target_path));
-    }
-
-    match fs::rename(source_path, target_path) {
-        Ok(()) => Ok(()),
-        Err(error) if is_cross_device(&error) => {
-            copy_then_remove_source(source_path, target_path, cancel)
-        }
-        Err(error) => Err(Error::Io(error)),
+        // 不支持硬链接或跨卷（FAT/exFAT、部分网络共享）统一走复制，目标由 create_new
+        // 原子拒绝覆盖，避免回退到会替换已有目标的 rename。
+        Err(_) => copy_then_remove_source(source_path, target_path, cancel),
     }
 }
 
-/// 跨卷移动：复制并落盘成功后才删除源文件。
+/// 删除源文件；Windows 上只读文件需要先临时去掉只读属性（删除失败时恢复）。
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn remove_source_file(path: &Path) -> io::Result<()> {
+    let metadata = fs::metadata(path)?;
+    let permissions = metadata.permissions();
+    if !permissions.readonly() {
+        return fs::remove_file(path);
+    }
+    let mut writable = permissions.clone();
+    writable.set_readonly(false);
+    fs::set_permissions(path, writable)?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = fs::set_permissions(path, permissions);
+            Err(error)
+        }
+    }
+}
+
+/// 非 Windows 平台只读由目录权限控制，直接从文件属性移除只读位没有意义。
+#[cfg(not(windows))]
+fn remove_source_file(path: &Path) -> io::Result<()> {
+    fs::remove_file(path)
+}
+
+/// 同卷/跨卷统一移动：完整复制并落盘成功后才删除源文件。
 fn copy_then_remove_source(
     source_path: &Path,
     target_path: &Path,
@@ -132,7 +137,7 @@ fn copy_then_remove_source(
     let modified = fs::metadata(source_path)?.modified()?;
     copy_file(source_path, target_path, modified, cancel)?;
 
-    if let Err(error) = fs::remove_file(source_path) {
+    if let Err(error) = remove_source_file(source_path) {
         // 副本已完整落盘但源文件删不掉：撤销副本，避免同一文件在两处各有一份。
         let _ = fs::remove_file(target_path);
         return Err(Error::Io(error));
@@ -157,10 +162,6 @@ fn already_exists(target_path: &Path) -> Error {
         io::ErrorKind::AlreadyExists,
         format!("目标文件已存在：{}", target_path.display()),
     ))
-}
-
-fn is_cross_device(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE)
 }
 
 #[cfg(test)]
@@ -229,6 +230,22 @@ mod tests {
         assert!(!source.exists());
         assert_eq!(fs::read_to_string(&target).unwrap(), "payload");
         assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+    }
+
+    #[test]
+    fn move_relocates_readonly_file() {
+        let workspace = tempfile::tempdir().unwrap();
+        let source = workspace.path().join("readonly.jpg");
+        let target = workspace.path().join("target.jpg");
+        write(&source, "payload");
+        let mut permissions = fs::metadata(&source).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&source, permissions).unwrap();
+
+        move_file_no_replace(&source, &target, &CancelToken::new()).unwrap();
+
+        assert!(!source.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "payload");
     }
 
     #[test]

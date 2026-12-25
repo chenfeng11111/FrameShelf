@@ -126,7 +126,9 @@ pub fn scan_folder(
                 continue;
             };
 
-            items.push(build_media_item(&path, kind)?);
+            if let Ok(item) = build_media_item(&path, kind) {
+                items.push(item);
+            }
         }
 
         for directory in directories {

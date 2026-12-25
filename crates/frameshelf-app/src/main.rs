@@ -630,6 +630,21 @@ fn main() {
         .iter()
         .any(|arg| arg.eq_ignore_ascii_case("--update-auto"))
     {
+        // 自动更新模式在独立进程中下载/暂存；与主 UI 同时运行会竞争安装目录与暂存目录，
+        // 因此必须占用同一单实例互斥体。
+        let _update_instance = match frameshelf_platform_win::single_instance::acquire(
+            "Local\\FrameShelf.SingleInstance",
+        ) {
+            Ok(Some(guard)) => guard,
+            Ok(None) => {
+                eprintln!("FrameShelf: 已有实例正在运行，无法同时执行自动更新");
+                std::process::exit(1);
+            }
+            Err(error) => {
+                eprintln!("FrameShelf: 无法获取更新互斥体：{error}");
+                std::process::exit(1);
+            }
+        };
         let restart_args = frameshelf_update::filter_restart_args(&args);
         if let Err(error) = run_auto_update(update_manifest_override.clone(), &restart_args) {
             eprintln!("[update] {error}");

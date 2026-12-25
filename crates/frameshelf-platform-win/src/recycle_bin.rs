@@ -42,7 +42,7 @@ use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use frameshelf_core::cancel::CancelToken;
 use frameshelf_core::traits::{DeleteOutcome, RecycleBin};
@@ -73,6 +73,8 @@ const OPERATION_FLAGS: windows::Win32::UI::Shell::FILEOPERATION_FLAGS =
 
 /// 等待工作线程时轮询取消令牌的间隔。
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// 取消后额外等待工作线程返回真实结果的最长时间；Shell 卡死时避免无限阻塞。
+const CANCEL_GRACE_PERIOD: Duration = Duration::from_secs(30);
 
 /// 基于 `IFileOperation` 的回收站实现。
 ///
@@ -104,12 +106,21 @@ impl RecycleBin for WindowsRecycleBin {
             })
             .map_err(|error| Error::Other(format!("无法启动回收站工作线程：{error}")))?;
 
-        // 一直等待工作线程的真实结果：取消后后台线程可能仍在删除，
-        // 提前返回会让调用方把“已删除”误记为“已取消”。
+        // 等待工作线程的真实结果；取消后给 Shell 有限收尾时间，卡死时不再无限阻塞调用方。
+        // 未完成的删除由 core 保留恢复日志，在下次打开资源库时按磁盘状态补齐。
+        let mut cancel_deadline: Option<Instant> = None;
         let result = loop {
             match receiver.recv_timeout(CANCEL_POLL_INTERVAL) {
                 Ok(result) => break result,
-                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Timeout) => {
+                    if cancel.is_cancelled() {
+                        let deadline = *cancel_deadline
+                            .get_or_insert_with(|| Instant::now() + CANCEL_GRACE_PERIOD);
+                        if Instant::now() >= deadline {
+                            return Err(Error::Cancelled);
+                        }
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     let _ = worker.join();
                     return Err(Error::Other(
@@ -209,14 +220,15 @@ fn recycle_on_sta(path: &Path, cancel: &CancelToken) -> Result<DeleteOutcome> {
         let item_error = post_delete_hr
             .filter(|hr| hr.is_err())
             .or(finish_hr.filter(|hr| hr.is_err()));
-        let deleted = !path.exists();
+        let deleted = matches!(
+            std::fs::symlink_metadata(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
 
-        // 文件已不在原位置且 Shell 没有报告逐项错误 → 已成功删除。通过回收站项目数
+        // 文件已不在原位置且 Shell 没有报告任何错误/中止 → 已成功删除。通过回收站项目数
         // 是否增加区分“送入回收站”与“用户确认后永久删除”，不再静默混为一谈。
-        if deleted && item_error.is_none() {
-            let after_items = query_recycle_bin_info(path)
-                .map(|info| info.i64NumItems)
-                .unwrap_or(before_items);
+        if deleted && item_error.is_none() && perform_error.is_none() && !aborted {
+            let after_items = query_recycle_bin_info(path)?.i64NumItems;
             return Ok(if after_items > before_items {
                 DeleteOutcome::Recycled
             } else {
