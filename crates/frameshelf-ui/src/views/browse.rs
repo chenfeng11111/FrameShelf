@@ -1144,15 +1144,15 @@ fn build_detail_row(
             .justify_end();
         for tag in &item.tags {
             tags_row = tags_row.child(
-                el().px(6.0)
-                    .h(18.0)
+                el().h(22.0)
+                    .px(8.0)
                     .center()
-                    .radius(4.0)
-                    .fill(t.card.alpha(0.9))
+                    .radius(radius::SM)
+                    .fill(accent.alpha(0.12))
                     .border(1.0, t.card_border)
                     .child(
                         text(tag.name.clone())
-                            .font(crate::theme::MICRO)
+                            .font(crate::theme::CAPTION_MEDIUM)
                             .color(t.text),
                     ),
             );
