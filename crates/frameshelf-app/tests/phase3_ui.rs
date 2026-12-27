@@ -345,6 +345,57 @@ fn duration_sort_indexes_the_selected_folder_and_reorders_after_measuring() {
 }
 
 #[test]
+fn duration_sort_shows_video_duration_beside_file_size() {
+    let mut fx = Fixture::new("时长显示");
+    let clip_id = fx.add_file("clip.mp4", MediaKind::Video, b"video");
+    let unmeasured_id = fx.add_file("unmeasured.mp4", MediaKind::Video, b"video2");
+    let image_id = fx.add_file("image.jpg", MediaKind::Image, b"image");
+    fx.store
+        .save_metadata(
+            clip_id,
+            &MediaMetadata {
+                duration_ms: Some(5_000),
+                ..MediaMetadata::default()
+            },
+        )
+        .unwrap();
+
+    let mut rt = runtime_with(fx.state());
+    frame(&mut rt);
+
+    let clip_before = elem_text(&rt, &format!("card-meta-{clip_id}")).unwrap_or_default();
+    assert!(
+        clip_before.contains("5 B") && !clip_before.contains("00:05"),
+        "duration must stay hidden unless sorting by duration: {clip_before:?}"
+    );
+
+    rt.update(|s, _| {
+        s.set_sort(frameshelf_core::models::MediaSortField::Duration, false);
+    });
+    wait_until(&mut rt, "duration sort reload", |s| {
+        s.browse.sort_field == frameshelf_core::models::MediaSortField::Duration
+            && !s.browse.is_loading
+    });
+    frame(&mut rt);
+
+    let clip_meta = elem_text(&rt, &format!("card-meta-{clip_id}")).unwrap_or_default();
+    assert!(
+        clip_meta.contains("5 B") && clip_meta.contains("00:05"),
+        "duration-sorted video card should show size and duration: {clip_meta:?}"
+    );
+    let unmeasured_meta = elem_text(&rt, &format!("card-meta-{unmeasured_id}")).unwrap_or_default();
+    assert!(
+        unmeasured_meta.contains("6 B") && !unmeasured_meta.contains("00:0"),
+        "video without duration metadata should only show size: {unmeasured_meta:?}"
+    );
+    let image_meta = elem_text(&rt, &format!("card-meta-{image_id}")).unwrap_or_default();
+    assert!(
+        !image_meta.contains("00:0"),
+        "images should not show video duration: {image_meta:?}"
+    );
+}
+
+#[test]
 fn open_library_browse_folder_filter_search_sort_zoom_selection_and_thumbs() {
     let mut fx = Fixture::new("测试资源库");
     let a_id = fx.add_file("旅行/a.jpg", MediaKind::Image, b"aaa");

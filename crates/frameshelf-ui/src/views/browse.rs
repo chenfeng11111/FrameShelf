@@ -915,6 +915,21 @@ fn build_card(
     } else {
         String::new()
     };
+    let size_text = frameshelf_core::rules::format::format_size(item.record.size_bytes);
+    let duration_text = if s.browse.sort_field == MediaSortField::Duration
+        && item.record.kind == frameshelf_core::models::MediaKind::Video
+    {
+        item.metadata
+            .as_ref()
+            .and_then(|metadata| metadata.duration_ms)
+            .map(frameshelf_core::rules::format::format_duration_millis)
+    } else {
+        None
+    };
+    let size_meta_text = match duration_text {
+        Some(duration) => format!("{size_text} · {duration}"),
+        None => size_text,
+    };
 
     col()
         .key(format!("card-{id}"))
@@ -958,12 +973,11 @@ fn build_card(
                         .w_full()
                         .items_center()
                         .child(
-                            text(frameshelf_core::rules::format::format_size(
-                                item.record.size_bytes,
-                            ))
-                            .font(crate::theme::MICRO)
-                            .color(crate::theme::muted(dark))
-                            .grow(1.0),
+                            text(size_meta_text)
+                                .key(format!("card-meta-{id}"))
+                                .font(crate::theme::MICRO)
+                                .color(crate::theme::muted(dark))
+                                .grow(1.0),
                         )
                         .child(
                             text(stars)
