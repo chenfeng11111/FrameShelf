@@ -359,6 +359,59 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
 }
 
 #[test]
+fn scrolling_loads_thumbnails_for_newly_visible_cards() {
+    let mut fx = Fixture::new("滚动加载可见封面");
+    for index in 0..200 {
+        fx.add_file(&format!("img{index:03}.jpg"), MediaKind::Image, b"x");
+    }
+    let mut rt = runtime_with(fx.state());
+    rt.frame(DT);
+
+    let top_visible = rt.state.browse.visible_rows.clone();
+    assert!(!top_visible.is_empty(), "initial visible range must exist");
+    // 只为真正可见的卡片请求封面，而不是按列数把范围放大到整页之后。
+    wait_until(&mut rt, "top thumbnails", |s| {
+        let range = s.browse.visible_rows.clone();
+        let end = range.end.min(s.browse.items.len());
+        range.start < end
+            && s.browse.items[range.start..end]
+                .iter()
+                .all(|item| s.thumbs.get(item.record.id).is_some())
+    });
+    assert!(
+        rt.state.thumbs.len() <= top_visible.len(),
+        "only visible cards should be requested, loaded={} visible={}",
+        rt.state.thumbs.len(),
+        top_visible.len()
+    );
+
+    let (x, y) = rt.find("browse-grid-scroll").expect("grid viewport");
+    rt.wheel_event(
+        rune::WheelEvent::new(0.0, -120.0)
+            .at(x, y)
+            .phase(rune::GesturePhase::Moved)
+            .notch(true)
+            .ticks(Some(-100.0)),
+    );
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(
+        rt.state.scroll_probe.y.get() > 0.0,
+        "grid should have scrolled down"
+    );
+
+    wait_until(&mut rt, "scrolled thumbnails", |s| {
+        let range = s.browse.visible_rows.clone();
+        let end = range.end.min(s.browse.items.len());
+        range.start > 0
+            && range.start < end
+            && s.browse.items[range.start..end]
+                .iter()
+                .all(|item| s.thumbs.get(item.record.id).is_some())
+    });
+}
+
+#[test]
 fn reordering_grid_keeps_scroll_offset() {
     let mut fx = Fixture::new("排序保持滚动");
     for index in 0..60 {

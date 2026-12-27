@@ -18,9 +18,9 @@ pub(crate) enum ThumbSink {
 }
 
 impl AppState {
-    /// Called from the virtual grid whenever the visible row range changes.
-    /// Requests thumbnails only for cards inside that range and drops pending
-    /// browse requests that scrolled away.
+    /// Called from the virtual grid whenever the visible range changes. The
+    /// range contains visible item indices; requests thumbnails only for cards
+    /// inside that range and drops pending browse requests that scrolled away.
     pub fn on_visible_rows(&mut self, rows: Range<usize>) {
         self.browse.visible_rows = rows;
         let visible: Vec<MediaRecord> = self.visible_browse_records();
@@ -39,11 +39,12 @@ impl AppState {
     }
 
     fn visible_browse_records(&self) -> Vec<MediaRecord> {
-        let rows = self.browse.visible_rows.clone();
-        let cols = self.grid_columns();
-        let start = rows.start.saturating_mul(cols);
-        let end = rows.end.saturating_mul(cols).min(self.browse.items.len());
-        let start = start.min(self.browse.items.len());
+        // The virtual grid reports the index range of visible items (it expands
+        // visible grid rows to item indices internally), not grid rows.
+        let range = self.browse.visible_rows.clone();
+        let len = self.browse.items.len();
+        let end = range.end.min(len);
+        let start = range.start.min(end);
         self.browse.items[start..end]
             .iter()
             .filter(|item| !item.is_missing)

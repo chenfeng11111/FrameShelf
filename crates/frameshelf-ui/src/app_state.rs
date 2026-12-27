@@ -312,6 +312,7 @@ pub struct BrowseState {
     pub drop_over: bool,
     pub drop_rejected: bool,
     pub drop_hide_due: Option<f64>,
+    /// 虚拟网格报告的可见项索引范围（已由网格行范围展开到项索引）。
     pub visible_rows: std::ops::Range<usize>,
     pub pending_scroll: Option<ScrollTarget>,
     /// 切换文件夹后，下一帧把浏览网格滚回顶部。
