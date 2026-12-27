@@ -10,10 +10,11 @@
 //! - **载荷之外的内容一律保留。** 新目录先在安装目录旁完整准备
 //!   （`FrameShelf.new-<时间戳>`：载荷副本 + 安装目录中载荷之外内容的副本），因此卸载程序、
 //!   `sources/`、用户自建文件都不会被删除。
-//! - **先准备、后切换。** 全部复制与校验完成后才做“安装目录 → `.old-<时间戳>`、
-//!   新目录 → 安装目录”两次改名；每次改名与回滚都检查结果，失败时保留旧版本目录。
-//! - **备份不会被立即删除。** 更新成功后 `.old-*` 保留到过期，便于新版有问题时手动回退；
-//!   启动清理只在过期后删除它。
+//! - **先准备、后切换。** 全部复制与校验完成后才做“安装目录 → 临时 `.old-<时间戳>`、
+//!   新目录 → 安装目录”两次改名，再把旧版本目录移入安装目录内保存；每次改名与回滚都检查
+//!   结果，失败时保留旧版本目录。
+//! - **备份不会被立即删除。** 更新成功后安装目录内的 `.old-*` 保留到过期，便于新版有问题
+//!   时手动回退；启动清理只在过期后删除它。
 //! - **中断可恢复。** 启动时若发现安装目录缺失而存在 `.old-*`，自动把旧版本改回原位。
 
 use std::collections::BTreeMap;
@@ -44,7 +45,7 @@ const WAIT_TIMEOUT: u32 = 258;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
 /// 更新成功后旧版本目录（`.old-*`）保留的时长，到期后才会被启动清理删除。
-const BACKUP_RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const BACKUP_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// 新版本启动后观察其是否立即退出的时长。
 const HEALTH_CHECK_WINDOW: Duration = Duration::from_secs(30);
@@ -339,7 +340,7 @@ pub fn generate_token() -> Result<String, String> {
 }
 
 /// 在 RunOnce 中登记恢复命令：若助手在两次改名之间崩溃/断电导致安装目录缺失，
-/// 下次登录时助手会把 `.old-*` 改回原位并启动旧版本。
+/// 下次登录时助手会把临时 `.old-*` 改回原位并启动旧版本。
 fn register_recovery_runonce(target: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let helper =
@@ -399,7 +400,7 @@ pub fn parse_recovery_args(args: &[String]) -> Option<PathBuf> {
     args.get(index + 1).map(PathBuf::from)
 }
 
-/// 下次登录时执行的恢复入口：把 `.old-*` 改回原位并启动旧版本。
+/// 下次登录时执行的恢复入口：把切换中断留下的同级 `.old-*` 改回原位并启动旧版本。
 pub fn run_recovery_install(install_dir: &Path) {
     let recovered = recover_interrupted_install(install_dir);
     let exe = install_dir.join(APP_EXE_NAME);
@@ -796,11 +797,36 @@ fn unique_timestamp() -> u128 {
 
 /// 安装目录旁的同级目录：`<名称>.<suffix>-<时间戳>`。
 fn sibling_with_suffix(target: &Path, suffix: &str) -> Result<PathBuf, String> {
+    Ok(target.with_file_name(named_with_suffix(target, suffix)?))
+}
+
+/// `<名称>.<suffix>-<时间戳>`，用于安装目录内的备份目录与同级临时目录。
+fn named_with_suffix(target: &Path, suffix: &str) -> Result<String, String> {
     let name = target
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "安装目录名称无效".to_string())?;
-    Ok(target.with_file_name(format!("{name}.{suffix}-{}", unique_timestamp())))
+    Ok(format!("{name}.{suffix}-{}", unique_timestamp()))
+}
+
+/// 安装目录内旧版本备份的名称前缀：`<名称>.old-`。
+fn backup_prefix(target: &Path) -> Result<String, String> {
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "安装目录名称无效".to_string())?;
+    Ok(format!("{name}.old-"))
+}
+
+/// 是否是由更新助手创建、可识别为旧版本备份的目录。
+fn is_owned_backup(path: &Path, prefix: &str) -> bool {
+    path.is_dir()
+        && !is_reparse_point(path)
+        && has_owned_marker(path, BACKUP_MARKER_NAME)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(prefix))
 }
 
 fn rename_with_retry(from: &Path, to: &Path, attempts: u32) -> Result<(), String> {
@@ -888,6 +914,21 @@ fn preserve_extra_entries(old_dir: &Path, new_dir: &Path) -> Result<bool, String
             preserve_backup = true;
             append_log(&format!(
                 "保留内容时跳过目录联接/符号链接（旧版本备份将保留，不自动清理）：{}",
+                old_path.display()
+            ));
+            continue;
+        }
+
+        if file_type.is_dir()
+            && has_owned_marker(&old_path, BACKUP_MARKER_NAME)
+            && old_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.contains(".old-"))
+        {
+            // 安装目录内已有的旧版本备份不复制进新版本，避免备份嵌套或被重复携带。
+            append_log(&format!(
+                "跳过旧版本备份目录（保留在原安装目录备份中）：{}",
                 old_path.display()
             ));
             continue;
@@ -1007,10 +1048,12 @@ fn prepare_replacement_signed(
     })
 }
 
-/// 切换安装目录：`target` → `.old-<时间戳>`，然后 `staging` → `target`。
+/// 切换安装目录：`target` → 同级临时 `.old-<时间戳>`，然后 `staging` → `target`，
+/// 最后把旧版本目录移入 `target` 内保存（`target/<名称>.old-<时间戳>`）。
 ///
 /// 返回备份目录路径。第二次改名失败时会改回旧目录并检查结果；回滚也失败时旧版本
-/// 保留在备份路径，错误信息中包含该路径。
+/// 保留在临时备份路径，错误信息中包含该路径。旧安装目录内已有的备份会先移入新安装
+/// 目录，避免嵌套进新的旧版本备份。
 pub fn switch_directories(staging: &Path, target: &Path) -> Result<PathBuf, String> {
     switch_directories_with_preserve(staging, target, false)
 }
@@ -1020,30 +1063,79 @@ fn switch_directories_with_preserve(
     target: &Path,
     preserve_backup: bool,
 ) -> Result<PathBuf, String> {
-    let backup = sibling_with_suffix(target, "old")?;
-    rename_with_retry(target, &backup, 8)?;
-    if let Err(error) = rename_with_retry(staging, target, 8) {
-        return Err(match rename_with_retry(&backup, target, 8) {
-            Ok(()) => format!("替换安装目录失败，已回滚：{error}"),
-            Err(rollback_error) => format!(
-                "替换安装目录失败：{error}；回滚也失败：{rollback_error}。旧版本保留在 {}",
-                backup.display()
-            ),
-        });
-    }
+    let backup_name = named_with_suffix(target, "old")?;
+    let temp_backup = target.with_file_name(&backup_name);
+    rename_with_retry(target, &temp_backup, 8)?;
     let marker = if preserve_backup {
         format!("created={}\npreserve=1\n", unique_timestamp())
     } else {
         format!("created={}\n", unique_timestamp())
     };
-    if let Err(error) = fs::write(backup.join(BACKUP_MARKER_NAME), marker) {
+    if let Err(error) = fs::write(temp_backup.join(BACKUP_MARKER_NAME), &marker) {
         append_log(&format!(
             "failed to write backup marker in {}: {error}",
-            backup.display()
+            temp_backup.display()
         ));
     }
+    if let Err(error) = rename_with_retry(staging, target, 8) {
+        let _ = fs::remove_file(temp_backup.join(BACKUP_MARKER_NAME));
+        return Err(match rename_with_retry(&temp_backup, target, 8) {
+            Ok(()) => format!("替换安装目录失败，已回滚：{error}"),
+            Err(rollback_error) => format!(
+                "替换安装目录失败：{error}；回滚也失败：{rollback_error}。旧版本保留在 {}",
+                temp_backup.display()
+            ),
+        });
+    }
+
+    // 把旧安装目录里已经存在的旧版本备份移到新安装目录的顶层，随后再把本次旧版本目录
+    // 整体移入安装目录；拿不到旧备份时给本次备份标记 preserve=1，避免连带删除旧备份。
+    let prefix = backup_prefix(target)?;
+    let mut has_nested_backups = false;
+    if let Ok(entries) = fs::read_dir(&temp_backup) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !is_owned_backup(&path, &prefix) {
+                continue;
+            }
+            let dest = target.join(entry.file_name());
+            if dest.exists() {
+                has_nested_backups = true;
+                append_log(&format!(
+                    "旧版本备份目标已存在，保留嵌套备份：{}",
+                    dest.display()
+                ));
+                continue;
+            }
+            if let Err(error) = rename_with_retry(&path, &dest, 8) {
+                has_nested_backups = true;
+                append_log(&format!("移出旧版本备份失败：{error}"));
+            }
+        }
+    }
+    if preserve_backup || has_nested_backups {
+        let marker = format!("created={}\npreserve=1\n", unique_timestamp());
+        if let Err(error) = fs::write(temp_backup.join(BACKUP_MARKER_NAME), marker) {
+            append_log(&format!(
+                "failed to update backup marker in {}: {error}",
+                temp_backup.display()
+            ));
+        }
+    }
     remove_update_marker(target);
-    Ok(backup)
+
+    let final_backup = target.join(&backup_name);
+    match rename_with_retry(&temp_backup, &final_backup, 8) {
+        Ok(()) => Ok(final_backup),
+        Err(error) => {
+            // 新版本已就位；保留同级临时备份作为回退，不因归档位置失败而破坏本次更新。
+            append_log(&format!(
+                "failed to move backup into install directory: {error}；旧版本备份保留在 {}",
+                temp_backup.display()
+            ));
+            Ok(temp_backup)
+        }
+    }
 }
 
 /// Prepare and switch in one step, keeping the previous target as a backup directory.
@@ -1098,6 +1190,30 @@ fn restart_old_version(target: &Path, restart_args: &[String]) -> Result<(), Str
     spawn_detached(&old_exe, restart_args, Some(target)).map(|_| ())
 }
 
+fn relocate_backups_into(
+    target: &Path,
+    entries: &[(PathBuf, String)],
+    skip: Option<&str>,
+    notes: &mut Vec<String>,
+) {
+    for (path, name) in entries {
+        if skip == Some(name.as_str()) || !path.exists() {
+            continue;
+        }
+        let dest = target.join(name);
+        if dest.exists() {
+            notes.push(format!("旧版本备份目标已存在，保留在 {}", path.display()));
+            continue;
+        }
+        if let Err(error) = rename_with_retry(path, &dest, 8) {
+            notes.push(format!(
+                "无法把旧版本备份移回安装目录（保留在 {}）：{error}",
+                path.display()
+            ));
+        }
+    }
+}
+
 /// 新版本无法启动时把旧版本改回原位；每一步都检查结果，失败时保留所有目录。
 fn rollback_to_backup(
     backup: &Path,
@@ -1114,6 +1230,63 @@ fn rollback_to_backup(
         }
     };
 
+    // 备份现在位于安装目录内，回滚前先把安装目录内的所有备份移到同级临时位置，
+    // 这样既能把旧版本改回原位，也不会在清理失败的新版本时连带删除历史备份。
+    let mut moved_backups: Vec<(PathBuf, String)> = Vec::new();
+    let mut evacuation_failed = false;
+    if let Ok(prefix) = backup_prefix(target)
+        && let Ok(entries) = fs::read_dir(target)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !is_owned_backup(&path, &prefix) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let dest = target.with_file_name(&name);
+            if dest.exists() {
+                evacuation_failed = true;
+                notes.push(format!(
+                    "无法移出旧版本备份（目标已存在）：{}",
+                    path.display()
+                ));
+                continue;
+            }
+            match rename_with_retry(&path, &dest, 8) {
+                Ok(()) => moved_backups.push((dest, name)),
+                Err(error) => {
+                    evacuation_failed = true;
+                    notes.push(format!("无法移出旧版本备份：{error}"));
+                }
+            }
+        }
+    }
+
+    let restore_backup = if backup.starts_with(target) && backup != target {
+        let name = backup
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        let restored = name.as_deref().and_then(|name| {
+            moved_backups
+                .iter()
+                .find(|(_, moved_name)| moved_name == name)
+                .map(|(path, _)| path.clone())
+        });
+        match restored {
+            Some(path) => path,
+            None => {
+                notes.push(format!("回滚失败：无法移出旧版本备份 {}", backup.display()));
+                relocate_backups_into(target, &moved_backups, None, &mut notes);
+                return notes.join("；");
+            }
+        }
+    } else {
+        backup.to_path_buf()
+    };
+    let restore_name = restore_backup
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+
     match rename_with_retry(target, &failed, 8) {
         Ok(()) => {
             if let Err(error) = write_update_marker(&failed, "failed") {
@@ -1122,34 +1295,47 @@ fn rollback_to_backup(
                     failed.display()
                 ));
             }
-            match rename_with_retry(backup, target, 8) {
+            match rename_with_retry(&restore_backup, target, 8) {
                 Ok(()) => {
                     notes.push("已恢复旧版本".to_string());
+                    relocate_backups_into(
+                        target,
+                        &moved_backups,
+                        restore_name.as_deref(),
+                        &mut notes,
+                    );
                     if let Err(error) = restart_old_version(target, restart_args) {
                         notes.push(error);
                     }
-                    // 失败的新版本目录只是副本（旧目录里保有全部原件），可以安全删除。
-                    if let Err(error) = fs::remove_dir_all(&failed) {
+                    // 失败的新版本目录只是副本；只有确认没有遗留历史备份时才删除。
+                    if evacuation_failed {
+                        notes.push(format!(
+                            "失败的新版本目录保留在 {}（其中可能包含未能移出的旧版本备份）",
+                            failed.display()
+                        ));
+                    } else if let Err(error) = fs::remove_dir_all(&failed) {
                         notes.push(format!("无法清理 {}：{error}", failed.display()));
                     }
                 }
                 Err(error) => {
                     notes.push(format!("回滚失败：{error}"));
-                    if rename_with_retry(&failed, target, 8).is_err() {
+                    if rename_with_retry(&failed, target, 8).is_ok() {
+                        relocate_backups_into(target, &moved_backups, None, &mut notes);
+                        notes.push(format!("旧版本保留在 {}", restore_backup.display()));
+                    } else {
                         notes.push(format!(
                             "安装目录现在缺失；旧版本保留在 {}，新版本保留在 {}",
-                            backup.display(),
+                            restore_backup.display(),
                             failed.display()
                         ));
-                    } else {
-                        notes.push(format!("旧版本保留在 {}", backup.display()));
                     }
                 }
             }
         }
         Err(error) => {
             notes.push(format!("无法移开失败的新版本目录：{error}"));
-            notes.push(format!("旧版本保留在 {}", backup.display()));
+            relocate_backups_into(target, &moved_backups, None, &mut notes);
+            notes.push(format!("旧版本保留在 {}", restore_backup.display()));
         }
     }
 
@@ -1187,7 +1373,7 @@ fn cleanup_stage(control_dir: &Path, source: &Path) {
     }
 }
 
-/// 安装目录缺失而存在 `.old-*` 时（上次助手在两次改名之间中断），把旧版本改回原位。
+/// 安装目录缺失而存在同级 `.old-*` 时（上次助手在两次改名之间中断），把旧版本改回原位。
 pub fn recover_interrupted_install(install_dir: &Path) -> bool {
     if install_dir.is_dir() {
         return false;
@@ -1257,6 +1443,10 @@ fn remove_stale_dir(path: &Path) {
 /// 备份是否已超过保留期；只有带更新标记的备份才可能被自动清理，
 /// 标记了 `preserve=1`（含链接/同名冲突）的备份永不自动清理。
 fn backup_expired(backup: &Path) -> bool {
+    backup_expired_at(backup, SystemTime::now())
+}
+
+fn backup_expired_at(backup: &Path, now: SystemTime) -> bool {
     if !has_owned_marker(backup, BACKUP_MARKER_NAME) {
         return false;
     }
@@ -1270,7 +1460,7 @@ fn backup_expired(backup: &Path) -> bool {
         .and_then(|metadata| metadata.created())
         .or_else(|_| fs::metadata(backup).and_then(|metadata| metadata.created()));
     match created {
-        Ok(time) => SystemTime::now()
+        Ok(time) => now
             .duration_since(time)
             .is_ok_and(|age| age > BACKUP_RETENTION),
         Err(_) => false,
@@ -1281,7 +1471,8 @@ fn backup_expired(backup: &Path) -> bool {
 ///
 /// - 安装目录缺失时先尝试从带标记的 `.old-*` 恢复；恢复不了就什么都不删；
 /// - 只删除带更新标记的 `.new-*` / `.failed-*`（都只是副本）；
-/// - `.old-*` 只在带备份标记、超过保留期、且当前安装目录完好时才删除；
+/// - 安装目录内（以及兼容旧布局时安装目录同级）的 `.old-*` 只在带备份标记、
+///   超过保留期、且当前安装目录完好时才删除；
 /// - 更新助手仍在运行时不动受控更新目录。
 pub fn cleanup_stale_artifacts(install_dir: &Path) {
     let root = updates_root();
@@ -1308,6 +1499,16 @@ pub fn cleanup_stale_artifacts(install_dir: &Path) {
     // 只有安装目录完整且其中文件仍与清单哈希一致时才认为健康，避免 exe 存在但已损坏时删掉备份。
     let install_healthy = crate::package::verify_staged_directory(install_dir).is_ok();
 
+    // 旧版本备份现在保存在安装目录内。
+    if install_healthy && let Ok(entries) = fs::read_dir(install_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if is_owned_backup(&path, &old_prefix) && backup_expired(&path) {
+                remove_stale_dir(&path);
+            }
+        }
+    }
+
     if let Ok(entries) = fs::read_dir(parent) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -1329,6 +1530,7 @@ pub fn cleanup_stale_artifacts(install_dir: &Path) {
                 && install_healthy
                 && backup_expired(&path)
             {
+                // 兼容旧布局（备份位于安装目录同级）或归档移入安装目录失败时的残留。
                 remove_stale_dir(&path);
             }
         }
@@ -1789,11 +1991,96 @@ mod tests {
             fs::read(target.join("licenses").join("NEW.txt")).unwrap(),
             b"new-license"
         );
-        // 旧版本目录原样保留。
+        // 旧版本目录原样保留在安装目录内。
         assert_eq!(fs::read(backup.join("frameshelf.exe")).unwrap(), b"old");
         assert!(backup.is_dir());
+        assert_eq!(backup.parent(), Some(target.as_path()));
+        let siblings: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            !siblings.iter().any(|name| name.contains(".old-")),
+            "{siblings:?}"
+        );
         assert!(!dir.path().join("FrameShelf.new-0").exists());
         fs::remove_dir_all(&backup).unwrap();
+    }
+
+    #[test]
+    fn consecutive_updates_keep_previous_backups_flat_inside_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("FrameShelf");
+        let source1 = dir.path().join("stage1").join("FrameShelf");
+        let source2 = dir.path().join("stage2").join("FrameShelf");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("frameshelf.exe"), b"old").unwrap();
+        write_staged_payload(&source1);
+        fs::write(source1.join("frameshelf.exe"), b"second").unwrap();
+        let manifest = build_files_manifest(&source1).unwrap();
+        fs::write(source1.join("files.sha256"), manifest).unwrap();
+        fs::create_dir_all(&source2).unwrap();
+        fs::write(source2.join("frameshelf.exe"), b"third").unwrap();
+        let manifest = build_files_manifest(&source2).unwrap();
+        fs::write(source2.join("files.sha256"), manifest).unwrap();
+
+        let first_backup = swap_directory(&source1, &target).unwrap();
+        assert_eq!(first_backup.parent(), Some(target.as_path()));
+        assert_eq!(fs::read(target.join("frameshelf.exe")).unwrap(), b"second");
+
+        let second_backup = swap_directory(&source2, &target).unwrap();
+        assert_eq!(second_backup.parent(), Some(target.as_path()));
+        assert_ne!(first_backup, second_backup);
+        assert_eq!(fs::read(target.join("frameshelf.exe")).unwrap(), b"third");
+        assert_eq!(
+            fs::read(second_backup.join("frameshelf.exe")).unwrap(),
+            b"second"
+        );
+        // 上一次备份仍是安装目录内的顶层目录，不能被嵌套或复制进新备份。
+        assert_eq!(
+            fs::read(first_backup.join("frameshelf.exe")).unwrap(),
+            b"old"
+        );
+        assert!(
+            !second_backup
+                .join(first_backup.file_name().unwrap())
+                .exists()
+        );
+    }
+
+    #[test]
+    fn rollback_restores_backup_and_keeps_other_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("FrameShelf");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("frameshelf.exe"), b"broken").unwrap();
+        let older = target.join("FrameShelf.old-older");
+        fs::create_dir_all(&older).unwrap();
+        fs::write(older.join("frameshelf.exe"), b"older").unwrap();
+        fs::write(older.join(BACKUP_MARKER_NAME), "created=1\n").unwrap();
+        let backup = target.join("FrameShelf.old-current");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("frameshelf.exe"), b"old").unwrap();
+        fs::write(backup.join(BACKUP_MARKER_NAME), "created=1\n").unwrap();
+
+        let message = rollback_to_backup(&backup, &target, "启动失败", &[]);
+
+        assert!(message.contains("已恢复旧版本"), "{message}");
+        assert_eq!(fs::read(target.join("frameshelf.exe")).unwrap(), b"old");
+        assert_eq!(fs::read(older.join("frameshelf.exe")).unwrap(), b"older");
+        assert!(!backup.exists());
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            !leftovers
+                .iter()
+                .any(|name| name.contains(".failed-") || name.contains(".old-")),
+            "{leftovers:?}"
+        );
     }
 
     #[test]
@@ -1861,13 +2148,62 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_keeps_recent_backup_and_removes_expired_backup_inside_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("FrameShelf");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("frameshelf.exe"), b"new").unwrap();
+        let manifest = build_files_manifest(&target).unwrap();
+        fs::write(target.join("files.sha256"), manifest).unwrap();
+
+        let backup = target.join("FrameShelf.old-1");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("frameshelf.exe"), b"old").unwrap();
+        fs::write(backup.join(BACKUP_MARKER_NAME), "created=1\n").unwrap();
+        // 1 天后仍未过期，超过 1 天才过期。
+        assert!(!backup_expired_at(
+            &backup,
+            SystemTime::now() + Duration::from_secs(23 * 60 * 60)
+        ));
+        assert!(backup_expired_at(
+            &backup,
+            SystemTime::now() + Duration::from_secs(24 * 60 * 60 + 60)
+        ));
+
+        cleanup_stale_artifacts(&target);
+        assert!(backup.is_dir(), "未过期的备份必须保留");
+    }
+
+    #[test]
+    fn cleanup_removes_expired_preserved_backup_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("FrameShelf");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("frameshelf.exe"), b"new").unwrap();
+        let manifest = build_files_manifest(&target).unwrap();
+        fs::write(target.join("files.sha256"), manifest).unwrap();
+
+        let preserved = target.join("FrameShelf.old-preserve");
+        fs::create_dir_all(&preserved).unwrap();
+        fs::write(preserved.join("frameshelf.exe"), b"old").unwrap();
+        fs::write(
+            preserved.join(BACKUP_MARKER_NAME),
+            "created=1\npreserve=1\n",
+        )
+        .unwrap();
+
+        cleanup_stale_artifacts(&target);
+        assert!(preserved.is_dir(), "preserve=1 的备份永不自动清理");
+    }
+
+    #[test]
     fn cleanup_keeps_recent_backup_and_removes_failed_and_new_leftovers() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("FrameShelf");
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("frameshelf.exe"), b"new").unwrap();
 
-        let backup = dir.path().join("FrameShelf.old-1");
+        let backup = target.join("FrameShelf.old-1");
         fs::create_dir_all(&backup).unwrap();
         fs::write(backup.join("frameshelf.exe"), b"old").unwrap();
         fs::write(backup.join(BACKUP_MARKER_NAME), "created=1\n").unwrap();

@@ -10,7 +10,7 @@
         (both legacy full-package download and incremental file-list updates);
       - helper handoff: old process exits, install directory is switched, new app
         is restarted, payload-external files are preserved and the previous
-        installation is retained as FrameShelf.old-*;
+        installation is retained inside the install directory as FrameShelf.old-*;
       - a manifest with a bad asset hash fails without modifying the install.
 
     Requires UPDATE_SIGNING_KEY (matching the embedded UPDATE_PUBLIC_KEY_HEX) to
@@ -169,10 +169,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $oldApp 'old-marker.txt'))) {
     throw 'Payload-external file old-marker.txt was not preserved.'
 }
 
-# The previous installation is retained as FrameShelf.old-* (not deleted right
-# after the update) and must still contain the original files.
-$backups = @(Get-ChildItem -LiteralPath (Split-Path -Parent $oldApp) -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
-if ($backups.Count -ne 1) { throw "Expected exactly one retained backup directory FrameShelf.old-*, found $($backups.Count)." }
+# The previous installation is retained inside the install directory as
+# FrameShelf.old-* (not deleted right after the update) and must still contain
+# the original files.
+$backups = @(Get-ChildItem -LiteralPath $oldApp -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
+$siblingBackups = @(Get-ChildItem -LiteralPath (Split-Path -Parent $oldApp) -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
+if ($siblingBackups.Count -ne 0) { throw "Backup must be stored inside the install directory, found $($siblingBackups.Count) sibling backup(s)." }
+if ($backups.Count -ne 1) { throw "Expected exactly one retained backup directory FrameShelf.old-* inside the install directory, found $($backups.Count)." }
 if (-not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'old-marker.txt'))) {
     throw 'Backup directory does not contain the previous installation.'
 }
