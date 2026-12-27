@@ -366,6 +366,11 @@ impl LibraryBackend for SqliteLibraryStore {
         self.read(move |connection| metadata::get_metadata(connection, media_id))
     }
 
+    fn get_metadata_map(&self, media_ids: &[i64]) -> Result<HashMap<i64, MediaMetadata>> {
+        let media_ids = media_ids.to_vec();
+        self.read(move |connection| metadata::get_metadata_map(connection, &media_ids))
+    }
+
     fn save_metadata(&self, media_id: i64, metadata: &MediaMetadata) -> Result<()> {
         let metadata = metadata.clone();
         self.worker

@@ -40,9 +40,9 @@ pub const CARD_TEXT_H: f32 = 52.0;
 pub const CARD_THUMB_RATIO: f32 = 9.0 / 16.0;
 
 /// Height of a details row shown when the grid is zoomed to one item per row.
-pub const DETAIL_ROW_H: f32 = 72.0;
+pub const DETAIL_ROW_H: f32 = 216.0;
 /// Fixed thumbnail width inside a details row.
-pub const DETAIL_THUMB_W: f32 = 96.0;
+pub const DETAIL_THUMB_W: f32 = 288.0;
 /// Fixed thumbnail height inside a details row (16:9 with [`DETAIL_THUMB_W`]).
 pub const DETAIL_THUMB_H: f32 = DETAIL_THUMB_W * CARD_THUMB_RATIO;
 
@@ -332,8 +332,8 @@ pub struct CardMetrics {
 /// (`width * 9 / 16`). Card text area is 52 px and row/column gaps are 12 px.
 ///
 /// At one item per row the grid switches to a horizontal details view: each
-/// row spans the full width with a fixed-height thumbnail on the left and the
-/// file details alongside it, like Windows Explorer's details view.
+/// row spans the full width with a tall thumbnail on the left, file details
+/// alongside it, and kind/tags/rating aligned on the right.
 pub fn card_metrics(available_width: f32, cols: usize) -> CardMetrics {
     let cols = clamp_items_per_row(cols) as f32;
     let available = if available_width.is_finite() {

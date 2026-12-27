@@ -2019,14 +2019,26 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
     );
     let meta = elem_text(&rt, &format!("card-meta-{short_id}")).expect("details row metadata");
     assert!(
-        meta.contains("图片") && meta.contains("1 B") && meta.contains("修改"),
-        "details row metadata should include kind, size and modified time: {meta}"
+        meta.contains("1 B") && !meta.contains("修改") && !meta.contains("图片"),
+        "details row metadata should include size without kind or modified time: {meta}"
     );
-    let extra = elem_text(&rt, &format!("card-extra-{short_id}")).expect("details row folder");
     assert!(
-        extra.contains("文件夹"),
-        "details row should include the folder: {extra}"
+        rt.presented(&format!("card-extra-{short_id}")).is_none(),
+        "details row should no longer show folder information"
     );
+    let kind = rt
+        .presented(&format!("card-kind-{short_id}"))
+        .expect("details row kind badge")
+        .0;
+    assert!(
+        kind[0] > label[0],
+        "kind badge should be placed on the right side: kind={kind:?} label={label:?}"
+    );
+    let kind_text = elem_text(&rt, &format!("card-kind-{short_id}")).expect("kind text");
+    assert_eq!(kind_text, "图片");
+    let _ = rt
+        .presented(&format!("card-rating-{short_id}"))
+        .expect("details row rating");
 
     // Zooming back out one step restores the two-column card grid.
     wheel(&mut rt, -120.0);
@@ -2041,6 +2053,41 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
     assert!(
         (2.0 * two_col_width + frameshelf_ui::layout::GRID_GAP - grid_width).abs() < 0.75,
         "two columns must still span the grid width"
+    );
+}
+
+#[test]
+fn detail_row_shows_video_resolution_and_duration_on_the_left() {
+    let mut fx = Fixture::new("detail-video-meta");
+    let id = fx.add_file("clip.mp4", MediaKind::Video, b"video-data");
+    fx.store
+        .save_metadata(
+            id,
+            &MediaMetadata {
+                width: Some(800),
+                height: Some(450),
+                duration_ms: Some(5_000),
+                ..MediaMetadata::default()
+            },
+        )
+        .unwrap();
+    let mut rt = runtime_with(fx.state());
+    rt.update(|s, _tx| s.set_items_per_row(1));
+    frame(&mut rt);
+    let meta_key = format!("card-meta-{id}");
+    let meta = elem_text(&rt, &meta_key).expect("video detail metadata");
+    assert!(
+        meta.contains("800 × 450") && meta.contains("00:05"),
+        "video metadata should show resolution and duration: {meta}"
+    );
+    let meta_rect = rt.presented(&meta_key).expect("metadata rect").0;
+    let kind_rect = rt
+        .presented(&format!("card-kind-{id}"))
+        .expect("kind badge rect")
+        .0;
+    assert!(
+        meta_rect[0] + meta_rect[2] <= kind_rect[0] + 0.5,
+        "video resolution and duration must stay on the left of the kind badge: meta={meta_rect:?} kind={kind_rect:?}"
     );
 }
 
