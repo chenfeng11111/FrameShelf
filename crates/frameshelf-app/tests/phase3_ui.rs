@@ -1936,7 +1936,8 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
         short[3]
     );
 
-    // Ctrl+wheel down increases columns (max 10); Ctrl+wheel up decreases them (min 2).
+    // Ctrl+wheel down increases columns (max 10); Ctrl+wheel up decreases them (min 1,
+    // where each row becomes a horizontal details row like Windows Explorer).
     let (x, y) = rt.find("browse-grid-scroll").expect("grid viewport");
     let wheel = |rt: &mut Runtime<AppState>, dy: f32| {
         rt.wheel_event(
@@ -1976,6 +1977,59 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
     for _ in 0..12 {
         wheel(&mut rt, 120.0);
     }
+    assert_eq!(rt.state.browse.items_per_row, 1);
+    assert_eq!(rt.state.grid_columns(), 1);
+    let detail_metrics = rt.state.grid_metrics();
+    let grid_width = rt.state.grid_available_width();
+    assert!(
+        (detail_metrics.card_width - grid_width).abs() < 0.75,
+        "one item per row must span the grid width: {} != {grid_width}",
+        detail_metrics.card_width
+    );
+    assert_eq!(
+        detail_metrics.card_height,
+        frameshelf_ui::layout::DETAIL_ROW_H
+    );
+    let detail = rt
+        .presented(&format!("card-{short_id}"))
+        .expect("details row for short item")
+        .0;
+    assert!(
+        (detail[2] - grid_width).abs() < 0.75,
+        "details row width {} != {grid_width}",
+        detail[2]
+    );
+    assert!(
+        (detail[3] - frameshelf_ui::layout::DETAIL_ROW_H).abs() < 0.5,
+        "details row height {} != {}",
+        detail[3],
+        frameshelf_ui::layout::DETAIL_ROW_H
+    );
+    let thumb = rt
+        .presented(&format!("thumb-{short_id}"))
+        .expect("details row thumbnail")
+        .0;
+    let label = rt
+        .presented(&format!("card-label-{short_id}"))
+        .expect("details row file name")
+        .0;
+    assert!(
+        thumb[0] + thumb[2] <= label[0] + 0.5 && thumb[1] < label[1],
+        "details row should place the thumbnail left of the file name: thumb={thumb:?} label={label:?}"
+    );
+    let meta = elem_text(&rt, &format!("card-meta-{short_id}")).expect("details row metadata");
+    assert!(
+        meta.contains("图片") && meta.contains("1 B") && meta.contains("修改"),
+        "details row metadata should include kind, size and modified time: {meta}"
+    );
+    let extra = elem_text(&rt, &format!("card-extra-{short_id}")).expect("details row folder");
+    assert!(
+        extra.contains("文件夹"),
+        "details row should include the folder: {extra}"
+    );
+
+    // Zooming back out one step restores the two-column card grid.
+    wheel(&mut rt, -120.0);
     assert_eq!(rt.state.browse.items_per_row, 2);
     let two_col_width = rt.state.grid_metrics().card_width;
     assert_eq!(rt.state.grid_columns(), 2);

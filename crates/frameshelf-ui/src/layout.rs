@@ -29,7 +29,7 @@ pub const MIN_DIALOG_H: f32 = 200.0;
 pub const DEFAULT_DIALOG_W: f32 = 420.0;
 pub const DEFAULT_DIALOG_H: f32 = 320.0;
 
-pub const MIN_ITEMS_PER_ROW: usize = 2;
+pub const MIN_ITEMS_PER_ROW: usize = 1;
 pub const MAX_ITEMS_PER_ROW: usize = 10;
 pub const DEFAULT_ITEMS_PER_ROW: usize = 5;
 
@@ -38,6 +38,13 @@ pub const CARD_TEXT_H: f32 = 52.0;
 /// Card thumbnail width-to-height ratio. Thumbnail height follows the card
 /// width at 16:9; the text area below it stays a fixed height.
 pub const CARD_THUMB_RATIO: f32 = 9.0 / 16.0;
+
+/// Height of a details row shown when the grid is zoomed to one item per row.
+pub const DETAIL_ROW_H: f32 = 72.0;
+/// Fixed thumbnail width inside a details row.
+pub const DETAIL_THUMB_W: f32 = 96.0;
+/// Fixed thumbnail height inside a details row (16:9 with [`DETAIL_THUMB_W`]).
+pub const DETAIL_THUMB_H: f32 = DETAIL_THUMB_W * CARD_THUMB_RATIO;
 
 pub fn normalize_columns(left: f64, right: f64) -> (f64, f64) {
     frameshelf_core::rules::column_ratios::normalize(left, right)
@@ -323,6 +330,10 @@ pub struct CardMetrics {
 /// chosen with Ctrl+wheel: the cards and the gaps between them span the full
 /// available width, and each thumbnail keeps the fixed 16:9 aspect ratio
 /// (`width * 9 / 16`). Card text area is 52 px and row/column gaps are 12 px.
+///
+/// At one item per row the grid switches to a horizontal details view: each
+/// row spans the full width with a fixed-height thumbnail on the left and the
+/// file details alongside it, like Windows Explorer's details view.
 pub fn card_metrics(available_width: f32, cols: usize) -> CardMetrics {
     let cols = clamp_items_per_row(cols) as f32;
     let available = if available_width.is_finite() {
@@ -330,6 +341,16 @@ pub fn card_metrics(available_width: f32, cols: usize) -> CardMetrics {
     } else {
         0.0
     };
+    if cols <= 1.0 {
+        let card_width = available.max(1.0);
+        let card_height = DETAIL_ROW_H;
+        return CardMetrics {
+            card_width,
+            thumb_height: DETAIL_THUMB_H,
+            card_height,
+            row_pitch: card_height + GRID_GAP,
+        };
+    }
     // Only the gaps between columns are reserved so the last card reaches the
     // right edge of the grid.
     let gaps_width = GRID_GAP * (cols - 1.0);
@@ -474,6 +495,18 @@ mod tests {
         // Degenerate widths remain finite.
         let empty = card_metrics(f32::NAN, 5);
         assert!(empty.card_width.is_finite() && empty.card_width >= 1.0);
+    }
+
+    #[test]
+    fn detail_row_metrics_span_full_width_with_fixed_height() {
+        let m = card_metrics(1000.0, 1);
+        assert!((m.card_width - 1000.0).abs() < 0.01);
+        assert_eq!(m.card_height, DETAIL_ROW_H);
+        assert_eq!(m.thumb_height, DETAIL_THUMB_H);
+        assert!((m.row_pitch - (DETAIL_ROW_H + GRID_GAP)).abs() < 0.01);
+        let empty = card_metrics(f32::NAN, 1);
+        assert!(empty.card_width.is_finite() && empty.card_width >= 1.0);
+        assert_eq!(empty.card_height, DETAIL_ROW_H);
     }
 
     #[test]

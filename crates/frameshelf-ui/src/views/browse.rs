@@ -717,7 +717,11 @@ fn build_grid(s: &AppState, t: Theme, accent: Color, dark: bool) -> El {
             },
             move |s: &AppState, index| {
                 if let Some(item) = s.browse.items.get(index) {
-                    build_card(s, item, metrics, dark, t, accent)
+                    if cols == 1 {
+                        build_detail_row(s, item, metrics, dark, t, accent)
+                    } else {
+                        build_card(s, item, metrics, dark, t, accent)
+                    }
                 } else {
                     el()
                 }
@@ -978,6 +982,252 @@ fn build_card(
             s.click_item(id, ctrl, mods.shift);
             // Keep keyboard navigation on the grid without drawing the pane-wide focus ring:
             // the selected card itself carries the highlight.
+            tx.focus("pane-center", false);
+        })
+        .on_double_press(move |s: &mut AppState, tx: &mut Tx| s.open_item_external(id, tx))
+        .on_secondary_press(move |s: &mut AppState, press: PointerPress, tx: &mut Tx| {
+            if !s.browse.selection.selected.contains(&id) {
+                s.select_single(id);
+            }
+            s.open_card_menu(id, press, tx);
+        })
+}
+
+/// One-item-per-row mode: a horizontal details row with the thumbnail on the
+/// left and the file's details alongside it, similar to Windows Explorer's
+/// details view.
+fn build_detail_row(
+    s: &AppState,
+    item: &crate::app_state::BrowseItem,
+    metrics: layout::CardMetrics,
+    dark: bool,
+    t: Theme,
+    accent: Color,
+) -> El {
+    let id = item.record.id;
+    let selected = s.browse.selection.selected.contains(&id);
+    let name = item.record.file_name.clone();
+    let extension = item
+        .record
+        .file_name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_uppercase())
+        .unwrap_or_default();
+    let is_referenced =
+        item.record.location_kind == frameshelf_core::models::MediaLocationKind::Referenced;
+    let kind_label = AppState::format_media_kind(item.record.kind);
+    let tile_bg = if item.is_missing {
+        crate::theme::missing_fill(dark)
+    } else {
+        crate::theme::tile(dark)
+    };
+
+    let mut thumb = el()
+        .key(format!("thumb-{id}"))
+        .w(layout::DETAIL_THUMB_W)
+        .h(layout::DETAIL_THUMB_H)
+        .radius(radius::SM)
+        .clip_rounded(radius::SM)
+        .fill(tile_bg);
+    if item.is_missing {
+        thumb = thumb.child(
+            col()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .center()
+                .gap(0.0)
+                .child(
+                    text("✕")
+                        .font(type_::TITLE)
+                        .color(crate::theme::danger(dark)),
+                )
+                .child(
+                    text("原文件丢失")
+                        .font(crate::theme::MICRO_STRONG)
+                        .color(crate::theme::danger(dark)),
+                ),
+        );
+    } else if let Some(pixels) = s.thumbs.get(id) {
+        thumb = thumb.child(
+            el().pin(Some(2.0), Some(2.0), Some(2.0), Some(2.0))
+                .pixels_fit(pixels, SurfaceFit::Fit),
+        );
+    } else {
+        thumb = thumb.child(
+            text(extension)
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .center()
+                .font(crate::theme::CAPTION_STRONG)
+                .color(crate::theme::muted(dark)),
+        );
+    }
+
+    let mut badges = row().gap(4.0).items_center();
+    if is_referenced {
+        badges = badges.child(
+            el().px(6.0)
+                .h(18.0)
+                .center()
+                .radius(4.0)
+                .fill(t.card.alpha(0.9))
+                .border(1.0, t.card_border)
+                .child(text("引用").font(crate::theme::MICRO).color(t.text)),
+        );
+    }
+    if item.is_missing {
+        badges = badges.child(
+            el().px(6.0)
+                .h(18.0)
+                .center()
+                .radius(4.0)
+                .fill(crate::theme::danger_bg(dark))
+                .border(1.0, crate::theme::danger_border(dark))
+                .child(
+                    text("丢失")
+                        .font(crate::theme::MICRO_STRONG)
+                        .color(crate::theme::danger(dark)),
+                ),
+        );
+    }
+    let stars = if item.record.rating > 0 {
+        "★".repeat(item.record.rating.clamp(0, 5) as usize)
+    } else {
+        String::new()
+    };
+
+    let mut meta_parts = vec![
+        kind_label.to_string(),
+        frameshelf_core::rules::format::format_size(item.record.size_bytes),
+    ];
+    if let Some(meta) = &item.metadata {
+        let resolution = frameshelf_core::rules::format::format_resolution(meta.width, meta.height);
+        if resolution != "—" {
+            meta_parts.push(resolution);
+        }
+        if item.record.kind == frameshelf_core::models::MediaKind::Video
+            && let Some(duration_ms) = meta.duration_ms
+        {
+            meta_parts.push(frameshelf_core::rules::format::format_duration_millis(
+                duration_ms,
+            ));
+        }
+    }
+    meta_parts.push(format!(
+        "修改 {}",
+        crate::views::right::short_timestamp(&item.record.last_write_time)
+    ));
+    let meta_text = meta_parts.join(" · ");
+
+    let folder = AppState::record_folder_label(&item.record);
+    let mut extra_parts = Vec::new();
+    if !folder.is_empty() && folder != "—" {
+        extra_parts.push(format!("文件夹：{folder}"));
+    }
+    if !item.tags.is_empty() {
+        let names = item
+            .tags
+            .iter()
+            .map(|tag| tag.name.as_str())
+            .collect::<Vec<_>>()
+            .join("、");
+        extra_parts.push(format!("标签：{names}"));
+    }
+    let extra_text = extra_parts.join(" · ");
+
+    let border_color = if selected {
+        accent
+    } else if item.is_missing {
+        crate::theme::danger_border(dark)
+    } else {
+        t.card_border
+    };
+    let card_bg = if item.is_missing {
+        crate::theme::missing_fill(dark)
+    } else if selected {
+        accent.alpha(0.12)
+    } else {
+        t.card
+    };
+
+    let mut info = col()
+        .key(format!("detail-row-info-{id}"))
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .justify_center()
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    text(name.clone())
+                        .key(format!("card-label-{id}"))
+                        .font(type_::LABEL)
+                        .color(if selected { accent } else { t.text })
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(badges)
+                .child(
+                    text(stars)
+                        .font(crate::theme::MICRO)
+                        .color(crate::theme::star(dark)),
+                ),
+        )
+        .child(
+            text(meta_text.clone())
+                .key(format!("card-meta-{id}"))
+                .font(crate::theme::CAPTION)
+                .color(crate::theme::muted(dark))
+                .truncate()
+                .w_full()
+                .help(meta_text),
+        );
+    if !extra_text.is_empty() {
+        info = info.child(
+            text(extra_text.clone())
+                .key(format!("card-extra-{id}"))
+                .font(crate::theme::MICRO)
+                .color(crate::theme::muted(dark))
+                .truncate()
+                .w_full()
+                .help(extra_text),
+        );
+    }
+
+    row()
+        .key(format!("card-{id}"))
+        .role("option")
+        .label(name)
+        .checked(selected)
+        .w(metrics.card_width)
+        .h(metrics.card_height)
+        .padding(6.0)
+        .gap(10.0)
+        .items_center()
+        .radius(radius::MD)
+        .fill(card_bg)
+        .border(
+            if selected && item.is_missing {
+                2.0
+            } else {
+                1.0
+            },
+            border_color,
+        )
+        .cursor(Cursor::Pointer)
+        .help(item.record.stored_path.clone())
+        .child(thumb)
+        .child(info)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            let mods = tx.mods();
+            let ctrl = mods.ctrl || mods.cmd;
+            s.click_item(id, ctrl, mods.shift);
             tx.focus("pane-center", false);
         })
         .on_double_press(move |s: &mut AppState, tx: &mut Tx| s.open_item_external(id, tx))
