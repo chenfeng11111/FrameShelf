@@ -25,3 +25,6 @@ obj/
 *.user
 .DS_Store
 Thumbs.db
+
+tests/fixtures/legacy-library/
+tests/fixtures/legacy-library-manual/
