@@ -1,4 +1,4 @@
-//! Phase 2 退出门禁：核心服务层端到端流程测试（无 UI）。
+//! 核心服务层端到端流程测试（无 UI）。
 //!
 //! 在临时目录中创建真实资源库并完整跑通：
 //! 导入 → 浏览查询 → 重命名 → 缩略图 → 查重 → 移动 → 移出 → 丢失文件检查 → 取消。
@@ -234,12 +234,12 @@ impl RecycleBin for RecordingRecycleBin {
 }
 
 #[test]
-fn core_services_complete_the_phase2_flow_without_ui() {
+fn core_services_complete_flow_without_ui() {
     // ===== 阶段 1：建库 =====
     let workspace = tempfile::tempdir().unwrap();
     let library_root = workspace.path().join("Library");
-    let library = library::create(&path_text(&library_root), "Phase2 流程测试库").unwrap();
-    assert_eq!(library.name(), "Phase2 流程测试库");
+    let library = library::create(&path_text(&library_root), "流程测试库").unwrap();
+    assert_eq!(library.name(), "流程测试库");
     assert!(library.manifest_path().is_file(), "应写入 library.json");
     assert!(library.database_path().is_file(), "应初始化数据库");
     assert_eq!(library::open(library.root_path()).unwrap(), library);

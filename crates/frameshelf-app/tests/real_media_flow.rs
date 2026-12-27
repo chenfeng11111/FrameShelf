@@ -1,4 +1,4 @@
-//! Phase 2 真实实现冒烟流程测试：使用 `frameshelf-media` 与 `frameshelf-platform-win`
+//! 真实实现冒烟流程测试：使用 `frameshelf-media` 与 `frameshelf-platform-win`
 //! 的真实实现跑通「导入 → 查询 → 重命名 → 缩略图 → 查重 → 移出」主流程。
 //!
 //! - 源媒体直接复用仓库内夹具：两个内容完全相同的短视频（复制 `clip.mp4`）、
@@ -165,10 +165,10 @@ fn group_names(group: &DuplicateGroup) -> Vec<String> {
 }
 
 #[test]
-fn real_implementations_smoke_the_phase2_flow() {
+fn real_implementations_smoke_media_flow() {
     let Some(mediainfo_dll) = find_mediainfo_dll() else {
         eprintln!(
-            "跳过 phase2_real_flow：未在环境变量 {MEDIAINFO_DLL_ENV} 或本机 NuGet 缓存中找到 libmediainfo.dll"
+            "跳过 real_media_flow：未在环境变量 {MEDIAINFO_DLL_ENV} 或本机 NuGet 缓存中找到 libmediainfo.dll"
         );
         return;
     };
@@ -177,7 +177,7 @@ fn real_implementations_smoke_the_phase2_flow() {
     let mpv_api = match MpvApi::load_default() {
         Ok(api) => Arc::new(api),
         Err(error) => {
-            eprintln!("跳过 phase2_real_flow：libmpv 不可用：{error}");
+            eprintln!("跳过 real_media_flow：libmpv 不可用：{error}");
             return;
         }
     };
@@ -185,7 +185,7 @@ fn real_implementations_smoke_the_phase2_flow() {
     // ===== 准备临时资源库与真实媒体源文件 =====
     let workspace = tempfile::tempdir().unwrap();
     let library_root = workspace.path().join("Library");
-    let library = library::create(&library_root.to_string_lossy(), "Phase2 真实流程库").unwrap();
+    let library = library::create(&library_root.to_string_lossy(), "真实流程库").unwrap();
     let store = open_store(&library).unwrap();
 
     let source_folder = workspace.path().join("sources").join("源");
