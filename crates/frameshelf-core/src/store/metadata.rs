@@ -1,12 +1,10 @@
 ﻿//! 媒体技术元数据行的读写。
 
-use std::collections::HashMap;
-
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::Result;
 use crate::models::MediaMetadata;
-use crate::store::util::{MAX_PARAMETERS_PER_STATEMENT, format_utc_now, is_default_timestamp};
+use crate::store::util::{format_utc_now, is_default_timestamp};
 
 pub(crate) fn get_metadata(
     connection: &mut Connection,
@@ -33,45 +31,6 @@ WHERE media_id = ?;",
         )
         .optional()?;
 
-    Ok(metadata)
-}
-
-pub(crate) fn get_metadata_map(
-    connection: &mut Connection,
-    media_ids: &[i64],
-) -> Result<HashMap<i64, MediaMetadata>> {
-    let mut metadata = HashMap::new();
-    for chunk in media_ids.chunks(MAX_PARAMETERS_PER_STATEMENT) {
-        if chunk.is_empty() {
-            continue;
-        }
-        let placeholders = vec!["?"; chunk.len()].join(", ");
-        let sql = format!(
-            "SELECT media_id, width, height, duration_ms, video_codec, audio_codec, bitrate, frame_rate, extracted_at
-FROM media_metadata
-WHERE media_id IN ({placeholders});"
-        );
-        let mut statement = connection.prepare(&sql)?;
-        let rows = statement.query_map(params_from_iter(chunk.iter()), |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                MediaMetadata {
-                    width: row.get(1)?,
-                    height: row.get(2)?,
-                    duration_ms: row.get(3)?,
-                    video_codec: row.get(4)?,
-                    audio_codec: row.get(5)?,
-                    bitrate: row.get(6)?,
-                    frame_rate: row.get(7)?,
-                    extracted_at: row.get(8)?,
-                },
-            ))
-        })?;
-        for row in rows {
-            let (media_id, row) = row?;
-            metadata.insert(media_id, row);
-        }
-    }
     Ok(metadata)
 }
 

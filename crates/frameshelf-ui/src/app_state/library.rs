@@ -3,9 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use frameshelf_core::models::{
-    AppSettings, FolderOrderState, Library, MediaMetadata, MediaQuery, MediaRecord,
-};
+use frameshelf_core::models::{AppSettings, FolderOrderState, Library, MediaQuery, MediaRecord};
 use frameshelf_core::services::settings::add_recent_library;
 
 use super::folders_tags::{build_tree, collect_expanded, node_exists};
@@ -21,7 +19,6 @@ pub struct LibrarySnapshot {
     pub tag_groups: Vec<frameshelf_core::models::TagGroup>,
     pub records: Vec<MediaRecord>,
     pub tags_by_media: HashMap<i64, Vec<frameshelf_core::models::Tag>>,
-    pub metadata_by_media: HashMap<i64, MediaMetadata>,
     pub missing_ids: HashSet<i64>,
     pub rating_note: String,
 }
@@ -50,10 +47,6 @@ pub fn load_snapshot(services: Arc<LibraryServices>) -> Result<LibrarySnapshot, 
     let records = backend
         .query_media(&MediaQuery::default())
         .map_err(|e| e.to_string())?;
-    let record_ids: Vec<i64> = records.iter().map(|record| record.id).collect();
-    let metadata_by_media = backend
-        .get_metadata_map(&record_ids)
-        .map_err(|e| e.to_string())?;
     let missing_ids = records
         .iter()
         .filter(|record| {
@@ -71,7 +64,6 @@ pub fn load_snapshot(services: Arc<LibraryServices>) -> Result<LibrarySnapshot, 
         tag_groups,
         records,
         tags_by_media,
-        metadata_by_media,
         missing_ids,
         rating_note,
     })
@@ -396,7 +388,7 @@ impl AppState {
                     .cloned()
                     .unwrap_or_default(),
                 is_missing: snapshot.missing_ids.contains(&record.id),
-                metadata: snapshot.metadata_by_media.get(&record.id).cloned(),
+                metadata: None,
                 record,
             })
             .collect();

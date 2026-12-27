@@ -277,10 +277,6 @@ impl AppState {
         self.spawn_task("frameshelf-query", move || {
             let result = (|| -> Result<_, String> {
                 let records = backend.query_media(&query).map_err(|e| e.to_string())?;
-                let record_ids: Vec<i64> = records.iter().map(|record| record.id).collect();
-                let metadata = backend
-                    .get_metadata_map(&record_ids)
-                    .map_err(|e| e.to_string())?;
                 let tags = backend.get_all_media_tags().map_err(|e| e.to_string())?;
                 let catalog_tags = backend.get_tags().map_err(|e| e.to_string())?;
                 let catalog_groups = backend.get_tag_groups().map_err(|e| e.to_string())?;
@@ -294,14 +290,7 @@ impl AppState {
                     })
                     .map(|record| record.id)
                     .collect();
-                Ok((
-                    records,
-                    tags,
-                    catalog_tags,
-                    catalog_groups,
-                    missing,
-                    metadata,
-                ))
+                Ok((records, tags, catalog_tags, catalog_groups, missing))
             })();
             let _ = tx.send(UiMessage::Apply(Box::new(move |s: &mut AppState| {
                 if s.browse.generation != generation {
@@ -309,14 +298,14 @@ impl AppState {
                 }
                 s.browse.is_loading = false;
                 match result {
-                    Ok((records, tags_map, catalog_tags, catalog_groups, missing, metadata)) => {
+                    Ok((records, tags_map, catalog_tags, catalog_groups, missing)) => {
                         s.apply_catalog(catalog_tags, catalog_groups);
                         let items: Vec<BrowseItem> = records
                             .into_iter()
                             .map(|record| BrowseItem {
                                 tags: tags_map.get(&record.id).cloned().unwrap_or_default(),
                                 is_missing: missing.contains(&record.id),
-                                metadata: metadata.get(&record.id).cloned(),
+                                metadata: None,
                                 record,
                             })
                             .collect();
@@ -381,11 +370,6 @@ impl AppState {
                 .backend
                 .query_media(&query)
                 .map_err(|e| e.to_string())?;
-            let record_ids: Vec<i64> = records.iter().map(|record| record.id).collect();
-            let metadata = services
-                .backend
-                .get_metadata_map(&record_ids)
-                .map_err(|e| e.to_string())?;
             let tags = services
                 .backend
                 .get_all_media_tags()
@@ -406,23 +390,16 @@ impl AppState {
                 })
                 .map(|record| record.id)
                 .collect();
-            Ok((
-                records,
-                tags,
-                catalog_tags,
-                catalog_groups,
-                missing,
-                metadata,
-            ))
+            Ok((records, tags, catalog_tags, catalog_groups, missing))
         })() {
-            Ok((records, tags_map, catalog_tags, catalog_groups, missing, metadata)) => {
+            Ok((records, tags_map, catalog_tags, catalog_groups, missing)) => {
                 self.apply_catalog(catalog_tags, catalog_groups);
                 self.browse.items = records
                     .into_iter()
                     .map(|record| BrowseItem {
                         tags: tags_map.get(&record.id).cloned().unwrap_or_default(),
                         is_missing: missing.contains(&record.id),
-                        metadata: metadata.get(&record.id).cloned(),
+                        metadata: None,
                         record,
                     })
                     .collect();

@@ -137,17 +137,6 @@ pub trait LibraryBackend: Send + Sync {
     /// 返回某个媒体项的元数据行；不存在时返回 `None`。
     fn get_metadata(&self, media_id: i64) -> Result<Option<MediaMetadata>>;
 
-    /// 批量返回给定媒体项中已存在的元数据行，以媒体 id 为键。
-    fn get_metadata_map(&self, media_ids: &[i64]) -> Result<HashMap<i64, MediaMetadata>> {
-        let mut metadata = HashMap::new();
-        for &media_id in media_ids {
-            if let Some(row) = self.get_metadata(media_id)? {
-                metadata.insert(media_id, row);
-            }
-        }
-        Ok(metadata)
-    }
-
     /// 写入或覆盖某个媒体项的元数据行。
     fn save_metadata(&self, media_id: i64, metadata: &MediaMetadata) -> Result<()>;
 

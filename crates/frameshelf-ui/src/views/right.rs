@@ -1215,7 +1215,7 @@ fn build_detail(s: &AppState, height: f32, t: Theme, accent: Color, dark: bool) 
     ))
 }
 
-pub(crate) fn short_timestamp(value: &str) -> String {
+fn short_timestamp(value: &str) -> String {
     if value.as_bytes().get(10) == Some(&b'T')
         && let (Some(date), Some(time)) = (value.get(..10), value.get(11..16))
     {

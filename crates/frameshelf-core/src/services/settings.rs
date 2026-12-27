@@ -1712,7 +1712,7 @@ mod tests {
             duplicate_picture_tolerance_percent: 97,
             left_top_ratio: f64::INFINITY,
             right_top_ratio: f64::NAN,
-            items_per_row: 0,
+            items_per_row: 1,
             playback_rate: 1.9,
             rating_note: "  备注  ".to_string(),
             thumbnail_cache_limit_bytes: -5,
@@ -1733,7 +1733,7 @@ mod tests {
         assert_eq!(settings.duplicate_picture_tolerance_percent, 95);
         assert_eq!(settings.left_top_ratio, 0.6);
         assert_eq!(settings.right_top_ratio, 0.6);
-        assert_eq!(settings.items_per_row, 1);
+        assert_eq!(settings.items_per_row, 2);
         assert_eq!(settings.playback_rate, 2.0);
         assert_eq!(settings.rating_note, "备注");
         assert_eq!(

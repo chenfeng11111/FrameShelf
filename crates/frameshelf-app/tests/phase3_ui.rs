@@ -1936,8 +1936,7 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
         short[3]
     );
 
-    // Ctrl+wheel down increases columns (max 10); Ctrl+wheel up decreases them (min 1,
-    // where each row becomes a horizontal details row like Windows Explorer).
+    // Ctrl+wheel down increases columns (max 10); Ctrl+wheel up decreases them (min 2).
     let (x, y) = rt.find("browse-grid-scroll").expect("grid viewport");
     let wheel = |rt: &mut Runtime<AppState>, dy: f32| {
         rt.wheel_event(
@@ -1977,71 +1976,6 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
     for _ in 0..12 {
         wheel(&mut rt, 120.0);
     }
-    assert_eq!(rt.state.browse.items_per_row, 1);
-    assert_eq!(rt.state.grid_columns(), 1);
-    let detail_metrics = rt.state.grid_metrics();
-    let grid_width = rt.state.grid_available_width();
-    assert!(
-        (detail_metrics.card_width - grid_width).abs() < 0.75,
-        "one item per row must span the grid width: {} != {grid_width}",
-        detail_metrics.card_width
-    );
-    assert_eq!(
-        detail_metrics.card_height,
-        frameshelf_ui::layout::DETAIL_ROW_H
-    );
-    let detail = rt
-        .presented(&format!("card-{short_id}"))
-        .expect("details row for short item")
-        .0;
-    assert!(
-        (detail[2] - grid_width).abs() < 0.75,
-        "details row width {} != {grid_width}",
-        detail[2]
-    );
-    assert!(
-        (detail[3] - frameshelf_ui::layout::DETAIL_ROW_H).abs() < 0.5,
-        "details row height {} != {}",
-        detail[3],
-        frameshelf_ui::layout::DETAIL_ROW_H
-    );
-    let thumb = rt
-        .presented(&format!("thumb-{short_id}"))
-        .expect("details row thumbnail")
-        .0;
-    let label = rt
-        .presented(&format!("card-label-{short_id}"))
-        .expect("details row file name")
-        .0;
-    assert!(
-        thumb[0] + thumb[2] <= label[0] + 0.5 && thumb[1] < label[1],
-        "details row should place the thumbnail left of the file name: thumb={thumb:?} label={label:?}"
-    );
-    let meta = elem_text(&rt, &format!("card-meta-{short_id}")).expect("details row metadata");
-    assert!(
-        meta.contains("1 B") && !meta.contains("修改") && !meta.contains("图片"),
-        "details row metadata should include size without kind or modified time: {meta}"
-    );
-    assert!(
-        rt.presented(&format!("card-extra-{short_id}")).is_none(),
-        "details row should no longer show folder information"
-    );
-    let kind = rt
-        .presented(&format!("card-kind-{short_id}"))
-        .expect("details row kind badge")
-        .0;
-    assert!(
-        kind[0] > label[0],
-        "kind badge should be placed on the right side: kind={kind:?} label={label:?}"
-    );
-    let kind_text = elem_text(&rt, &format!("card-kind-{short_id}")).expect("kind text");
-    assert_eq!(kind_text, "图片");
-    let _ = rt
-        .presented(&format!("card-rating-{short_id}"))
-        .expect("details row rating");
-
-    // Zooming back out one step restores the two-column card grid.
-    wheel(&mut rt, -120.0);
     assert_eq!(rt.state.browse.items_per_row, 2);
     let two_col_width = rt.state.grid_metrics().card_width;
     assert_eq!(rt.state.grid_columns(), 2);
@@ -2053,41 +1987,6 @@ fn cards_scale_to_fill_grid_based_on_columns_and_aspect_ratio() {
     assert!(
         (2.0 * two_col_width + frameshelf_ui::layout::GRID_GAP - grid_width).abs() < 0.75,
         "two columns must still span the grid width"
-    );
-}
-
-#[test]
-fn detail_row_shows_video_resolution_and_duration_on_the_left() {
-    let mut fx = Fixture::new("detail-video-meta");
-    let id = fx.add_file("clip.mp4", MediaKind::Video, b"video-data");
-    fx.store
-        .save_metadata(
-            id,
-            &MediaMetadata {
-                width: Some(800),
-                height: Some(450),
-                duration_ms: Some(5_000),
-                ..MediaMetadata::default()
-            },
-        )
-        .unwrap();
-    let mut rt = runtime_with(fx.state());
-    rt.update(|s, _tx| s.set_items_per_row(1));
-    frame(&mut rt);
-    let meta_key = format!("card-meta-{id}");
-    let meta = elem_text(&rt, &meta_key).expect("video detail metadata");
-    assert!(
-        meta.contains("800 × 450") && meta.contains("00:05"),
-        "video metadata should show resolution and duration: {meta}"
-    );
-    let meta_rect = rt.presented(&meta_key).expect("metadata rect").0;
-    let kind_rect = rt
-        .presented(&format!("card-kind-{id}"))
-        .expect("kind badge rect")
-        .0;
-    assert!(
-        meta_rect[0] + meta_rect[2] <= kind_rect[0] + 0.5,
-        "video resolution and duration must stay on the left of the kind badge: meta={meta_rect:?} kind={kind_rect:?}"
     );
 }
 
