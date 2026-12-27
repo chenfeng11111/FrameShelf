@@ -10,7 +10,7 @@
         (both legacy full-package download and incremental file-list updates);
       - helper handoff: old process exits, install directory is switched, new app
         is restarted, payload-external files are preserved and the previous
-        installation is retained inside the install directory as FrameShelf.old-*;
+        installation backup is removed once the restarted app passes the health check;
       - a manifest with a bad asset hash fails without modifying the install.
 
     Requires UPDATE_SIGNING_KEY (matching the embedded UPDATE_PUBLIC_KEY_HEX) to
@@ -169,19 +169,20 @@ if (-not (Test-Path -LiteralPath (Join-Path $oldApp 'old-marker.txt'))) {
     throw 'Payload-external file old-marker.txt was not preserved.'
 }
 
-# The previous installation is retained inside the install directory as
-# FrameShelf.old-* (not deleted right after the update) and must still contain
-# the original files.
+# The previous installation backup (FrameShelf.old-*) must be removed once the
+# restarted app passes the helper's 30-second health check; no sibling backup
+# should remain either.
+$backupDeadline = (Get-Date).AddSeconds(45)
+while ((Get-Date) -lt $backupDeadline) {
+    $remaining = @(Get-ChildItem -LiteralPath $oldApp -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
+    $siblingBackups = @(Get-ChildItem -LiteralPath (Split-Path -Parent $oldApp) -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
+    if ($remaining.Count -eq 0 -and $siblingBackups.Count -eq 0) { break }
+    Start-Sleep -Milliseconds 250
+}
 $backups = @(Get-ChildItem -LiteralPath $oldApp -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
 $siblingBackups = @(Get-ChildItem -LiteralPath (Split-Path -Parent $oldApp) -Directory -Filter 'FrameShelf.old-*' -ErrorAction SilentlyContinue)
-if ($siblingBackups.Count -ne 0) { throw "Backup must be stored inside the install directory, found $($siblingBackups.Count) sibling backup(s)." }
-if ($backups.Count -ne 1) { throw "Expected exactly one retained backup directory FrameShelf.old-* inside the install directory, found $($backups.Count)." }
-if (-not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'old-marker.txt'))) {
-    throw 'Backup directory does not contain the previous installation.'
-}
-if (-not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'new-marker.txt'))) {
-    throw 'Backup directory unexpectedly contains files from the new version.'
-}
+if ($siblingBackups.Count -ne 0) { throw "Backup must not remain outside the install directory, found $($siblingBackups.Count) sibling backup(s)." }
+if ($backups.Count -ne 0) { throw "Expected backup directory FrameShelf.old-* to be removed after successful restart, found $($backups.Count)." }
 
 # Stop the restarted new app (started in normal UI mode by the helper).
 $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $installedExe })

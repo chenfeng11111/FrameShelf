@@ -13,8 +13,9 @@
 //! - **先准备、后切换。** 全部复制与校验完成后才做“安装目录 → 临时 `.old-<时间戳>`、
 //!   新目录 → 安装目录”两次改名，再把旧版本目录移入安装目录内保存；每次改名与回滚都检查
 //!   结果，失败时保留旧版本目录。
-//! - **备份不会被立即删除。** 更新成功后安装目录内的 `.old-*` 保留到过期，便于新版有问题
-//!   时手动回退；启动清理只在过期后删除它。
+//! - **重启成功后不保留备份。** 新版本重启通过健康检查后立即删除旧版本目录；若删除失败
+//!   或助手中断，启动清理也会在安装目录完整时补删。仅当备份包含未能合并进新版本的内容
+//!   （链接、与载荷同名的旧文件等）时标记 `preserve=1`，这类备份永不自动清理。
 //! - **中断可恢复。** 启动时若发现安装目录缺失而存在 `.old-*`，自动把旧版本改回原位。
 
 use std::collections::BTreeMap;
@@ -44,13 +45,10 @@ const WAIT_OBJECT_0: u32 = 0;
 const WAIT_TIMEOUT: u32 = 258;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
-/// 更新成功后旧版本目录（`.old-*`）保留的时长，到期后才会被启动清理删除。
-const BACKUP_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
-
 /// 新版本启动后观察其是否立即退出的时长。
 const HEALTH_CHECK_WINDOW: Duration = Duration::from_secs(30);
 
-/// 记录旧版本目录创建时间的标记文件（用于判断备份是否过期）。
+/// 标记旧版本备份目录的标记文件（`has_owned_marker` 据此识别助手创建的备份）。
 const BACKUP_MARKER_NAME: &str = ".frameshelf-backup";
 
 /// 标记更新助手创建的临时目录（`.new-*` / `.failed-*`）；清理只处理带此标记的目录。
@@ -895,7 +893,7 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
 /// - 载荷中没有的条目（卸载程序、`sources/`、用户文件等）：整项复制；
 /// - 无法复制的链接或与载荷冲突的条目同样标记为需要保留备份。
 ///
-/// 返回 `true` 表示安装目录中有无法完全复制进新目录的内容，旧版本备份不得自动过期删除。
+/// 返回 `true` 表示安装目录中有无法完全复制进新目录的内容，旧版本备份不得自动清理。
 fn preserve_extra_entries(old_dir: &Path, new_dir: &Path) -> Result<bool, String> {
     let mut preserve_backup = false;
     for entry in fs::read_dir(old_dir)
@@ -1440,39 +1438,28 @@ fn remove_stale_dir(path: &Path) {
     }
 }
 
-/// 备份是否已超过保留期；只有带更新标记的备份才可能被自动清理，
-/// 标记了 `preserve=1`（含链接/同名冲突）的备份永不自动清理。
-fn backup_expired(backup: &Path) -> bool {
-    backup_expired_at(backup, SystemTime::now())
+/// 备份是否标记为 `preserve=1`（含链接/同名冲突等未能合并进新版本的内容）。
+fn backup_preserved(backup: &Path) -> bool {
+    fs::read_to_string(backup.join(BACKUP_MARKER_NAME))
+        .is_ok_and(|marker| marker.lines().any(|line| line.trim() == "preserve=1"))
 }
 
-fn backup_expired_at(backup: &Path, now: SystemTime) -> bool {
-    if !has_owned_marker(backup, BACKUP_MARKER_NAME) {
-        return false;
+/// 重启成功后删除旧版本备份；`preserve=1` 的备份保留不删。
+fn discard_backup_after_restart(backup: &Path) -> Result<bool, String> {
+    if backup_preserved(backup) {
+        return Ok(false);
     }
-    let Ok(marker) = fs::read_to_string(backup.join(BACKUP_MARKER_NAME)) else {
-        return false;
-    };
-    if marker.lines().any(|line| line.trim() == "preserve=1") {
-        return false;
-    }
-    let created = fs::metadata(backup.join(BACKUP_MARKER_NAME))
-        .and_then(|metadata| metadata.created())
-        .or_else(|_| fs::metadata(backup).and_then(|metadata| metadata.created()));
-    match created {
-        Ok(time) => now
-            .duration_since(time)
-            .is_ok_and(|age| age > BACKUP_RETENTION),
-        Err(_) => false,
-    }
+    fs::remove_dir_all(backup)
+        .map_err(|error| format!("无法清理 {}：{error}", backup.display()))?;
+    Ok(true)
 }
 
 /// Best-effort cleanup of leftover update directories on startup.
 ///
 /// - 安装目录缺失时先尝试从带标记的 `.old-*` 恢复；恢复不了就什么都不删；
 /// - 只删除带更新标记的 `.new-*` / `.failed-*`（都只是副本）；
-/// - 安装目录内（以及兼容旧布局时安装目录同级）的 `.old-*` 只在带备份标记、
-///   超过保留期、且当前安装目录完好时才删除；
+/// - 安装目录内（以及兼容旧布局时安装目录同级）的 `.old-*` 只在带备份标记、未标记
+///   `preserve=1`、且当前安装目录完好时才删除（重启成功后无需保留备份，过期与否都会清理）；
 /// - 更新助手仍在运行时不动受控更新目录。
 pub fn cleanup_stale_artifacts(install_dir: &Path) {
     let root = updates_root();
@@ -1499,11 +1486,12 @@ pub fn cleanup_stale_artifacts(install_dir: &Path) {
     // 只有安装目录完整且其中文件仍与清单哈希一致时才认为健康，避免 exe 存在但已损坏时删掉备份。
     let install_healthy = crate::package::verify_staged_directory(install_dir).is_ok();
 
-    // 旧版本备份现在保存在安装目录内。
+    // 旧版本备份现在保存在安装目录内。重启成功后不再需要保留备份；启动清理在安装目录
+    // 完整时补删助手未及清理的备份。
     if install_healthy && let Ok(entries) = fs::read_dir(install_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if is_owned_backup(&path, &old_prefix) && backup_expired(&path) {
+            if is_owned_backup(&path, &old_prefix) && !backup_preserved(&path) {
                 remove_stale_dir(&path);
             }
         }
@@ -1526,9 +1514,9 @@ pub fn cleanup_stale_artifacts(install_dir: &Path) {
                 // 启动失败的新版本副本；旧版本已改回原位，原件都在旧版本里。
                 remove_stale_dir(&path);
             } else if file_name.starts_with(&old_prefix)
-                && has_owned_marker(&path, BACKUP_MARKER_NAME)
+                && is_owned_backup(&path, &old_prefix)
                 && install_healthy
-                && backup_expired(&path)
+                && !backup_preserved(&path)
             {
                 // 兼容旧布局（备份位于安装目录同级）或归档移入安装目录失败时的残留。
                 remove_stale_dir(&path);
@@ -1811,11 +1799,18 @@ fn apply_switch(
     }
 
     clear_recovery_runonce();
-    // 旧版本目录保留到过期后再由启动清理删除，便于新版有问题时手动回退。
-    append_log_to(
-        control_dir,
-        &format!("backup retained at {}", backup.display()),
-    );
+    // 重启成功后不需要保留旧版本备份；仅 preserve=1（含未合并内容）继续保留。
+    match discard_backup_after_restart(&backup) {
+        Ok(true) => append_log_to(
+            control_dir,
+            &format!("backup removed at {}", backup.display()),
+        ),
+        Ok(false) => append_log_to(
+            control_dir,
+            &format!("backup retained (preserve=1) at {}", backup.display()),
+        ),
+        Err(error) => append_log_to(control_dir, &format!("failed to remove backup: {error}")),
+    }
     cleanup_stage(control_dir, source);
     Ok(())
 }
@@ -2144,11 +2139,10 @@ mod tests {
 
         assert!(!recover_interrupted_install(&target));
         assert!(sibling.is_dir());
-        assert!(!backup_expired(&sibling));
     }
 
     #[test]
-    fn cleanup_keeps_recent_backup_and_removes_expired_backup_inside_install() {
+    fn cleanup_removes_backup_inside_install_after_restart_success() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("FrameShelf");
         fs::create_dir_all(&target).unwrap();
@@ -2160,22 +2154,13 @@ mod tests {
         fs::create_dir_all(&backup).unwrap();
         fs::write(backup.join("frameshelf.exe"), b"old").unwrap();
         fs::write(backup.join(BACKUP_MARKER_NAME), "created=1\n").unwrap();
-        // 1 天后仍未过期，超过 1 天才过期。
-        assert!(!backup_expired_at(
-            &backup,
-            SystemTime::now() + Duration::from_secs(23 * 60 * 60)
-        ));
-        assert!(backup_expired_at(
-            &backup,
-            SystemTime::now() + Duration::from_secs(24 * 60 * 60 + 60)
-        ));
 
         cleanup_stale_artifacts(&target);
-        assert!(backup.is_dir(), "未过期的备份必须保留");
+        assert!(!backup.exists(), "重启成功后不再保留备份");
     }
 
     #[test]
-    fn cleanup_removes_expired_preserved_backup_rules() {
+    fn cleanup_keeps_preserved_backup() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("FrameShelf");
         fs::create_dir_all(&target).unwrap();
@@ -2197,11 +2182,49 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_keeps_recent_backup_and_removes_failed_and_new_leftovers() {
+    fn cleanup_keeps_backup_when_install_unhealthy() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("FrameShelf");
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("frameshelf.exe"), b"new").unwrap();
+
+        let backup = target.join("FrameShelf.old-1");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("frameshelf.exe"), b"old").unwrap();
+        fs::write(backup.join(BACKUP_MARKER_NAME), "created=1\n").unwrap();
+
+        cleanup_stale_artifacts(&target);
+        assert!(backup.is_dir(), "安装目录不完整或不健康时保留备份");
+    }
+
+    #[test]
+    fn discard_backup_after_restart_respects_preserve_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("FrameShelf.old-1");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join(BACKUP_MARKER_NAME), "created=1\n").unwrap();
+        assert!(discard_backup_after_restart(&backup).unwrap());
+        assert!(!backup.exists());
+
+        let preserved = dir.path().join("FrameShelf.old-2");
+        fs::create_dir_all(&preserved).unwrap();
+        fs::write(
+            preserved.join(BACKUP_MARKER_NAME),
+            "created=1\npreserve=1\n",
+        )
+        .unwrap();
+        assert!(!discard_backup_after_restart(&preserved).unwrap());
+        assert!(preserved.is_dir());
+    }
+
+    #[test]
+    fn cleanup_removes_backup_and_failed_and_new_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("FrameShelf");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("frameshelf.exe"), b"new").unwrap();
+        let manifest = build_files_manifest(&target).unwrap();
+        fs::write(target.join("files.sha256"), manifest).unwrap();
 
         let backup = target.join("FrameShelf.old-1");
         fs::create_dir_all(&backup).unwrap();
@@ -2224,7 +2247,7 @@ mod tests {
 
         cleanup_stale_artifacts(&target);
 
-        assert!(backup.is_dir(), "未过期的备份必须保留");
+        assert!(!backup.exists());
         assert!(!failed.exists());
         assert!(!staging.exists());
         assert!(unowned_new.join("keep.txt").is_file());
