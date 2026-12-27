@@ -26,5 +26,5 @@ obj/
 .DS_Store
 Thumbs.db
 
-tests/fixtures/legacy-library/
-tests/fixtures/legacy-library-manual/
+# 根目录测试夹具与资源（本地保留，不纳入版本管理）
+/tests/
