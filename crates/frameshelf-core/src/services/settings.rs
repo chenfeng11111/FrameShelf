@@ -655,7 +655,7 @@ mod tests {
     use super::*;
     use crate::models::{AppSettings, AppTheme, Library, RecentLibrary, WindowSize};
 
-    const LEGACY_FIXTURE: &str = include_str!("../../../../tests/fixtures/legacy-settings.json");
+    const LEGACY_FIXTURE: &str = include_str!("../../tests/fixtures/legacy-settings.json");
     const NOW_ISO: &str = "2026-12-19T08:30:00+00:00";
 
     fn write_file(path: &Path, contents: &str) {

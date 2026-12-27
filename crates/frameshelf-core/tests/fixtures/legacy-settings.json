@@ -1,0 +1,50 @@
+{
+  "windowWidth": 1320,
+  "windowHeight": 840,
+  "windowLeft": 120,
+  "windowTop": 80,
+  "windowMaximized": false,
+  "leftColumnRatio": 0.20061728395061729,
+  "rightColumnRatio": 0.2932098765432099,
+  "leftColumnWidth": 300,
+  "rightColumnWidth": 420,
+  "duplicatePreviewRatio": 0.4,
+  "duplicateToleranceMs": 500,
+  "leftTopRatio": 0.6,
+  "rightTopRatio": 0.6,
+  "itemsPerRow": 6,
+  "ffmpegPath": "C:\\tools\\ffmpeg\\bin\\ffmpeg.exe",
+  "playbackRate": 1.5,
+  "ratingNote": "周末重看清单：优先保留导演剪辑版",
+  "thumbnailCacheLimitBytes": 1073741824,
+  "recentLibraries": [
+    {
+      "path": "C:\\FrameShelfFixtures\\示例资源库",
+      "name": "示例资源库",
+      "lastOpened": "2026-12-18T10:15:30+00:00"
+    },
+    {
+      "path": "D:\\Media\\家庭影像库",
+      "name": "家庭影像库",
+      "lastOpened": "2026-12-10T08:05:00+00:00"
+    }
+  ],
+  "dialogSizes": {
+    "duplicateVideos": {
+      "width": 1440,
+      "height": 960
+    },
+    "importMedia": {
+      "width": 900,
+      "height": 640
+    },
+    "moveTo": {
+      "width": 520,
+      "height": 600
+    },
+    "tagPicker": {
+      "width": 560,
+      "height": 640
+    }
+  }
+}

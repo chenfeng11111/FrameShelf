@@ -1962,18 +1962,51 @@ fn verify_legacy_thumbnail_cache_reuse(fixture_name: &str) -> TestResult {
     Ok(())
 }
 
+fn fixture_available(fixtures: &Path, fixture_name: &str) -> bool {
+    fixtures
+        .join(format!("{fixture_name}.manifest.json"))
+        .is_file()
+        && fixtures.join(fixture_name).is_dir()
+}
+
 #[test]
 fn legacy_library_name_fixture_matches_manifest() -> TestResult {
+    let fixtures = fixtures_dir();
+    if !fixture_available(&fixtures, "legacy-library") {
+        eprintln!(
+            "跳过旧版资源库夹具兼容性测试：未找到夹具目录 {}（可通过 FRAMESHELF_FIXTURES_DIR 指定）",
+            fixtures.display()
+        );
+        return Ok(());
+    }
     verify_fixture("legacy-library", "name")
 }
 
 #[test]
 fn legacy_library_manual_fixture_matches_manifest() -> TestResult {
+    let fixtures = fixtures_dir();
+    if !fixture_available(&fixtures, "legacy-library-manual") {
+        eprintln!(
+            "跳过旧版资源库夹具兼容性测试：未找到夹具目录 {}（可通过 FRAMESHELF_FIXTURES_DIR 指定）",
+            fixtures.display()
+        );
+        return Ok(());
+    }
     verify_fixture("legacy-library-manual", "manual")
 }
 
 #[test]
 fn legacy_fixture_thumbnail_cache_is_reused_without_generating() -> TestResult {
+    let fixtures = fixtures_dir();
+    if !fixture_available(&fixtures, "legacy-library")
+        || !fixture_available(&fixtures, "legacy-library-manual")
+    {
+        eprintln!(
+            "跳过旧版缩略图缓存复用测试：未找到夹具目录 {}（可通过 FRAMESHELF_FIXTURES_DIR 指定）",
+            fixtures.display()
+        );
+        return Ok(());
+    }
     verify_legacy_thumbnail_cache_reuse("legacy-library")?;
     verify_legacy_thumbnail_cache_reuse("legacy-library-manual")
 }

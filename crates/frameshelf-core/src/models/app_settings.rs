@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn parses_legacy_settings_fixture() {
-        let json = include_str!("../../../../tests/fixtures/legacy-settings.json");
+        let json = include_str!("../../tests/fixtures/legacy-settings.json");
         let settings: AppSettings = serde_json::from_str(json).unwrap();
 
         assert_eq!(settings.window_width, 1320.0);
