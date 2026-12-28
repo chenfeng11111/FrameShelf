@@ -626,14 +626,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("create temp dir");
         let source = dir.path().join("测试 视频.mp4");
 
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join("fixtures")
-            .join("legacy-library")
-            .join("视频")
-            .join("clip.mp4");
+        let fixture =
+            frameshelf_test_support::fixture_path(&["legacy-library", "视频", "clip.mp4"]);
         if !fixture.is_file() {
             eprintln!("跳过视频缩略图测试：缺少测试夹具 {}", fixture.display());
             return;

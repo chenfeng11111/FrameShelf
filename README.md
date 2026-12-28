@@ -16,9 +16,10 @@ FrameShelf/
 │  ├─ frameshelf-update/          # 应用内更新：清单签名校验、WinHTTP 下载、解压校验、更新助手
 │  ├─ frameshelf-release-signer/  # 发布用 Ed25519 密钥与清单签名工具
 │  ├─ frameshelf-ui/              # Rune 界面层：AppState、主题、组件、视图、弹窗、快捷键
-│  └─ frameshelf-app/             # 可执行入口与组合根
+│  ├─ frameshelf-app/             # 可执行入口与组合根
+│  └─ frameshelf-test-support/    # 测试支撑：统一解析 tests/fixtures 夹具路径（dev 依赖）
 ├─ tests/
-│  └─ fixtures/                   # 旧版资源库与 settings.json 兼容性夹具
+│  └─ fixtures/                   # 旧版资源库兼容性夹具（settings.json 夹具在 frameshelf-core 内）
 ├─ scripts/                       # 构建、运行、预编译 libmpv 获取与发布校验脚本
 ├─ third_party/                   # 第三方预编译 libmpv 的版本锁定与依赖清单
 ├─ licenses/                      # 随包分发的第三方许可证文本

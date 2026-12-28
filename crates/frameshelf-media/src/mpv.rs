@@ -1281,14 +1281,7 @@ mod tests {
         let Some(api) = api_or_skip() else {
             return;
         };
-        let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join("fixtures")
-            .join("legacy-library")
-            .join("视频")
-            .join("clip.mp4");
+        let clip = frameshelf_test_support::fixture_path(&["legacy-library", "视频", "clip.mp4"]);
         if !clip.is_file() {
             eprintln!("skipping playback test: missing fixture {}", clip.display());
             return;
@@ -1331,14 +1324,7 @@ mod tests {
         let Some(api) = api_or_skip() else {
             return;
         };
-        let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join("fixtures")
-            .join("legacy-library")
-            .join("视频")
-            .join("clip.mp4");
+        let clip = frameshelf_test_support::fixture_path(&["legacy-library", "视频", "clip.mp4"]);
         if !clip.is_file() {
             eprintln!("skipping playback test: missing fixture {}", clip.display());
             return;

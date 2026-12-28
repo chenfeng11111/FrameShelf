@@ -16,4 +16,5 @@ libloading = "=0.9.1"
 skia-safe = "=0.159.0"
 
 [dev-dependencies]
+frameshelf-test-support.workspace = true
 tempfile = "3.27.0"

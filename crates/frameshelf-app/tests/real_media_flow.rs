@@ -32,18 +32,6 @@ use frameshelf_media::{
 };
 use frameshelf_platform_win::{ShellThumbnailGenerator, WindowsRecycleBin};
 
-fn fixture_path(relative: &[&str]) -> PathBuf {
-    let mut path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("tests")
-        .join("fixtures");
-    for segment in relative {
-        path = path.join(segment);
-    }
-    path
-}
-
 /// 判断路径是否为 NuGet 包里的 `runtimes\win-x64\native\libmediainfo.dll`。
 fn is_win_x64_native_mediainfo(path: &Path) -> bool {
     let Some(native) = path.parent() else {
@@ -192,19 +180,26 @@ fn real_implementations_smoke_media_flow() {
     fs::create_dir_all(&source_folder).unwrap();
 
     let identical_source = source_folder.join("identical.mp4");
-    let fixture_clip = fixture_path(&["legacy-library", "视频", "clip.mp4"]);
+    let fixture_clip =
+        frameshelf_test_support::fixture_path(&["legacy-library", "视频", "clip.mp4"]);
     fs::copy(&fixture_clip, &identical_source)
         .unwrap_or_else(|error| panic!("复制夹具 {} 失败：{error}", fixture_clip.display()));
     let identical_copy_source = source_folder.join("identical-copy.mp4");
     fs::copy(&identical_source, &identical_copy_source).unwrap();
 
     let different_source = source_folder.join("different.mp4");
-    let fixture_different = fixture_path(&["media", "smptebars.mp4"]);
+    let fixture_different = frameshelf_test_support::fixture_path(&["media", "smptebars.mp4"]);
     fs::copy(&fixture_different, &different_source)
         .unwrap_or_else(|error| panic!("复制夹具 {} 失败：{error}", fixture_different.display()));
 
     let photo_source = source_folder.join("photo.jpg");
-    let fixture_photo = fixture_path(&["legacy-library", "2月", "2024", "春游", "IMG_0003.jpg"]);
+    let fixture_photo = frameshelf_test_support::fixture_path(&[
+        "legacy-library",
+        "2月",
+        "2024",
+        "春游",
+        "IMG_0003.jpg",
+    ]);
     fs::copy(&fixture_photo, &photo_source)
         .unwrap_or_else(|error| panic!("复制夹具 {} 失败：{error}", fixture_photo.display()));
 

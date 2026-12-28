@@ -12,7 +12,8 @@ crates/
 ├─ frameshelf-update/        应用内更新：清单签名校验、WinHTTP 下载、解压校验、更新助手
 ├─ frameshelf-release-signer/ 发布用 Ed25519 密钥与清单签名工具
 ├─ frameshelf-ui/            Rune 界面层：AppState、主题、组件、视图、弹窗、快捷键
-└─ frameshelf-app/           可执行入口与组合根
+├─ frameshelf-app/           可执行入口与组合根
+└─ frameshelf-test-support/  测试支撑：统一解析 `tests/fixtures` 夹具路径（各 crate 的 dev 依赖）
 ```
 
 依赖方向：
@@ -99,3 +100,4 @@ crates/
 - `tempfile` 集成测试覆盖 SQLite schema/迁移/查询、导入、整理、缩略图缓存、查重、旧版夹具兼容等。
 - Windows 平台与媒体实现测试（`frameshelf-platform-win`、`frameshelf-media`）。
 - Rune headless UI 流程测试与端到端真实流程测试（`frameshelf-app/tests/`）。
+- 仓库根 `tests/fixtures/` 下的旧版资源库夹具随仓库入库；夹具路径统一由 `frameshelf-test-support` 解析（默认 `<仓库根>/tests/fixtures`，可用 `FRAMESHELF_FIXTURES_DIR` 覆盖），各 crate 不再自行拼 `CARGO_MANIFEST_DIR/../..`。

@@ -660,14 +660,7 @@ mod tests {
     }
 
     fn test_fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join("fixtures")
-            .join("legacy-library")
-            .join("视频")
-            .join(name)
+        frameshelf_test_support::fixture_path(&["legacy-library", "视频", name])
     }
 
     fn write_png(path: &Path, width: i32, height: i32) {

@@ -15,4 +15,5 @@ serde_json = "1.0.157"
 thiserror = "2.0.21"
 
 [dev-dependencies]
+frameshelf-test-support.workspace = true
 tempfile = "3.27.0"

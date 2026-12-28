@@ -14,8 +14,8 @@
 //! 也不会在其中产生 `-wal` / `-shm` 或迁移改动。丢失文件与外部引用只校验记录字段，
 //! 不断言对应媒体文件存在。
 //!
-//! 夹具目录定位：优先读取环境变量 `FRAMESHELF_FIXTURES_DIR`，否则使用
-//! `concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures")`；清单在运行时读取。
+//! 夹具目录定位：由 `frameshelf-test-support` 统一解析（优先读取环境变量
+//! `FRAMESHELF_FIXTURES_DIR`，否则使用 `<仓库根>/tests/fixtures`）；清单在运行时读取。
 //!
 //! 运行方式（PowerShell）：
 //! ```powershell
@@ -223,13 +223,6 @@ struct RawMarkerRow {
 struct RawFolderOrderRow {
     folder: String,
     position: i64,
-}
-
-fn fixtures_dir() -> PathBuf {
-    match std::env::var("FRAMESHELF_FIXTURES_DIR") {
-        Ok(value) if !value.trim().is_empty() => PathBuf::from(value),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures")),
-    }
 }
 
 fn copy_dir_all(source: &Path, destination: &Path) -> std::io::Result<()> {
@@ -1761,7 +1754,7 @@ fn verify_backend_api(
 }
 
 fn verify_fixture(fixture_name: &str, expected_sort_mode: &str) -> TestResult {
-    let fixtures = fixtures_dir();
+    let fixtures = frameshelf_test_support::fixtures_dir();
     let manifest = load_manifest(&fixtures, fixture_name)?;
     assert_eq!(
         manifest.library.format_version, 1,
@@ -1864,7 +1857,7 @@ impl ThumbnailGenerator for CountingGenerator {
 /// 旧版夹具缩略图缓存复用：命中 `<id>.jpg` 时不调用任何生成器，返回原文件内容，
 /// 且文件名/JPEG 格式满足新实现直接显示的要求（P5-06）。
 fn verify_legacy_thumbnail_cache_reuse(fixture_name: &str) -> TestResult {
-    let fixtures = fixtures_dir();
+    let fixtures = frameshelf_test_support::fixtures_dir();
     let manifest = load_manifest(&fixtures, fixture_name)?;
     let temp_dir = tempfile::tempdir()?;
     let copied_root = temp_dir.path().join(fixture_name);
@@ -1971,7 +1964,7 @@ fn fixture_available(fixtures: &Path, fixture_name: &str) -> bool {
 
 #[test]
 fn legacy_library_name_fixture_matches_manifest() -> TestResult {
-    let fixtures = fixtures_dir();
+    let fixtures = frameshelf_test_support::fixtures_dir();
     if !fixture_available(&fixtures, "legacy-library") {
         eprintln!(
             "跳过旧版资源库夹具兼容性测试：未找到夹具目录 {}（可通过 FRAMESHELF_FIXTURES_DIR 指定）",
@@ -1984,7 +1977,7 @@ fn legacy_library_name_fixture_matches_manifest() -> TestResult {
 
 #[test]
 fn legacy_library_manual_fixture_matches_manifest() -> TestResult {
-    let fixtures = fixtures_dir();
+    let fixtures = frameshelf_test_support::fixtures_dir();
     if !fixture_available(&fixtures, "legacy-library-manual") {
         eprintln!(
             "跳过旧版资源库夹具兼容性测试：未找到夹具目录 {}（可通过 FRAMESHELF_FIXTURES_DIR 指定）",
@@ -1997,7 +1990,7 @@ fn legacy_library_manual_fixture_matches_manifest() -> TestResult {
 
 #[test]
 fn legacy_fixture_thumbnail_cache_is_reused_without_generating() -> TestResult {
-    let fixtures = fixtures_dir();
+    let fixtures = frameshelf_test_support::fixtures_dir();
     if !fixture_available(&fixtures, "legacy-library")
         || !fixture_available(&fixtures, "legacy-library-manual")
     {

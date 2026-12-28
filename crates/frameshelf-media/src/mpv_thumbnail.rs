@@ -182,14 +182,7 @@ mod tests {
     }
 
     fn fixture_video(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join("fixtures")
-            .join("legacy-library")
-            .join("视频")
-            .join(name)
+        frameshelf_test_support::fixture_path(&["legacy-library", "视频", name])
     }
 
     fn request(source: &Path, destination: &Path) -> ThumbnailRequest {
@@ -298,13 +291,7 @@ mod tests {
         let Some(api) = api_or_skip() else {
             return;
         };
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join("fixtures")
-            .join("media")
-            .join("wide.mp4");
+        let source = frameshelf_test_support::fixture_path(&["media", "wide.mp4"]);
         if !source.is_file() {
             eprintln!("跳过 libmpv 缩略图测试：缺少测试夹具 {}", source.display());
             return;

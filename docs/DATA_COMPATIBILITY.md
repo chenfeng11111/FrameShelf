@@ -309,7 +309,7 @@
 6. 再执行 `ColumnRatios.Normalize(leftColumnRatio, rightColumnRatio)`（夹取、和为上限 0.90 时等比缩小）。中间栏比例不落盘，始终为 `1 - leftColumnRatio - rightColumnRatio`（`docs/ARCHITECTURE.md:205`；`App/Views/MainWindow.xaml.cs:220-227`）。
 7. 保存时两个像素字段因 `[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]` 不再写出（`App/Models/AppSettings.cs:42-47`）。
 
-示例（与 `tests/fixtures/legacy-settings.json` 对应）：`windowWidth = 1320` → `shared = 1310`；`leftColumnWidth = 300` → `leftColumnRatio = 300/1310 ≈ 0.22900763358778625`；`rightColumnWidth = 420` → `rightColumnRatio = 420/1310 ≈ 0.32061068702290074`。
+示例（与 `crates/frameshelf-core/tests/fixtures/legacy-settings.json` 对应）：`windowWidth = 1320` → `shared = 1310`；`leftColumnWidth = 300` → `leftColumnRatio = 300/1310 ≈ 0.22900763358778625`；`rightColumnWidth = 420` → `rightColumnRatio = 420/1310 ≈ 0.32061068702290074`。
 
 > 注意：若合法旧文件同时含有 `leftColumnWidth` 与 `leftColumnRatio`，旧实现的换算**覆盖**比例字段（步骤 3、4），这是旧版行为，新实现必须一致。
 

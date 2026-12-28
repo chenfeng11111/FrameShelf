@@ -21,4 +21,5 @@ frameshelf-ui.workspace = true
 rune.workspace = true
 
 [dev-dependencies]
+frameshelf-test-support.workspace = true
 tempfile = "3.27.0"
