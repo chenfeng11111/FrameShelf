@@ -547,11 +547,7 @@ impl AppState {
     }
 
     pub fn new_random_seed(&mut self) -> i32 {
-        let mut next = self
-            .browse
-            .random_seed
-            .wrapping_mul(1_103_515_245)
-            .wrapping_add(12_345);
+        let mut next = super::browse_state::time_seed();
         if next == self.browse.random_seed {
             next = next.wrapping_add(1);
         }

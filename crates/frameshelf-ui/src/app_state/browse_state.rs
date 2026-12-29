@@ -7,6 +7,19 @@ use frameshelf_core::models::{
 use frameshelf_core::rules::folder_tree::FolderNode;
 use rune::TextEdit;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// 基于当前时间生成随机排序种子（纳秒精度，并做位混合避免低位规律性）。
+pub(crate) fn time_seed() -> i32 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut mix = nanos ^ (nanos >> 32);
+    mix = (mix ^ (mix >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mix = (mix ^ (mix >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (mix ^ (mix >> 31)) as i32
+}
 
 /// Identifies one node in the folder tree.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -254,7 +267,7 @@ impl Default for BrowseState {
             rating_filter: RatingFilter::All,
             tag_match: TagMatchMode::All,
             checked_tag_ids: BTreeMap::new(),
-            random_seed: 1,
+            random_seed: super::browse_state::time_seed(),
             items: Vec::new(),
             selection: SelectionState::default(),
             items_per_row: layout::DEFAULT_ITEMS_PER_ROW,
