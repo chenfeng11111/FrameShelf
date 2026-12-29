@@ -1,6 +1,6 @@
 //! `latest.json` 更新清单模型。
 
-use frameshelf_core::version::Version;
+use frameshelf_version::Version;
 use serde::{Deserialize, Serialize};
 
 pub const MANIFEST_SCHEMA: u32 = 1;

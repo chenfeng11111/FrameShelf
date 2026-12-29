@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use frameshelf_core::models::{
     FolderEntry, FolderOrderState, FolderSortMode, MediaLocationKind, Tag, TagGroup,
 };
-use frameshelf_core::rules::duplicate_scan::DuplicateToleranceOption;
+use frameshelf_core::rules::duplicate_grouping::DuplicateToleranceOption;
 use frameshelf_core::rules::folder_tree::{
     self, FolderNode, is_top_level_library_folder, order_top_level, pin_first, remove_from_order,
     rename_in_order, sort_children,
@@ -592,7 +592,7 @@ impl AppState {
     }
 
     pub fn tolerance_options() -> [DuplicateToleranceOption; 6] {
-        frameshelf_core::rules::duplicate_scan::TOLERANCE_OPTIONS
+        frameshelf_core::rules::duplicate_grouping::TOLERANCE_OPTIONS
     }
 }
 

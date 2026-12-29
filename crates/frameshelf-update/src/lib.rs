@@ -9,14 +9,13 @@ pub mod incremental;
 pub mod manifest;
 pub mod package;
 pub mod verify;
-pub mod version;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use frameshelf_core::version::Version;
-pub use frameshelf_core::version::{current_version, current_version_text};
+use frameshelf_version::Version;
+pub use frameshelf_version::{current_version, current_version_text};
 
 use crate::manifest::{UpdateAsset, UpdateFile, UpdateManifest, WINDOWS_TARGET};
 use crate::package::{APP_EXE_NAME, FILES_MANIFEST_NAME};

@@ -1,0 +1,5 @@
+[toolchain]
+# 与 .github/workflows/ci.yml、release.yml 固定的工具链保持一致，
+# 避免本地与 CI 编译器版本静默漂移（edition 2024 对新 lint 尤其敏感）。
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

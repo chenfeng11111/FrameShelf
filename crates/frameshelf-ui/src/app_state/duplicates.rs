@@ -9,7 +9,7 @@ use frameshelf_core::models::{
     DuplicateScanProgress, DuplicateScanResult, DuplicateScanStage, MediaKind, MediaLocationKind,
     MediaQuery, VideoDurationEntry,
 };
-use frameshelf_core::rules::duplicate_scan as duplicate_rules;
+use frameshelf_core::rules::duplicate_grouping as duplicate_rules;
 use frameshelf_core::services::duplicate_scan::{self, ManualGroups};
 use rune::{Key, KeyEvent, SharedWindowSpec, Tx};
 

@@ -13,7 +13,7 @@ use frameshelf_core::models::{
     MediaKind, MediaLocationKind, MediaMetadata, MediaQuery, MediaRecord, MediaSortField,
     SortDirection,
 };
-use frameshelf_core::rules::duplicate_scan;
+use frameshelf_core::rules::duplicate_grouping;
 use frameshelf_core::services::library;
 use frameshelf_core::traits::LibraryBackend;
 
@@ -156,7 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(video_durations.len(), seeded_videos);
 
     let start = Instant::now();
-    let (groups, _candidates) = duplicate_scan::regroup(&video_durations, 1000, false);
+    let (groups, _candidates) = duplicate_grouping::regroup(&video_durations, 1000, false);
     let duplicate_regroup_ms = elapsed_ms(start);
     let duplicate_groups = groups.len();
 

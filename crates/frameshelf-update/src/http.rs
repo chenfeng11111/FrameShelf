@@ -293,7 +293,7 @@ fn winhttp_get_impl(
     }
     let agent = wide(&format!(
         "{AGENT}/{}",
-        frameshelf_core::version::current_version_text()
+        frameshelf_version::current_version_text()
     ));
     let session = open_session(&agent)?;
 

@@ -9,12 +9,15 @@ members = [
     "crates/frameshelf-app",
     "crates/frameshelf-release-signer",
     "crates/frameshelf-test-support",
+    "crates/frameshelf-version",
 ]
 
 [workspace.package]
 # SemVer 内部表示；面向用户/标签/更新清单统一使用三段式版本（major.minor.patch，如 1.0.0）。
 version = "1.5.0"
 edition = "2024"
+# 最低支持工具链；CI 与 release 固定使用 1.100.1（见 .github/workflows/*.yml）。
+rust-version = "1.100"
 license = "GPL-2.0-or-later"
 
 [workspace.dependencies]
@@ -24,13 +27,15 @@ frameshelf-platform-win = { path = "crates/frameshelf-platform-win" }
 frameshelf-update = { path = "crates/frameshelf-update" }
 frameshelf-ui = { path = "crates/frameshelf-ui" }
 frameshelf-test-support = { path = "crates/frameshelf-test-support" }
+frameshelf-version = { path = "crates/frameshelf-version" }
 # native-file-dialog：Tx::open_file / open_folder 需要（Phase 0 drag-drop spike 验证），默认 features 不含。
 rune = { git = "https://github.com/anomalyco/rune", rev = "60cc4d6173295bc40ed772d48fe60587ee4b1669", features = ["native-file-dialog"] }
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "60cc4d6173295bc40ed772d48fe60587ee4b1669", default-features = false }
 
 [workspace.lints.cargo]
-# 目标平台与测试依赖会按需逐步接入，保留该 lint 配置供各 crate 继承。
-unused_dependencies = "allow"
+# 声明了却没有任何目标使用的依赖直接报错（cargo lint 的 warn 不会被 clippy 的 -D warnings 升级，
+# 所以这里用 deny），避免依赖漂移。
+unused_dependencies = "deny"
 
 # Windows 上完整调试信息会让每个测试二进制生成数百 MB 的 PDB，链接和写盘都很慢；
 # 保留行号满足 backtrace 即可，第三方依赖不再生成调试信息。测试（test profile）继承 dev。

@@ -8,7 +8,7 @@ pub mod batch_rename;
 pub mod browse_drop;
 pub mod browse_zoom;
 pub mod column_ratios;
-pub mod duplicate_scan;
+pub mod duplicate_grouping;
 pub mod folder_tree;
 pub mod format;
 pub mod media_formats;

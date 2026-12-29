@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use frameshelf_core::models::{
     DuplicateCandidate, DuplicateGroup, DuplicateGroupVisualKind, MediaKind, MediaLocationKind,
 };
-use frameshelf_core::rules::duplicate_scan::{PICTURE_TOLERANCE_OPTIONS, TOLERANCE_OPTIONS};
+use frameshelf_core::rules::duplicate_grouping::{PICTURE_TOLERANCE_OPTIONS, TOLERANCE_OPTIONS};
 use frameshelf_core::rules::format as format_rules;
 use frameshelf_core::rules::playback_rates;
 use frameshelf_core::services::duplicate_scan as duplicate_service;
@@ -307,9 +307,9 @@ fn build_left_results(
     red: Color,
 ) -> El {
     let selected_tolerance =
-        frameshelf_core::rules::duplicate_scan::resolve_tolerance(dup.tolerance_ms);
+        frameshelf_core::rules::duplicate_grouping::resolve_tolerance(dup.tolerance_ms);
     let selected_picture_tolerance =
-        frameshelf_core::rules::duplicate_scan::resolve_picture_tolerance(
+        frameshelf_core::rules::duplicate_grouping::resolve_picture_tolerance(
             dup.picture_tolerance_percent,
         );
     let controls_disabled = dup.is_scanning;

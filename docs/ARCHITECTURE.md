@@ -7,6 +7,7 @@ FrameShelf 是面向本地媒体收藏的 Windows 桌面应用，当前实现采
 ```text
 crates/
 ├─ frameshelf-core/          领域模型、纯规则、SQLite 存储、业务服务（无 UI / 平台依赖）
+├─ frameshelf-version/       三段式版本号（零依赖，`frameshelf-core` / `frameshelf-update` 共用）
 ├─ frameshelf-media/         libmpv 播放与截帧、MediaInfo FFI、Skia 图片/动图与画面指纹
 ├─ frameshelf-platform-win/  Windows Shell、回收站、自然排序、单实例与窗口辅助
 ├─ frameshelf-update/        应用内更新：清单签名校验、WinHTTP 下载、解压校验、更新助手
@@ -21,6 +22,7 @@ crates/
 - `frameshelf-ui`、`frameshelf-media`、`frameshelf-platform-win` 依赖 `frameshelf-core` 的模型与 trait 抽象。
 - `frameshelf-app` 组合所有 crate，并注入真实平台/媒体实现。
 - `frameshelf-core` 不依赖 Rune、Windows API 或网络；平台能力通过 trait 隔离，便于后续扩展远程媒体源或非 Windows 平台。
+- `frameshelf-update` 只依赖零依赖的 `frameshelf-version`（版本号），不依赖 `frameshelf-core`，避免更新链路拖入 SQLite 等领域层依赖；`frameshelf-core::version` 保留为转发模块。
 
 ## 2. 核心层（frameshelf-core）
 
@@ -87,7 +89,9 @@ crates/
 - `scripts/fetch-libmpv.ps1` / `scripts/fetch-mediainfo.ps1`：下载并校验预编译 `libmpv-2.dll` 与固定版本 MediaInfo x64 DLL 包。
 - `scripts/package-sources.ps1`：归档对应版本的 mpv / FFmpeg 源码与构建说明。
 - `scripts/package-release.ps1` / `scripts/installer.iss`：生成自动更新包、`latest.json`、Ed25519 签名（签署后用客户端内置公钥复核）、按用户安装包与源码归档，关键资产缺失即失败；配合 `.github/workflows/release.yml` 在 `main` 版本号提交时按 `v<version>` 发布 GitHub Release（仅 `main` 可手动触发，经过 `release` 环境审批门）。
-- `.github/workflows/ci.yml`：在推送/PR 上运行 `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace --locked` 与发布材料校验。
+- `.github/workflows/ci.yml`：在推送/PR 上运行 `scripts/verify-rune-pin.ps1`、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace --locked` 与发布材料校验。
+- `scripts/verify-rune-pin.ps1`：校验 `.rune-pin.json`、workspace `Cargo.toml` 与 `Cargo.lock` 中的 Rune revision（含锁定的 commit）完全一致，防止 pin 只改了一部分。
+- `rust-toolchain.toml`：把本地工具链固定为与 CI 相同的版本，避免编译器版本静默漂移。
 - `scripts/version.ps1`：从 `Cargo.toml` 读取唯一三段式版本号，供发布脚本与 workflow 共用。
 - `scripts/verify-release.ps1` / `verify-clean-package.ps1` / `smoke-package.ps1`：校验发布物、许可证材料与干净环境启动。
 - `scripts/benchmark-10k.ps1` 与 `scripts/benchmark-ui-10k.ps1`：10k 媒体库核心层与无头界面性能基准。

@@ -339,6 +339,7 @@ name = "frameshelf-core"
 version = "1.5.0"
 dependencies = [
  "frameshelf-test-support",
+ "frameshelf-version",
  "rusqlite",
  "serde",
  "serde_json",
@@ -395,7 +396,7 @@ name = "frameshelf-update"
 version = "1.5.0"
 dependencies = [
  "ed25519-dalek",
- "frameshelf-core",
+ "frameshelf-version",
  "serde",
  "serde_json",
  "sha2",
@@ -403,6 +404,10 @@ dependencies = [
  "windows-sys",
  "zip",
 ]
+
+[[package]]
+name = "frameshelf-version"
+version = "1.5.0"
 
 [[package]]
 name = "futures-core"
